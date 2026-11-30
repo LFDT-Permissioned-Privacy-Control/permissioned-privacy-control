@@ -1527,14 +1527,14 @@ func TestRedactLogs_EventRules_NoCheckerWiredKeepsLogs(t *testing.T) {
 
 // TestRedactLogs_EventRules_ParamRules_SelfPasses pins the post-audit
 // fix that ParamRules on EventRuleInfo are honoured. With a rule
-// {topic0:Transfer, params:[{0,self}]} only logs whose first param
+// {topic0:PrivateTransfer, params:[{0,self}]} only logs whose first param
 // encodes the viewer's linked address survive — same OR semantics as
 // rbac.FilterEventLogs.
 func TestRedactLogs_EventRules_ParamRules_SelfPasses(t *testing.T) {
 	addr := "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	viewerAddr := "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	engine := newEngineWithLinkedAddrs(VisibilityMap{addr: VisibilityFull}, []string{viewerAddr})
-	transferTopic := eventTopic0("Transfer(address,address,uint256)")
+	transferTopic := eventTopic0("PrivateTransfer(address,address,uint256)")
 	engine.SetEventRuleChecker(&stubEventRuleChecker{
 		byAddr: map[string]EventRulesResolution{
 			addr: {Rules: []EventRuleInfo{{
@@ -1547,9 +1547,10 @@ func TestRedactLogs_EventRules_ParamRules_SelfPasses(t *testing.T) {
 
 	viewerTopic := zeroPadAddrToTopicLocal(viewerAddr)
 	otherTopic := zeroPadAddrToTopicLocal("0xcccccccccccccccccccccccccccccccccccccccc")
+	data := "0x" + encodeAddressSlot(addr) + encodeUint256Slot(1)
 	logs := []Log{
-		{ID: 1, Address: addr, Topic0: &transferTopic, Topic1: &viewerTopic, Data: "0x"},
-		{ID: 2, Address: addr, Topic0: &transferTopic, Topic1: &otherTopic, Data: "0x"},
+		{ID: 1, Address: addr, Topic0: &transferTopic, Topic1: &viewerTopic, Data: data},
+		{ID: 2, Address: addr, Topic0: &transferTopic, Topic1: &otherTopic, Data: data},
 	}
 	result, err := engine.RedactLogs(context.Background(), logs, "did:test")
 	if err != nil {

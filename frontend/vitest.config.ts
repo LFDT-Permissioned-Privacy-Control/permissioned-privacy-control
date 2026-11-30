@@ -10,6 +10,8 @@ export default defineConfig({
   test: {
     root: __dirname,
     environment: 'jsdom',
+    // The browser auth fixtures validate Privado request URLs on an HTTPS origin.
+    environmentOptions: { jsdom: { url: 'https://localhost:8443/' } },
     setupFiles: ['./src/test/setup.ts'],
     globals: true,
     css: true,
