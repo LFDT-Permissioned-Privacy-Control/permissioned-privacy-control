@@ -91,8 +91,9 @@ func TestActualPrivadoHTTPAdmissionSharedByServiceAcrossHandlers(t *testing.T) {
 		}
 		return response.StatusCode, nil
 	}
-	results := make(chan error, 8)
-	for range 8 {
+	const peerSlots = b.MaxMultiHTTPInFlight / 2
+	results := make(chan error, peerSlots)
+	for range peerSlots {
 		go func() {
 			status, e := request("POST", identityhttp.Prefix+"privado/start", map[string]string{"profileId": f.PrivadoRoleProfile}, false)
 			if e == nil && status != 200 {
@@ -101,11 +102,11 @@ func TestActualPrivadoHTTPAdmissionSharedByServiceAcrossHandlers(t *testing.T) {
 			results <- e
 		}()
 	}
-	for range 8 {
+	for range peerSlots {
 		select {
 		case <-blocked.entered:
 		case <-time.After(2 * time.Second):
-			t.Fatal("eight legitimate requests were not admitted")
+			t.Fatal("the socket peer did not receive its full allowance")
 		}
 	}
 	for _, row := range []struct {
@@ -115,21 +116,21 @@ func TestActualPrivadoHTTPAdmissionSharedByServiceAcrossHandlers(t *testing.T) {
 	}{{"renew", map[string]string{"mode": "bootstrap"}, true}, {"privado/start", map[string]string{"profileId": f.PrivadoRoleProfile}, false}, {"renew", map[string]string{"mode": "renew", "expectedActorId": "ops:p1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "expectedSessionId": uuid.NewString()}, true}, {"logout", map[string]string{"expectedActorId": "ops:p1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "expectedSessionId": uuid.NewString()}, true}} {
 		status, e := request("POST", identityhttp.Prefix+row.path, row.body, row.cookies)
 		if e != nil || status != 503 {
-			t.Fatalf("ninth %s bypassed shared admission: status%d error%v", row.path, status, e)
+			t.Fatalf("%s bypassed the shared peer limit: status%d error%v", row.path, status, e)
 		}
 	}
 	status, e := request("GET", identityhttp.Prefix+"privado/requests/"+uuid.NewString(), nil, true)
-	if e != nil || status != 503 || blocked.calls.Load() != 8 {
+	if e != nil || status != 503 || blocked.calls.Load() != peerSlots {
 		t.Fatal("public/sharedhandler admission escaped budget", status, blocked.calls.Load(), e)
 	}
 	release()
-	for range 8 {
+	for range peerSlots {
 		if e := <-results; e != nil {
 			t.Fatal(e)
 		}
 	}
 	status, e = request("POST", identityhttp.Prefix+"privado/start", map[string]string{"profileId": f.PrivadoRoleProfile}, false)
-	if e != nil || status != 200 || blocked.calls.Load() != 9 {
+	if e != nil || status != 200 || blocked.calls.Load() != peerSlots+1 {
 		t.Fatal("admission did not recover", status, blocked.calls.Load(), e)
 	}
 }

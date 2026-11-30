@@ -106,7 +106,7 @@ func TestNativeCallBoundNetworkAcquisitionAndAfterActualAppend(t *testing.T) {
 				if strings.Contains(string(wire), `"result"`) || strings.Contains(string(wire), "0xfeed") {
 					t.Fatal("different/expired source released protected bytes", string(wire))
 				}
-				code := -32002
+				code := int32(-32002)
 				if mode == "same-chain-wrong-genesis" || mode == "wrong-chain" {
 					code = -32001 // Evidence collection never reached policy evaluation.
 				}
