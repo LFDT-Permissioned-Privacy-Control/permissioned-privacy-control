@@ -6,7 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"privacy-proxy/internal/explorerdata"
+	"privacy-proxy/internal/explorerprivacy"
+	"privacy-proxy/internal/explorerquery"
 	wire "privacy-proxy/internal/explorerv2data"
+	"privacy-proxy/internal/historyfacts"
+	"privacy-proxy/internal/readprivacyabi"
 )
 
 func TestObservedExplorerStatsCountOnlyEmittedProjection(t *testing.T) {
@@ -61,5 +66,64 @@ func TestObservedExplorerUTCBucketsAndNoInventedEmptyIntervals(t *testing.T) {
 		if _, err := parseExplorerRequest("/api/v2/explorer/"+label, "category=coin_transfer"); err == nil {
 			t.Fatal("unsupported stats filter", label)
 		}
+	}
+}
+
+func TestExplorerPageDoesNotExposeRawContinuation(t *testing.T) {
+	rawPosition := &explorerquery.Position{}
+	views := []explorerquery.Data{
+		{Exhausted: true},
+		{Next: rawPosition},
+	}
+	var exhaustedBody string
+	for _, data := range views {
+		result := &ExplorerOperationResult{request: explorerRequest{collection: true, limit: 1}}
+		x := &explorerRender{result: result}
+		body, err := x.render(data, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.scanExhausted != data.Exhausted || (result.scanPosition != nil) != (data.Next != nil) {
+			t.Fatal("private scan state was lost")
+		}
+		if data.Exhausted {
+			exhaustedBody = string(body)
+		} else if string(body) != exhaustedBody {
+			t.Fatal("the public response changed with raw continuation", string(body))
+		}
+	}
+}
+
+func TestTransferVisibilityDoesNotGrantParentWithoutEventAccess(t *testing.T) {
+	from := "0x" + strings.Repeat("1", 40)
+	to := "0x" + strings.Repeat("2", 40)
+	transfer := explorerdata.TokenTransfer{From: from, To: to}
+	key := explorerprivacy.TransferLogKey(transfer.TxHash, transfer.LogIndex)
+	x := &explorerRender{
+		own: map[string]bool{},
+		detailed: map[string]explorerdata.AddressVisibility{
+			from: {Level: explorerdata.VisibilityFull},
+			to:   {Level: explorerdata.VisibilityFull},
+		},
+		logs: map[string]explorerMatchedLog{key: {}},
+	}
+	if x.transferKeepsParent(transfer) {
+		t.Fatal("visible addresses were treated as a token event grant")
+	}
+	x.logs[key] = explorerMatchedLog{emitter: historyRenderEmitter{metadata: historyfacts.Emitter{
+		HasGrant: true,
+		Rules:    &readprivacyabi.EventRulesField{Wildcard: true},
+	}}}
+	if !x.transferKeepsParent(transfer) {
+		t.Fatal("visible transfer with event access lost its parent")
+	}
+	x.detailed[to] = explorerdata.AddressVisibility{}
+	if x.transferKeepsParent(transfer) {
+		t.Fatal("a single visible counterparty was treated as sufficient")
+	}
+	x.own[from] = true
+	delete(x.logs, key)
+	if !x.transferKeepsParent(transfer) {
+		t.Fatal("own-wallet transfer lost its parent")
 	}
 }

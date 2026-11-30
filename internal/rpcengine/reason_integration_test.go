@@ -14,7 +14,7 @@ import (
 )
 
 func TestObservedReasonsCaptureActualBranchesWithoutChangingCallerResponse(t *testing.T) {
-	for _, name := range []string{"method", "sender", "policy", "wallet source", "auth", "shape", "expired view", "cancel", "deadline"} {
+	for _, name := range []string{"method", "sender", "policy", "missing trace evidence", "wallet source", "auth", "shape", "expired view", "cancel", "deadline"} {
 		t.Run(name, func(t *testing.T) {
 			f, n := newFixture(), &node{}
 			var clock atomic.Int64
@@ -33,6 +33,10 @@ func TestObservedReasonsCaptureActualBranchesWithoutChangingCallerResponse(t *te
 				f.bindings[0].Allow[0].StorageAddress = addressC
 				call["data"] = "0x01020304"
 				want = activityreasondata.PolicyNoMatchingRule
+			case "missing trace evidence":
+				n.mutate = func(root map[string]any) { delete(root, "type") }
+				call["data"] = "0x01020304"
+				want, class = activityreasondata.ExecutionUnavailable, rpcengine.UnavailableCompletion
 			case "wallet source":
 				call["from"] = walletAddress
 				wallets = walletResolver(func(context.Context, string) (nativeadmission.WalletSnapshot, error) {
@@ -88,6 +92,9 @@ func TestObservedReasonsCaptureActualBranchesWithoutChangingCallerResponse(t *te
 				if private != "" && bytes.Contains(body, []byte(private)) {
 					t.Fatal("admin-only diagnostic leaked to ordinary caller", private)
 				}
+			}
+			if (name == "policy" || name == "missing trace evidence") && !bytes.Contains(body, []byte(`"error":{"code":-32001,"message":"not authorized"}`)) {
+				t.Fatal("public response must be the same generic denial", string(body))
 			}
 			if name == "method" || name == "sender" {
 				if m.ActorID == "" || m.OrganizationID != orgA {

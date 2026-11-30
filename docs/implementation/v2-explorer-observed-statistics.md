@@ -16,16 +16,14 @@ A page sample is never promoted into a total.
 - `page`: the ordinary opaque continuation information, with
   `coverage: "OBSERVED_VISIBLE_PAGE"`.
 
-The three observed fields are decimal strings. They are page samples, separate
-from the optional `counts` results described below. For example, an empty
-visible page has three zero counts, but it can still have a continuation. These
-zeros describe the page; they do not claim that no other transactions exist.
+The three observed fields are decimal strings for the returned page. An empty
+page has three zero counts.
 
-Use the returned `page.next` as `cursor`, with the same `limit`, to examine the
-next page. `hasMore: null` with `scanLimited: true` means the bounded read cannot
-yet determine whether another visible transaction exists. Even
-`hasMore: false` only ends that traversal; the current page's counts never become
-an all-history total.
+Use `page.next` as `cursor` with the same `limit`. OPS returns a continuation
+only if it has verified another visible row within its read budget. This keeps
+the raw index scan position and its completion private. When `hasMore` is false,
+the current traversal ends. For sparse history, narrower query filters can help
+locate visible rows beyond the current scan budget.
 
 `GET /api/v2/explorer/stats/tx-history?interval=day&limit=30` groups the emitted
 visible transaction page into `{timestamp, count}` buckets. Both values are

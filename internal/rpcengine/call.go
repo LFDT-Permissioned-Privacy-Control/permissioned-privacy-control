@@ -283,6 +283,11 @@ func (e *Engine) call(ctx context.Context, assertion, explicitOrg string, rawReq
 	}
 	var execution *rpcexecution.CallExecution
 	var scopeSourceErr error
+	// Until the full execution is authorized, its evidence availability is
+	// internal. Keep the audit outcome distinct from the public denial.
+	evidenceUnavailable := func() Response {
+		return observation.failure(UnavailableCompletion, denied(req.id), activityreasondata.ExecutionUnavailable)
+	}
 	if simulationProfile(e.snapshot.Metadata().Profile) {
 		execution, err = client.AcquireSimulationCall(ctx, req.call, req.block, func(destination common.Address) bool {
 			var actual string
@@ -306,19 +311,19 @@ func (e *Engine) call(ctx context.Context, assertion, explicitOrg string, rawReq
 		if scopeSourceErr == nil && errors.As(err, &category) && category.Code == rpcexecution.RootScopeDenied {
 			return observation.failure(DeniedCompletion, denied(req.id), activityreasondata.AccessDenied)
 		}
-		return responseError(req.id, -32002, "execution unavailable")
+		return evidenceUnavailable()
 	}
 	if req.call.Creation() {
 		creation, known := execution.CreationContext(0)
 		if !known || !creation.Address.Known {
-			return responseError(req.id, -32002, "execution unavailable")
+			return evidenceUnavailable()
 		}
 		var actual string
 		var matched bool
 		if current != nil {
 			actual, matched, err = current.selectOrg(ctx, explicitOrg, creation.Address.Value)
 			if err != nil {
-				return responseError(req.id, -32002, "execution unavailable")
+				return evidenceUnavailable()
 			}
 		} else {
 			actual, matched = selectedAddressOrganization(view, explicitOrg, creation.Address.Value)
@@ -333,10 +338,10 @@ func (e *Engine) call(ctx context.Context, assertion, explicitOrg string, rawReq
 	native := e.native
 	if current != nil {
 		if current.collect(ctx, execution) != nil {
-			return responseError(req.id, -32002, "execution unavailable")
+			return evidenceUnavailable()
 		}
 		if current.requireExecution(ctx, client) != nil {
-			return responseError(req.id, -32002, "execution unavailable")
+			return evidenceUnavailable()
 		}
 		native, err = current.engine()
 		if err != nil {

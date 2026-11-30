@@ -368,13 +368,13 @@ func (x *explorerRender) transaction(row explorerquery.Record) (any, bool, error
 		return *shadow.To
 	}())
 	union := false
-	for _, tr := range x.contextTransfers {
-		if tr.TxHash == hash && (x.visibility(tr.From).Level == explorerdata.VisibilityFull || x.visibility(tr.To).Level == explorerdata.VisibilityFull) {
-			union = true
-			break
-		}
-	}
 	if !x.result.current.Profile().Strict() {
+		for _, tr := range x.contextTransfers {
+			if tr.TxHash == hash && x.transferKeepsParent(tr) {
+				union = true
+				break
+			}
+		}
 		opts.VisibleTxHashes[hash] = opts.ListedTxHashes[hash] || union
 	}
 	label := x.result.request.operation.Label
@@ -532,7 +532,7 @@ func (x *explorerRender) transfer(row explorerquery.Record) (explorerdata.TokenT
 		}
 		return strings.ToLower(common.BytesToAddress(topics[i][12:]).Hex())
 	}
-	zero := strings.ToLower(common.Address{}.Hex())
+	zero := common.Address{}.Hex()
 	match := false
 	amount := func(v any) string {
 		n, ok := v.(*big.Int)
@@ -578,6 +578,29 @@ func (x *explorerRender) transfer(row explorerquery.Record) (explorerdata.TokenT
 	x.visibility(t.To)
 	return t, true, nil
 }
+func (x *explorerRender) transferKeepsParent(t explorerdata.TokenTransfer) bool {
+	from, to := strings.ToLower(t.From), strings.ToLower(t.To)
+	if x.own[from] || x.own[to] {
+		return true
+	}
+	m, ok := x.logs[explorerprivacy.TransferLogKey(t.TxHash, t.LogIndex)]
+	if !ok {
+		return false
+	}
+	matches := func(address string) bool {
+		return address == (common.Address{}).Hex() || x.visibility(address).Level == explorerdata.VisibilityFull
+	}
+	if m.emitter.metadata.Admin {
+		return x.visibility(from).Level == explorerdata.VisibilityFull || x.visibility(to).Level == explorerdata.VisibilityFull
+	}
+	return hasTransferEventAccess(m) && matches(from) && matches(to)
+}
+
+func hasTransferEventAccess(m explorerMatchedLog) bool {
+	e := m.emitter.metadata
+	return e.Admin || e.HasGrant && e.Rules != nil && (e.Rules.Wildcard || len(e.Rules.Rules) > 0)
+}
+
 func (x *explorerRender) renderTransfer(t explorerdata.TokenTransfer) (explorerdata.TokenTransfer, bool, error) {
 	m, ok := x.logs[explorerprivacy.TransferLogKey(t.TxHash, t.LogIndex)]
 	if !ok {
@@ -596,7 +619,7 @@ func (x *explorerRender) renderTransfer(t explorerdata.TokenTransfer) (explorerd
 	if len(out.Rows) == 0 {
 		return t, false, nil
 	}
-	eventAccess := m.emitter.metadata.Admin || m.emitter.metadata.HasGrant && (m.emitter.metadata.Rules != nil && (m.emitter.metadata.Rules.Wildcard || len(m.emitter.metadata.Rules.Rules) > 0))
+	eventAccess := hasTransferEventAccess(m)
 	filtered, e := explorerprivacy.ApplyTransferEventAccess(out.Rows, out.EventAccessExempt, map[string]bool{t.TokenAddress: eventAccess})
 	if e != nil || len(filtered) == 0 {
 		return t, false, e
@@ -892,7 +915,7 @@ func (x *explorerRender) other(row explorerquery.Record) (any, bool, error) {
 }
 func (x *explorerRender) render(data explorerquery.Data, count int) ([]byte, error) {
 	items := []any{}
-	var last *explorerquery.Position
+	var last, lastVisible *explorerquery.Position
 	processed := 0
 	moreVisible := false
 	for i, row := range data.Rows[:count] {
@@ -923,6 +946,7 @@ func (x *explorerRender) render(data explorerquery.Data, count int) ([]byte, err
 		last = &pos
 		if ok {
 			items = append(items, value)
+			lastVisible = &pos
 		}
 	}
 	request := x.result.request
@@ -933,32 +957,24 @@ func (x *explorerRender) render(data explorerquery.Data, count int) ([]byte, err
 		x.result.payload = items[0]
 		return json.Marshal(items[0])
 	}
-	page := wire.PageInfo{Population: wire.Population, Consistency: data.Consistency, EndedAt: data.EndedAt, HistoryFrom: qptr(data.HistoryFrom)}
+	// The indexer's scan boundary is private. Supply a continuation only
+	// when policy admitted an additional row, and position it on a row
+	// already returned to the caller. Keep raw progress for internal counts.
+	page := wire.PageInfo{Population: wire.Population, Consistency: data.Consistency, EndedAt: "ENDED_AT_UNSPECIFIED", HistoryFrom: qptr(data.HistoryFrom), HasMore: &moreVisible}
 	exhausted := data.Exhausted && processed == len(data.Rows) && count == len(data.Rows) && !moreVisible
-	if exhausted {
-		v := false
-		page.HasMore = &v
-	} else {
-		page.ScanLimited = !moreVisible
-		if moreVisible {
-			v := true
-			page.HasMore = &v
-		}
-		if processed == len(data.Rows) && count == len(data.Rows) && !moreVisible && data.Next != nil {
-			pos := *data.Next
-			last = &pos
-		}
-		if last == nil {
+	if !exhausted && !moreVisible && processed == len(data.Rows) && count == len(data.Rows) && data.Next != nil {
+		pos := *data.Next
+		last = &pos
+	}
+	if moreVisible {
+		if lastVisible == nil {
 			return nil, explorerquery.ErrTooBroad
 		}
-		next, e := x.result.owner.sealExplorerCursor(x.result, *last)
+		next, e := x.result.owner.sealExplorerCursor(x.result, *lastVisible)
 		if e != nil {
 			return nil, e
 		}
 		page.Next = &next
-		// The raw Indexer page may already have reached its floor, while OPS
-		// stopped at an earlier visible row. This continuation still has work.
-		page.EndedAt = "ENDED_AT_UNSPECIFIED"
 	}
 	x.result.scanPosition = last
 	x.result.scanExhausted = exhausted
