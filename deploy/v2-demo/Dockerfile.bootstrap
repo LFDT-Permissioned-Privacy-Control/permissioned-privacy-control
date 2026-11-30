@@ -1,6 +1,6 @@
 # Offline demo initialization and explicitly public test wallet only. This image
 # is separate from the production OPS runtime and never supplies Core tokens.
-FROM golang:1.26.9-trixie AS builder
+FROM golang:1.26.11-trixie AS builder
 WORKDIR /app
 ENV GOMAXPROCS=2 CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY go.mod go.sum ./

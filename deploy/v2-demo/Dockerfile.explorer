@@ -1,4 +1,4 @@
-FROM golang:1.26.9-trixie AS builder
+FROM golang:1.26.11-trixie AS builder
 WORKDIR /app
 ENV GOMAXPROCS=2 CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY backend/go.mod backend/go.sum ./
