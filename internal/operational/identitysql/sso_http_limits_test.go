@@ -20,8 +20,8 @@ func TestE1SSOAndAuthShareEightSlots(t *testing.T) {
 	s := attachSSO(t, x, []string{d.Org}, false)
 	view, client, _ := ssorelayHandler(t, s)
 	var releases []func()
-	for range 8 {
-		release, ok := x.serviceOne.TryAdmitHTTP()
+	for i := range 8 {
+		release, ok := x.serviceOne.TryAdmitHTTP(fmt.Sprintf("192.0.2.%d:1234", i+1))
 		if !ok {
 			t.Fatal("normal eight-slot bound")
 		}
@@ -80,8 +80,8 @@ func TestE1ActualSocketBodyDeadline(t *testing.T) {
 	}
 	_, _ = io.Copy(io.Discard, connection)
 	var releases []func()
-	for range 8 {
-		release, ok := x.serviceOne.TryAdmitHTTP()
+	for i := range 8 {
+		release, ok := x.serviceOne.TryAdmitHTTP(fmt.Sprintf("192.0.2.%d:1234", i+1))
 		if !ok {
 			t.Fatal("stalled body retained admission slot")
 		}
@@ -144,14 +144,14 @@ func TestE1AdmissionHeldThroughDelayedActualOutput(t *testing.T) {
 		t.Fatal("actual output not reached")
 	}
 	var releases []func()
-	for range 7 {
-		release, ok := x.serviceOne.TryAdmitHTTP()
+	for i := range 7 {
+		release, ok := x.serviceOne.TryAdmitHTTP(fmt.Sprintf("192.0.2.%d:1234", i+1))
 		if !ok {
 			t.Fatal("expected seven remaining slots")
 		}
 		releases = append(releases, release)
 	}
-	if release, ok := x.serviceOne.TryAdmitHTTP(); ok {
+	if release, ok := x.serviceOne.TryAdmitHTTP("192.0.2.100:1234"); ok {
 		release()
 		t.Fatal("slot released before writer completion")
 	}
@@ -164,7 +164,7 @@ func TestE1AdmissionHeldThroughDelayedActualOutput(t *testing.T) {
 		t.Fatal("output outlived earlier write deadline")
 	}
 	<-result
-	release, ok := x.serviceOne.TryAdmitHTTP()
+	release, ok := x.serviceOne.TryAdmitHTTP("192.0.2.100:1234")
 	if !ok {
 		t.Fatal("completed output retained slot")
 	}
