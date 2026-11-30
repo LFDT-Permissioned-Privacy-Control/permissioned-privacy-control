@@ -48,6 +48,7 @@ type Service struct {
 	app        MultiStore
 	proofStore PrivadoProofStore
 	httpSlots  chan struct{}
+	httpPeers  httpPeerAdmissions
 	scope      Scope
 	metadata   Metadata
 	issuer     identity.Issuer

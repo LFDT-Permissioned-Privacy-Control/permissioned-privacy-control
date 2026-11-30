@@ -2,7 +2,9 @@ package identitybroker
 
 import (
 	"crypto/ed25519"
+	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 
 	"privacy-proxy/internal/identity"
@@ -100,19 +102,50 @@ func NewMulti(c MultiConfig) (*Service, error) {
 	return s, nil
 }
 
-// TryAdmitHTTP bounds the whole owned broker instance across all its NewMulti
-// handlers. It does not queue. Fixed public OPTIONS does not call this method.
-func (s *Service) TryAdmitHTTP() (func(), bool) {
+type httpPeerAdmissions struct {
+	mu     sync.Mutex
+	active map[netip.Addr]int
+}
+
+// TryAdmitHTTP bounds concurrent broker requests across login and SSO. A
+// single socket peer cannot take more than half of the global slots.
+// Forwarded headers do not establish the peer identity.
+func (s *Service) TryAdmitHTTP(remote string) (func(), bool) {
 	if !s.IsMulti() || s.httpSlots == nil {
+		return nil, false
+	}
+	host, _, _ := net.SplitHostPort(remote)
+	addr, _ := netip.ParseAddr(host)
+	addr = addr.Unmap().WithZone("")
+	peers := &s.httpPeers
+	peers.mu.Lock()
+	if peers.active[addr] >= MaxMultiHTTPInFlight/2 {
+		peers.mu.Unlock()
 		return nil, false
 	}
 	select {
 	case s.httpSlots <- struct{}{}:
-		var once sync.Once
-		return func() { once.Do(func() { <-s.httpSlots }) }, true
 	default:
+		peers.mu.Unlock()
 		return nil, false
 	}
+	if peers.active == nil {
+		peers.active = make(map[netip.Addr]int, MaxMultiHTTPInFlight)
+	}
+	peers.active[addr]++
+	peers.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			peers.mu.Lock()
+			peers.active[addr]--
+			if peers.active[addr] == 0 {
+				delete(peers.active, addr)
+			}
+			<-s.httpSlots
+			peers.mu.Unlock()
+		})
+	}, true
 }
 func (s *Service) Close() {
 	if s != nil && s.privado != nil {

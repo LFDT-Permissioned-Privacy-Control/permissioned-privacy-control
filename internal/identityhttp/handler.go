@@ -234,7 +234,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, 403, "forbidden")
 		return
 	}
-	release, ok := h.admit(w)
+	release, ok := h.admit(w, r.RemoteAddr)
 	if !ok {
 		return
 	}
@@ -272,9 +272,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) admit(w http.ResponseWriter) (func(), bool) {
+func (h *Handler) admit(w http.ResponseWriter, remote string) (func(), bool) {
 	if h.multi {
-		release, ok := h.service.TryAdmitHTTP()
+		release, ok := h.service.TryAdmitHTTP(remote)
 		if !ok {
 			failure(w, 503, "busy")
 		}

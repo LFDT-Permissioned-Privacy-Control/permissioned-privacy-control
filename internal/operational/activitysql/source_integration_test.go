@@ -104,6 +104,9 @@ func TestActualReaderImmutableHeadOrderingTimeAndWholeAggregate(t *testing.T) {
 	if err := low.SealOne(ctx, low.Binding().Base+1, attributed(t, testEntry(t, low.Binding(), 1, at), "eth_call", true).Data); err != nil {
 		t.Fatal(err)
 	}
+	if err := reader.VerifyRetainedChain(ctx); err != nil {
+		t.Fatal("online verification of the retained chain", err)
+	}
 	pinned, err := reader.Open(ctx, reference, at)
 	if err != nil {
 		t.Fatal(err)

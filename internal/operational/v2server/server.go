@@ -373,6 +373,16 @@ func (s *Server) Serve(ctx context.Context) error {
 			slog.Error("activity recorder stopped")
 		}
 	}()
+	auditContext, stopAudit := context.WithCancel(workers)
+	defer stopAudit()
+	var auditDone chan struct{}
+	if reader := s.data.activityReader; reader != nil {
+		auditDone = make(chan struct{})
+		go func() {
+			defer close(auditDone)
+			verifyActivityOnSchedule(auditContext, reader.VerifyRetainedChain)
+		}()
+	}
 	server := &http.Server{Addr: s.config.Listen, Handler: s.handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{s.certificate}}}
 	done := make(chan struct{})
 	shutdownDone := make(chan struct{})
@@ -391,9 +401,31 @@ func (s *Server) Serve(ctx context.Context) error {
 	err := server.ListenAndServeTLS("", "")
 	close(done)
 	<-shutdownDone
+	stopAudit()
+	if auditDone != nil {
+		<-auditDone
+	}
 	s.Close()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
+}
+
+func verifyActivityOnSchedule(ctx context.Context, verify func(context.Context) error) {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			err := verify(pass)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				slog.Error("scheduled activity chain verification failed", "err", err)
+			}
+		}
+	}
 }

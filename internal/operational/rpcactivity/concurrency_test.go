@@ -176,3 +176,35 @@ func TestLocalCapRejectsBeforeBodyRecorderAndEngineWithOriginalDeadline(t *testi
 		})
 	}
 }
+
+func TestExpensiveRPCConcurrencyAllowsMoreWorkAfterRelease(t *testing.T) {
+	actor := localActor(1)
+	preflights, traces := newLocalConcurrency(256), newLocalConcurrency(256)
+	for _, work := range []*localConcurrency{preflights, traces} {
+		releases := make([]func(), 0, perPrincipalExpensiveRPCConcurrency)
+		for range perPrincipalExpensiveRPCConcurrency {
+			release, ok := work.tryAcquireWithin(actor, perPrincipalExpensiveRPCConcurrency)
+			if !ok {
+				t.Fatal("independent work class rejected below its limit")
+			}
+			releases = append(releases, release)
+			defer release()
+		}
+		if _, ok := work.tryAcquireWithin(actor, perPrincipalExpensiveRPCConcurrency); ok {
+			t.Fatal("a principal exceeded the concurrent limit")
+		}
+		otherRelease, ok := work.tryAcquireWithin(localActor(2), perPrincipalExpensiveRPCConcurrency)
+		if !ok {
+			t.Fatal("a different principal lost access to a work slot")
+		}
+		otherRelease()
+		releases[0]()
+		for range 128 {
+			release, ok := work.tryAcquireWithin(actor, perPrincipalExpensiveRPCConcurrency)
+			if !ok {
+				t.Fatal("completed work was counted against a rate quota")
+			}
+			release()
+		}
+	}
+}

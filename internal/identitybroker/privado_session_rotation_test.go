@@ -220,3 +220,28 @@ func TestPrivadoSessionRestoreMalformedOrUnauthenticatedEvidenceNeverFallsBack(t
 		})
 	}
 }
+
+func TestBrokerAdmissionReservesSlotsForOtherPeers(t *testing.T) {
+	service, _, _, _, _, _ := evidenceRotationFixture(t, false)
+	first, second := "192.0.2.1:1234", "192.0.2.2:1234"
+	for range MaxMultiHTTPInFlight / 2 {
+		release, ok := service.TryAdmitHTTP(first)
+		if !ok {
+			t.Fatal("first peer rejected below its concurrent limit")
+		}
+		defer release()
+	}
+	if _, ok := service.TryAdmitHTTP("[::ffff:192.0.2.1]:2345"); ok {
+		t.Fatal("same peer received an extra slot under another address representation")
+	}
+	for range MaxMultiHTTPInFlight / 2 {
+		release, ok := service.TryAdmitHTTP(second)
+		if !ok {
+			t.Fatal("first peer prevented another peer from signing in")
+		}
+		defer release()
+	}
+	if _, ok := service.TryAdmitHTTP("192.0.2.3:1234"); ok {
+		t.Fatal("broker exceeded its total concurrent limit")
+	}
+}

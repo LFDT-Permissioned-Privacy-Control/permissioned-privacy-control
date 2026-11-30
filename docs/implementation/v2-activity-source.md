@@ -155,6 +155,12 @@ every predecessor during settlement; the drained owner recovery/verifier walks
 the retained format2 chain from its actual anchor. Owner/writer integrity remains
 part of the named operational trust boundary.
 
+The serving process also checks its retained activity chain hourly with the
+activity reader role. Each pass checks one read-only snapshot against its
+retention anchor, committed head and stored row counters. It has a two-minute
+deadline and logs failures for operators. The scheduled check takes no writer
+lock and does not change readiness or repair the chain.
+
 Startup registers an immutable run before appending. A global range has width
 2^40 and index1..8,388,607, with at most64 total allocation draws. Already
 registered collisions may consume draws; a fresh unregistered range at or below

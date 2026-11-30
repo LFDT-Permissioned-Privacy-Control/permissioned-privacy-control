@@ -60,7 +60,7 @@ func (h *Handler) publicPrivado(w http.ResponseWriter, r *http.Request) bool {
 		failure(w, 405, "method_not_allowed")
 		return true
 	}
-	release, ok := h.admit(w)
+	release, ok := h.admit(w, r.RemoteAddr)
 	if !ok {
 		return true
 	}

@@ -121,6 +121,13 @@ A late successful
 call does not clear a newer cooldown. This is per-instance node-load protection,
 not a shared rate quota or a guarantee against network denial of service.
 
+The server allows up to four concurrent signed transaction preflights and
+four concurrent debug traces per verified principal on each OPS instance.
+Each operation releases its slot when its request finishes. Login and SSO
+share eight concurrent requests, with up to four per TCP peer. If a reverse
+proxy connects on behalf of all clients, those clients share that peer's
+four slots. The server uses the socket address for this check.
+
 ## Operational storage and workers
 
 Initialize stores using their offline administration commands and distinct
@@ -145,7 +152,9 @@ sharing that database before the owner migration. The explicit owner-only
 `downgrade-to-005 --drained` operation supports an old-image rollback without
 rewriting history or changing grants; see [activity source](v2-activity-source.md).
 
-The server runs its activity sealing and health loop. The deployment separately
+The server seals activity, checks its health and verifies the retained activity
+hash chain hourly using its existing read-only credentials. Verification
+failures are written to the service log. The deployment separately
 runs the required indexer, creation observer and selected retention workers.
 Keep owner/retention credentials out of the serving environment and preserve
 the original spool across restarts; do not start a second spool owner.

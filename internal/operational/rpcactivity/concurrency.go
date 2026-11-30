@@ -21,6 +21,8 @@ func (s *Service) bindFairness(c Config) error {
 	}
 	s.verifier = verifier
 	s.fairness = newLocalConcurrency(cap(s.slots))
+	s.preflightWork = newLocalConcurrency(cap(s.slots))
+	s.debugWork = newLocalConcurrency(cap(s.slots))
 	return nil
 }
 
@@ -28,19 +30,23 @@ func (s *Service) acquireFairness(headers []string) (func(), bool) {
 	if s == nil || s.verifier == nil || s.fairness == nil {
 		return nil, false
 	}
-	actor := ""
-	if len(headers) == 1 {
+	return s.fairness.tryAcquire(s.verifiedActor(headers))
+}
+
+func (s *Service) verifiedActor(headers []string) string {
+	if s.verifier != nil && len(headers) == 1 {
 		parts := strings.Split(headers[0], " ")
 		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") && parts[1] != "" {
 			if principal, err := s.verifier.VerifyAccess(parts[1]); err == nil {
-				actor = principal.ActorID()
+				return principal.ActorID()
 			}
 		}
 	}
-	return s.fairness.tryAcquire(actor)
+	return ""
 }
 
 const perPrincipalConcurrency = 50
+const perPrincipalExpensiveRPCConcurrency = 4
 const anonymousConcurrency = 50
 
 // localConcurrency stores active verified actors only. The service's existing
@@ -58,6 +64,10 @@ func newLocalConcurrency(maxActors int) *localConcurrency {
 }
 
 func (l *localConcurrency) tryAcquire(actor string) (func(), bool) {
+	return l.tryAcquireWithin(actor, perPrincipalConcurrency)
+}
+
+func (l *localConcurrency) tryAcquireWithin(actor string, limit int) (func(), bool) {
 	if l == nil || actor != "" && !identity.ValidActorID(actor) {
 		return nil, false
 	}
@@ -70,7 +80,7 @@ func (l *localConcurrency) tryAcquire(actor string) (func(), bool) {
 		l.anonymous++
 	} else {
 		n := l.actors[actor]
-		if n >= perPrincipalConcurrency || n == 0 && len(l.actors) >= l.maxActors {
+		if n >= limit || n == 0 && len(l.actors) >= l.maxActors {
 			l.mu.Unlock()
 			return nil, false
 		}

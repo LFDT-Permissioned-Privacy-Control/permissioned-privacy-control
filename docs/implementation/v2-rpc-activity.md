@@ -30,17 +30,18 @@ The native-only constructor path retains its existing behavior.
 ## Operation and delivery
 
 Every handler alias from one service shares an immediate HTTP limit derived
-from the existing recorder's `InFlight` value. There is no second numeric
-concurrency setting or waiting queue. One service owns the supported aliases for
-one recorder/network; creating several services is not a way to multiply this
-bound. The final assembly must enforce that topology.
+from the existing recorder's `InFlight` value. One service owns the supported
+aliases for one recorder and network. Signed transaction preflight and debug
+tracing also have separate caps on simultaneous requests per verified
+principal. Admission is immediate, with no waiting queue.
 
 The handler establishes real read/write deadlines, capped at twenty seconds or
 the earlier parent deadline. A ResponseWriter wrapper must support `Unwrap`.
 Unsupported deadline control rejects before reading the body or doing node work.
-The handler reserves recorder capacity before parsing, identity, node acquisition,
-financial admission, Guard enqueue or broadcast. Capacity rejection performs no
-business action and has no fabricated completion row.
+The handler reads a bounded request body and classifies the method for admission.
+It reserves recorder capacity before engine parsing and authorization, node
+acquisition, financial admission, Guard enqueue or broadcast. Capacity rejection
+performs no business action and writes no completion row.
 
 The engine executes once and returns an opaque result bound to that engine and
 the **same original View**. It captures the actual actor, successfully selected

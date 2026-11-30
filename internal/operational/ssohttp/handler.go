@@ -152,7 +152,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	release, ok := h.broker.TryAdmitHTTP()
+	release, ok := h.broker.TryAdmitHTTP(r.RemoteAddr)
 	if !ok {
 		fail(w, 503, "temporarily_unavailable")
 		return

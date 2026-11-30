@@ -38,62 +38,8 @@ func FinalizeRecovery(ctx context.Context, dsn string, scope Scope, acknowledge 
 		if err := validateRuns(ctx, tx, s); err != nil {
 			return err
 		}
-		last, prev, err := anchor(ctx, tx, s.chain)
-		if err != nil {
+		if err := verifyRetainedChain(ctx, tx, s, false); err != nil {
 			return err
-		}
-		if last > s.headID {
-			return a.ErrUnavailable
-		}
-		var count, bytes int64
-		for {
-			rows, err := tx.Query(ctx, `SELECT `+logColumns+` FROM public.access_logs WHERE chain_name=$1 AND id>$2 ORDER BY id LIMIT 1024`, s.chain, last)
-			if err != nil {
-				return a.ErrUnavailable
-			}
-			page := make([]logRow, 0, 1024)
-			ids := make([]string, 0, 1024)
-			for rows.Next() {
-				l, err := scanLog(rows)
-				if err != nil {
-					rows.Close()
-					return err
-				}
-				page = append(page, l)
-				ids = append(ids, l.run)
-			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return a.ErrUnavailable
-			}
-			if len(page) == 0 {
-				break
-			}
-			runs, err := loadRuns(ctx, tx, ids)
-			if err != nil {
-				return err
-			}
-			for _, l := range page {
-				if l.id <= last || !registered(runs[l.run], l.envelope, uint64(l.seq), s) {
-					return a.ErrUnavailable
-				}
-				content := audit.AccessLogChainContentV2(l.id, l.actor, l.method, l.ip, l.status, l.http, l.at, l.correlation, l.params)
-				h := sha256.Sum256([]byte(prev + content))
-				if hex.EncodeToString(h[:]) != l.hash {
-					return a.ErrUnavailable
-				}
-				if count >= s.limits.Rows || int64(len(l.params)) > s.limits.Bytes-bytes {
-					return a.ErrTooBroad
-				}
-				count++
-				bytes += int64(len(l.params))
-				last = l.id
-				prev = l.hash
-			}
-		}
-		if count != s.rows || bytes != s.bytes || last != s.headID || prev != s.headHash {
-			return a.ErrUnavailable
 		}
 		if err := checkIDAllocator(ctx, tx); err != nil {
 			return err
@@ -110,6 +56,90 @@ func FinalizeRecovery(ctx context.Context, dsn string, scope Scope, acknowledge 
 		}
 		return nil
 	})
+}
+
+// VerifyRetainedChain checks one stable snapshot without taking the writer lock
+// or requiring owner privileges. The scoped reader view and the retained head
+// counters let a row missing from the qualified view fail verification.
+func (r *Reader) VerifyRetainedChain(ctx context.Context) error {
+	if r == nil || r.store == nil {
+		return a.ErrInvalid
+	}
+	tx, err := begin(ctx, r.pool, true)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	s, err := r.readState(ctx, tx)
+	if err != nil {
+		return err
+	}
+	return verifyRetainedChain(ctx, tx, s, true)
+}
+
+func verifyRetainedChain(ctx context.Context, tx pgx.Tx, s sourceState, reader bool) error {
+	relation := "public.access_logs"
+	if reader {
+		relation = "ops_activity_v1.qualified_logs"
+	}
+	last, prev, err := anchor(ctx, tx, s.chain)
+	if err != nil {
+		return err
+	}
+	if last > s.headID {
+		return a.ErrUnavailable
+	}
+	var count, bytes int64
+	for {
+		rows, err := tx.Query(ctx, `SELECT `+logColumns+` FROM `+relation+` WHERE chain_name=$1 AND id>$2 ORDER BY id LIMIT 1024`, s.chain, last)
+		if err != nil {
+			return a.ErrUnavailable
+		}
+		page := make([]logRow, 0, 1024)
+		ids := make([]string, 0, 1024)
+		for rows.Next() {
+			l, err := scanLog(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			page = append(page, l)
+			ids = append(ids, l.run)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return a.ErrUnavailable
+		}
+		if len(page) == 0 {
+			break
+		}
+		runs, err := loadRuns(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		for _, l := range page {
+			if l.id <= last || !registered(runs[l.run], l.envelope, uint64(l.seq), s) {
+				return a.ErrUnavailable
+			}
+			content := audit.AccessLogChainContentV2(l.id, l.actor, l.method, l.ip, l.status, l.http, l.at, l.correlation, l.params)
+			h := sha256.Sum256([]byte(prev + content))
+			if hex.EncodeToString(h[:]) != l.hash {
+				return a.ErrUnavailable
+			}
+			if count >= s.limits.Rows || int64(len(l.params)) > s.limits.Bytes-bytes {
+				return a.ErrTooBroad
+			}
+			count++
+			bytes += int64(len(l.params))
+			last = l.id
+			prev = l.hash
+		}
+	}
+	if count != s.rows || bytes != s.bytes || last != s.headID || prev != s.headHash {
+		return a.ErrUnavailable
+	}
+	return nil
 }
 
 // A table-only restore must not mark ready with an ID sequence behind retained

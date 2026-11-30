@@ -54,6 +54,8 @@ type Service struct {
 	organizations  []string
 	slots          chan struct{}
 	fairness       *localConcurrency
+	preflightWork  *localConcurrency
+	debugWork      *localConcurrency
 	verifier       *identity.Verifier
 }
 
@@ -225,22 +227,22 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
-	release, admitted := s.acquireFairness(r.Header.Values("Authorization"))
+	authorization := r.Header.Values("Authorization")
+	actor := s.verifiedActor(authorization)
+	release, admitted := s.fairness.tryAcquire(actor)
 	if !admitted {
 		write(w, http.StatusTooManyRequests, busy)
 		return
 	}
 	defer release()
-	slot, err := s.recorder.Reserve()
-	if err != nil {
-		write(w, 503, busy)
-		return
-	}
-	// Every successful reservation is completed once. No I/O retry or background
-	// replacement can release its credit before the actual Append returns.
 	transport := func(status int) {
+		slot, err := s.recorder.Reserve()
+		if err != nil {
+			write(w, 503, busy)
+			return
+		}
 		code := int32(-32600)
-		_, err := completeReference(w, slot, activitylog.Completion{Method: "rpc.invalid_transport", TrustedIP: peer(r.RemoteAddr), HTTPStatus: uint16(status), RPCErrorCode: &code, Outcome: activitylog.Invalid, Reason: activityreasondata.InvalidRequestShape})
+		_, err = completeReference(w, slot, activitylog.Completion{Method: "rpc.invalid_transport", TrustedIP: peer(r.RemoteAddr), HTTPStatus: uint16(status), RPCErrorCode: &code, Outcome: activitylog.Invalid, Reason: activityreasondata.InvalidRequestShape})
 		if err != nil {
 			write(w, 503, busy)
 			return
@@ -271,6 +273,33 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	stateMethod := route.Method
 	if canonical, known := rpcmethoddata.CanonicalBuiltin(stateMethod); known {
 		stateMethod = canonical
+	}
+	// Isolate expensive work by verified actor. These slots are released on
+	// completion and place no limit on requests per second or per day.
+	if actor != "" && decoded && s.engine != nil {
+		var work *localConcurrency
+		switch {
+		case s.traceMethods[stateMethod] || s.minedMethods[stateMethod]:
+			work = s.debugWork
+		case route.Method == "eth_sendRawTransaction":
+			work = s.preflightWork
+		}
+		if work != nil {
+			releaseWork, admitted := work.tryAcquireWithin(actor, perPrincipalExpensiveRPCConcurrency)
+			if !admitted {
+				write(w, http.StatusTooManyRequests, busy)
+				return
+			}
+			defer releaseWork()
+		}
+	}
+
+	// Every successful reservation is completed once. No I/O retry or background
+	// replacement can release its credit before the actual Append returns.
+	slot, err := s.recorder.Reserve()
+	if err != nil {
+		write(w, 503, busy)
+		return
 	}
 	if decoded && s.engine != nil && s.utilityMethods[stateMethod] {
 		result.trace = s.engine.UtilityObserved(ctx, assertion, org, raw)
