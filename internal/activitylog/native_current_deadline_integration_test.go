@@ -49,14 +49,16 @@ func TestNativeCurrentOriginalDeadlineThroughActualAppend(t *testing.T) {
 		n.mu.Lock()
 		n.onTrace = func() { time.Sleep(300 * time.Millisecond) }
 		n.mu.Unlock()
+		t.Cleanup(func() {
+			n.mu.Lock()
+			n.onTrace = nil
+			n.mu.Unlock()
+		})
 		start := time.Now()
 		out := engine.Call(context.Background(), token, orgA, []byte(body))
-		if out.Result != nil || out.Error == nil || out.Error.Code != -32002 || time.Since(start) > time.Second {
-			t.Fatal("direct Background lacked original bounded deadline", out, time.Since(start))
+		if out.Result != nil || out.Error == nil || out.Error.Code != -32001 || time.Since(start) > time.Second {
+			t.Fatal("evidence timeout must return a bounded generic denial", out, time.Since(start))
 		}
-		n.mu.Lock()
-		n.onTrace = nil
-		n.mu.Unlock()
 	})
 	t.Run("short-parent-beats-operation-limit", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
