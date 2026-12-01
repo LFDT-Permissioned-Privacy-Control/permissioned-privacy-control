@@ -212,7 +212,7 @@ async function checkDisclosure(admin, deployer, reader, hash) {
     await admin.page.getByRole('button', { name: value.result.items.length ? 'Next page' : 'Continue', exact: true }).click(); eventsRead = await next;
   }
   assert.ok(foundEvent, 'Case Events must include the actual sample contract log');
-  await admin.page.getByText('Raw payload', { exact: true }).first().click();
+  await admin.page.getByTestId('disclosure-event-card').first().getByText('Transaction details', { exact: true }).click();
   await admin.page.getByRole('button', { name: 'Download this page', exact: true }).waitFor();
   assert.equal(await admin.page.getByRole('alert').count(), 0);
   stage = 'disclosure-reader-denied';
