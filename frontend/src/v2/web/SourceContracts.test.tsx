@@ -21,6 +21,29 @@ it('filters contracts by name/address and retains named linkage and read group m
  await userEvent.click(screen.getByRole('button',{name:'Clear search'})); await userEvent.click(screen.getByRole('button',{name:'Read grants'}))
  expect(screen.getByRole('dialog')).toHaveTextContent('Reader'); expect(screen.getByRole('dialog')).toHaveTextContent('Read grants control history eligibility')
 })
+it('shows org-admin groups alongside explicit read grants and links to their execution rules', async () => {
+ const groups = fixtureDocuments()['groups.json']
+ const project = await fixtureProject({
+   'groups.json': {
+     ...groups,
+     spec: {
+       groups: groups.spec.groups.map(group => group.slug === 'deployer'
+         ? { ...group, name: 'Org Admins', isOrgAdmin: true, claims: [] }
+         : group),
+     },
+   },
+ })
+ render(<SourceContracts project={project} root="source" organization={org} />)
+
+ await userEvent.click(screen.getByRole('button', { name: 'Read grants' }))
+ const dialog = within(screen.getByRole('dialog'))
+ const roleSection = within(dialog.getByRole('region', { name: 'Org-admin groups' }))
+ expect(roleSection.getByText('Org Admins')).toBeInTheDocument()
+ expect(roleSection.getByText(/org-admin role provides contract read access/)).toBeInTheDocument()
+ expect(roleSection.queryByText('Reader')).not.toBeInTheDocument()
+ expect(roleSection.getByRole('link', { name: 'Execution Policy' })).toHaveAttribute('href', '/admin/rbac/execution-policy?org=' + org)
+ expect(dialog.getByRole('button', { name: 'Reader' })).toBeInTheDocument()
+})
 it('rederives an open inspector by stable contract ID, and never reopens a removed inspector', async () => {
  const first=await fixtureProject(), docs=fixtureDocuments(), registry=docs['registry.json']
  const pane=render(<SourceContracts project={first} root="source" organization={org} />)

@@ -46,6 +46,7 @@ export function SourceContracts(props: Props) {
 function ContractsContent({ project, root, organization, path }: Props & { path: string }) {
   const doc = documentValue(project, root, path), spec = object(doc.spec)
   const contracts = contractRows(spec.contracts), groups = groupsOf(project, root, organization)
+  const orgAdminGroups = groups.filter(group => group.isOrgAdmin)
   const [modal, setModal] = useState<Modal | null>(null)
   const [search, setSearch] = useSourceViewState('search', ''), [offset, setOffset] = useSourceViewState('offset', 0)
   const current = modal ? contracts.find(c => c.id === modal.id) : null
@@ -75,6 +76,19 @@ function ContractsContent({ project, root, organization, path }: Props & { path:
     <p className="flex items-start gap-2 text-xs text-neutral-500"><Info className="mt-0.5 h-4 w-4 shrink-0" />These counts describe the displayed configuration. Opening it does not change running permissions.</p>
     <Dialog open={!!modal && !!current} onOpenChange={open => { if (!open) setModal(null) }}><DialogContent className="max-w-5xl max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>{String(current?.name ?? '')} — {modal?.kind === 'grants' ? 'read grants' : 'contract'}</DialogTitle></DialogHeader>
       {current && <div className="space-y-5"><ContractHeader name={String(current.name)} address={String(current.address)}>{modal?.kind === 'grants' && <p className="rounded-lg border border-primary-100 bg-primary-50 p-3 text-sm text-primary">Read grants control history eligibility and event visibility. They do not permit execution. <SourcePolicyLink page="execution-policy" organization={organization}>Review execution rules</SourcePolicyLink>.</p>}</ContractHeader><SourceContractFlags value={current} /><SourceContractABI contract={current} />
+        {orgAdminGroups.length > 0 && (
+          <section aria-label="Org-admin groups" className="space-y-2 rounded-lg border border-neutral-200 p-4">
+            <h4 className="text-sm font-medium">Org-admin groups</h4>
+            <ul className="space-y-1 text-sm text-neutral-700">
+              {orgAdminGroups.map(group => <li key={group.id}>{group.name}</li>)}
+            </ul>
+            <p className="text-xs text-neutral-500">
+              The org-admin role provides contract read access in this organization.{' '}
+              <SourcePolicyLink page="execution-policy" organization={organization}>Execution Policy</SourcePolicyLink>
+              {' shows the callable functions and conditions for these groups.'}
+            </p>
+          </section>
+        )}
         {modal?.kind === 'grants' ? <SourceViewScope id={'read-grants:' + String(current.id)}><SourceReadGrants contract={current} groups={groups} /></SourceViewScope> : <details><summary className="cursor-pointer text-sm font-medium">Advanced contract source</summary><pre className="mt-2 whitespace-pre-wrap break-all text-xs">{JSON.stringify(current, null, 2)}</pre></details>}
         <div className="flex justify-end"><Button variant="outline" onClick={() => setModal(null)}>Close {modal?.kind === 'grants' ? 'read grants' : 'contract'}</Button></div>
       </div>}
