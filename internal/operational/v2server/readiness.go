@@ -84,7 +84,7 @@ func (p *readiness) check(parent context.Context) bool {
 	return ready && p.local() == nil && ctx.Err() == nil
 }
 
-func (s *Server) addReadyNode(client *rpcexecution.MetadataClient, credential rpcexecution.Credential, requireSync bool, org string) {
+func (s *runtimeGeneration) addReadyNode(client *rpcexecution.MetadataClient, credential rpcexecution.Credential, requireSync bool, org string) {
 	// Distinct credential bindings on the same URL are independent dependencies.
 	// Hash private material for startup-only de-duplication; never log it.
 	raw, _ := json.Marshal(struct {

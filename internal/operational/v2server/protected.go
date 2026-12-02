@@ -98,7 +98,7 @@ func modelEra(c Era) (historynamespace.ModelEra, error) {
 	return era, nil
 }
 
-func (s *Server) mountProtected(ctx context.Context, p *dataPlane, wb walletops.ServiceBinding, ws walletops.ExpectedState) error {
+func (s *Server) openProtected(ctx context.Context, p *dataResources) error {
 	c := s.config.Protected
 	era, e := modelEra(c.NamespaceEra)
 	if e != nil {
@@ -108,12 +108,27 @@ func (s *Server) mountProtected(ctx context.Context, p *dataPlane, wb walletops.
 	if e != nil {
 		return e
 	}
-	namespace, e := admissionsql.OpenNamespaceReader(ctx, dsn, admission.NetworkBinding(p.network), p.admissionState.Generation, era)
+	p.protectedNamespace, e = admissionsql.OpenNamespaceReader(ctx, dsn, admission.NetworkBinding(p.network), p.admissionState.Generation, era)
 	if e != nil {
 		return e
 	}
-	s.close = append(s.close, namespace.Close)
-	s.readyChecks = append(s.readyChecks, namespace.CheckReady)
+	s.close = append(s.close, p.protectedNamespace.Close)
+	s.readyChecks = append(s.readyChecks, p.protectedNamespace.CheckReady)
+	dsn, e = secret(c.AppDSNEnv)
+	if e != nil {
+		return e
+	}
+	p.disclosureStore, e = disclosuresql.Open(ctx, dsn)
+	if e != nil {
+		return e
+	}
+	s.close = append(s.close, p.disclosureStore.Close)
+	s.readyChecks = append(s.readyChecks, p.disclosureStore.CheckReady)
+	return nil
+}
+
+func (g *runtimeGeneration) mountProtected(ctx context.Context, p *dataPlane, wb walletops.ServiceBinding, ws walletops.ExpectedState) error {
+	c := g.config.Protected
 	nodes := map[string]protectedsource.NodeConfig{}
 	for _, n := range c.Nodes {
 		if _, exists := nodes[n.OrganizationID]; exists {
@@ -129,26 +144,16 @@ func (s *Server) mountProtected(ctx context.Context, p *dataPlane, wb walletops.
 		if e != nil {
 			return e
 		}
-		s.addReadyNode(readyClient, cr, true, n.OrganizationID)
+		g.addReadyNode(readyClient, cr, true, n.OrganizationID)
 	}
 	render, e := dataKeys(c.RenderKeys)
 	if e != nil {
 		return e
 	}
-	sources, e := protectedsource.New(ctx, protectedsource.Config{Snapshot: s.core, RenderKeys: render, Network: p.network, Index: p.index, ExpectedIndex: p.index.Metadata(), Namespace: namespace, Nodes: nodes, Wallet: disclosurewallet.Config{Store: p.walletReader, Binding: wb, ExpectedState: ws}, Finance: admissionsql.FinanceReaderConfig{Store: p.admissionReader, Network: admission.NetworkBinding(p.network), ExpectedState: p.admissionState}, Activity: p.activityReader, Clock: time.Now})
+	sources, e := protectedsource.New(ctx, protectedsource.Config{Snapshot: g.core, RenderKeys: render, Network: p.network, Index: p.index, ExpectedIndex: p.index.Metadata(), Namespace: p.protectedNamespace, Nodes: nodes, Wallet: disclosurewallet.Config{Store: p.walletReader, Binding: wb, ExpectedState: ws}, Finance: admissionsql.FinanceReaderConfig{Store: p.admissionReader, Network: admission.NetworkBinding(p.network), ExpectedState: p.admissionState}, Activity: p.activityReader, Clock: time.Now})
 	if e != nil {
 		return e
 	}
-	dsn, e = secret(c.AppDSNEnv)
-	if e != nil {
-		return e
-	}
-	store, e := disclosuresql.Open(ctx, dsn)
-	if e != nil {
-		return e
-	}
-	s.close = append(s.close, store.Close)
-	s.readyChecks = append(s.readyChecks, store.CheckReady)
 	admin, e := adminKeys(c.AdminCursorKeys)
 	if e != nil {
 		return e
@@ -157,7 +162,7 @@ func (s *Server) mountProtected(ctx context.Context, p *dataPlane, wb walletops.
 	if e != nil {
 		return e
 	}
-	cases, e := disclosurecase.NewWithRetainedData(disclosurecase.Config{Snapshot: s.core, Clock: time.Now, Store: store, StoreEpoch: c.StoreEpoch, CursorKeys: admin}, disclosurecase.RetainedDataConfig{Network: p.network, Sources: sources, RenderKeys: render, CursorKeys: cursors})
+	cases, e := disclosurecase.NewWithRetainedData(disclosurecase.Config{Snapshot: g.core, Clock: time.Now, Store: p.disclosureStore, StoreEpoch: c.StoreEpoch, CursorKeys: admin}, disclosurecase.RetainedDataConfig{Network: p.network, Sources: sources, RenderKeys: render, CursorKeys: cursors})
 	if e != nil {
 		return e
 	}
@@ -165,11 +170,11 @@ func (s *Server) mountProtected(ctx context.Context, p *dataPlane, wb walletops.
 	if e != nil {
 		return e
 	}
-	handler.Register(s.handler)
+	handler.Register(g.handler)
 	financial, e := compliancehttp.New(p.financial)
 	if e != nil {
 		return e
 	}
-	financial.Register(s.handler)
+	financial.Register(g.handler)
 	return nil
 }

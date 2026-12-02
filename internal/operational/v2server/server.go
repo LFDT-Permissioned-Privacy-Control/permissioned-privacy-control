@@ -16,52 +16,56 @@ import (
 	b "privacy-proxy/internal/identitybroker"
 	"privacy-proxy/internal/identitybroker/azure"
 	"privacy-proxy/internal/identityhttp"
-	"privacy-proxy/internal/operational/configurationviewer"
 	"privacy-proxy/internal/operational/identitysql"
 	"privacy-proxy/internal/operational/identityweb"
-	"privacy-proxy/internal/operational/ssohttp"
 	"privacy-proxy/internal/operational/ssosql"
 	"privacy-proxy/internal/operational/walletsql"
 	"privacy-proxy/internal/policybundle"
 	"privacy-proxy/internal/policyprofiles"
-	"privacy-proxy/internal/selfhttp"
-	"privacy-proxy/internal/ssopolicy"
 	m "privacy-proxy/internal/ssotransaction"
-	"privacy-proxy/internal/version"
-	"privacy-proxy/internal/wallethttp"
 	"privacy-proxy/internal/walletops"
 )
 
-// Server is deliberately SQL-linked. Its Core snapshot is a single immutable
-// pointer; the broker has its separately approved, differently profiled bundle.
+// Server owns the listener and shared state. Every runtime generation uses
+// the same broker, transports, stores, recorder and background workers.
 type Server struct {
-	core             *policybundle.CatalogSnapshot
-	handler          *http.ServeMux
-	config           Config
-	certificate      tls.Certificate
-	close            []func()
-	once             sync.Once
-	data             *dataPlane
-	dataReady        bool // set only by the actual shared RPC/Explorer/protected assembly
-	closed           atomic.Bool
-	readyChecks      []func(context.Context) error
-	ready            *readiness
-	readyNodes       map[[32]byte]bool
-	nodeObservations map[[32]byte]*observedNode
-	diagnosticNodes  map[string][]*observedNode
+	config      Config
+	certificate tls.Certificate
+	close       []func()
+	once        sync.Once
+	closed      atomic.Bool
+	readyChecks []func(context.Context) error
+	resources   servingResources
+	active      *runtimeGeneration
+}
+
+type servingResources struct {
+	brokerSnapshot *policybundle.CatalogSnapshot
+	broker         *b.Service
+	browser        *identityhttp.Handler
+	web            *identityweb.Handler
+	origin         string
+	walletBinding  walletops.ServiceBinding
+	walletState    walletops.ExpectedState
+	walletStore    *walletsql.Store
+	ssoStore       *ssosql.Store
+	data           *dataResources
 }
 
 func (s *Server) Close() {
 	if s != nil {
 		s.closed.Store(true)
 		s.once.Do(func() {
+			if s.active != nil {
+				s.active.release()
+			}
 			for i := len(s.close) - 1; i >= 0; i-- {
 				s.close[i]()
 			}
 		})
 	}
 }
-func (s *Server) Handler() http.Handler { return s.handler }
+func (s *Server) Handler() http.Handler { return s.active.handler }
 func load(ctx context.Context, s Selection, profile string) (*policybundle.CatalogSnapshot, error) {
 	if _, e := digest(s.ManifestDigest); e != nil {
 		return nil, e
@@ -80,7 +84,7 @@ func Open(parent context.Context, c Config) (*Server, error) {
 	if parent == nil {
 		return nil, ErrInvalid
 	}
-	s := &Server{config: c, handler: http.NewServeMux()}
+	s := &Server{config: c}
 	fail := func(stage string) (*Server, error) { s.Close(); return nil, fmt.Errorf("%s startup failed", stage) }
 	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
@@ -88,7 +92,6 @@ func Open(parent context.Context, c Config) (*Server, error) {
 	if e != nil {
 		return fail("Core bundle")
 	}
-	s.core = core
 	if c.ExplorerOrganizationID != "" && !(references{core}).Organization(c.ExplorerOrganizationID) {
 		return fail("Explorer organization")
 	}
@@ -124,11 +127,6 @@ func Open(parent context.Context, c Config) (*Server, error) {
 	if !ok {
 		return fail("broker profile")
 	}
-	viewer, e := configurationviewer.New(configurationviewer.Config{Settings: c.ConfigurationViewer, Snapshot: core, Origin: source.WebOrigin, Clock: time.Now})
-	if e != nil {
-		return fail("configuration viewer settings")
-	}
-	viewer.Register(s.handler)
 	binding := b.ServiceBinding{Environment: brokerSnapshot.Metadata().Environment, DeploymentID: c.Broker.DeploymentID, Origin: source.WebOrigin}
 	ns, e := binding.Namespace(auth.Issuer().Issuer)
 	if e != nil {
@@ -202,17 +200,10 @@ func Open(parent context.Context, c Config) (*Server, error) {
 	if e != nil {
 		return fail("broker HTTP")
 	}
-	browser.Register(s.handler)
-	self, e := selfhttp.New(selfhttp.Config{Snapshot: core, Origin: source.WebOrigin, Clock: time.Now})
-	if e != nil {
-		return fail("self HTTP")
-	}
-	self.Register(s.handler)
 	web, e := identityweb.New(identityweb.Config{Snapshot: brokerSnapshot, Files: os.DirFS(c.WebDirectory)})
 	if e != nil {
 		return fail("browser assets")
 	}
-	web.Register(s.handler)
 	coverage, e := walletsql.Digest(c.Wallet.CoverageDigest)
 	if e != nil {
 		return fail("wallet coverage")
@@ -233,56 +224,6 @@ func Open(parent context.Context, c Config) (*Server, error) {
 		return fail("wallet namespace")
 	}
 	s.readyChecks = append(s.readyChecks, func(ctx context.Context) error { return walletStore.CheckReady(ctx, walletNS, walletState) })
-	wallet, e := walletops.New(walletops.Config{Snapshot: core, Clock: time.Now, Binding: walletBinding, State: walletState, Store: walletStore})
-	if e != nil {
-		return fail("wallet")
-	}
-	walletHTTP, e := wallethttp.New(wallet)
-	if e != nil {
-		return fail("wallet HTTP")
-	}
-	walletHTTP.RegisterLinks(s.handler)
-	clientBytes, e := readPinned(c.SSO.Clients, 256<<10)
-	if e != nil {
-		return fail("SSO clients")
-	}
-	clients, e := ssopolicy.Compile(clientBytes, coreIDs, references{core})
-	if e != nil {
-		return fail("SSO clients catalog")
-	}
-	runtimeBytes, e := readPinned(c.SSO.Runtime, 64<<10)
-	if e != nil {
-		return fail("SSO runtime")
-	}
-	runtimeDigest, e := digest(c.SSO.Runtime.Digest)
-	if e != nil {
-		return fail("SSO runtime digest")
-	}
-	var runtime ssohttp.RuntimeSource
-	if jsonDecodeRuntime(runtimeBytes, &runtime) != nil {
-		return fail("SSO runtime source")
-	}
-	contextKey, e := binarySecret(runtime.ContextKey.FromEnv, 32)
-	if e != nil {
-		return fail("SSO context key")
-	}
-	grantKey, e := binarySecret(runtime.GrantKey.FromEnv, 32)
-	if e != nil {
-		return fail("SSO grant key")
-	}
-	clientSecrets := []ssohttp.SecretBinding{}
-	seen := map[string]bool{}
-	for _, client := range clients.Clients() {
-		ref := client.Source().Secret.FromEnv
-		if !seen[ref] {
-			value, e := secret(ref)
-			if e != nil {
-				return fail("SSO client secret")
-			}
-			seen[ref] = true
-			clientSecrets = append(clientSecrets, ssohttp.SecretBinding{FromEnv: ref, Value: []byte(value)})
-		}
-	}
 	ssoNS, e := m.NamespaceFor(m.Digest(ns), source.WebOrigin)
 	if e != nil {
 		return fail("SSO namespace")
@@ -298,42 +239,21 @@ func Open(parent context.Context, c Config) (*Server, error) {
 	}
 	s.close = append(s.close, ssoStore.Close)
 	s.readyChecks = append(s.readyChecks, ssoStore.CheckReady)
-	sso, e := ssohttp.New(ssohttp.Config{CoreSnapshot: core, BrokerSnapshot: brokerSnapshot, Broker: broker, Store: ssoStore, Clients: clients, RuntimeSourceJSON: runtimeBytes, ExpectedSourceSHA256: runtimeDigest, EncryptionBindings: []ssohttp.SecretBinding{{FromEnv: runtime.ContextKey.FromEnv, Value: contextKey}, {FromEnv: runtime.GrantKey.FromEnv, Value: grantKey}}, ClientSecretBindings: clientSecrets, Clock: time.Now, SecurityLog: slog.Default()})
+	s.resources = servingResources{brokerSnapshot: brokerSnapshot, broker: broker, browser: browser, web: web, origin: source.WebOrigin,
+		walletBinding: walletBinding, walletState: walletState, walletStore: walletStore, ssoStore: ssoStore}
+	s.resources.data, e = s.openDataResources(ctx, core, walletBinding, walletState)
 	if e != nil {
-		return fail("SSO HTTP")
+		return fail("data resources")
 	}
-	sso.Register(s.handler)
-	s.data, e = s.buildData(ctx, walletBinding, walletState)
+	if e = s.openProtected(ctx, s.resources.data); e != nil {
+		return fail("protected stores")
+	}
+	s.active, e = s.buildGeneration(ctx, c, core)
 	if e != nil {
-		return fail("data plane")
+		s.Close()
+		return nil, e
 	}
-	if e = s.mountRPC(s.data); e != nil {
-		return fail("RPC HTTP")
-	}
-	if e = s.mountAccessLogs(s.data); e != nil {
-		return fail("access logs")
-	}
-	if e = s.mountProtected(ctx, s.data, walletBinding, walletState); e != nil {
-		return fail("protected data")
-	}
-	s.dataReady = true
-	s.ready = newReadiness(func() error {
-		if s.closed.Load() || !s.dataReady || s.data == nil {
-			return ErrInvalid
-		}
-		return s.data.recorder.Healthy()
-	}, s.readyChecks)
-	diagnostics := newDiagnosticsSampler(s.ready, s.diagnosticNodes)
-	diagnosticsHTTP, e := selfhttp.NewDiagnostics(selfhttp.DiagnosticsConfig{Config: selfhttp.Config{Snapshot: core, Origin: source.WebOrigin, Clock: time.Now}, Build: selfhttp.BuildIdentity{Version: version.Version, Commit: version.Commit, BuiltAt: version.BuildTime}, Sample: diagnostics.sample})
-	if e != nil {
-		return fail("diagnostics HTTP")
-	}
-	diagnosticsHTTP.Register(s.handler)
-	s.handler.HandleFunc("GET /health/ready", s.ready.handler)
-	s.handler.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
-	})
+
 	return s, nil
 }
 
@@ -353,37 +273,37 @@ func (s *Server) Serve(ctx context.Context) error {
 	// The approved delivery profile advertises actual data consumers. Do not
 	// start a partial identity-only listener under that profile while they are
 	// still being composed; no placeholder route stands in for those services.
-	if !s.dataReady {
+	if s.active == nil {
 		return errors.New("Core delivery consumers are not configured")
 	}
-	if ctx == nil || s.data == nil || s.data.recorder == nil || s.data.recorder.CheckHealth() != nil {
+	if ctx == nil || s.resources.data == nil || s.resources.data.recorder == nil || s.resources.data.recorder.CheckHealth() != nil {
 		return ErrInvalid
 	}
 	// The sealer and feed outlive the HTTP drain. Request cancellation is not a
 	// reason to close SQL/Pebble underneath a still-owned completion operation.
 	workers, stopWorkers := context.WithCancel(context.Background())
 	defer stopWorkers()
-	if s.data.feed != nil {
-		if e := s.data.feed.Start(workers); e != nil {
+	if s.resources.data.feed != nil {
+		if e := s.resources.data.feed.Start(workers); e != nil {
 			return e
 		}
 	}
 	go func() {
-		if e := s.data.recorder.Run(workers); e != nil && !s.closed.Load() {
+		if e := s.resources.data.recorder.Run(workers); e != nil && !s.closed.Load() {
 			slog.Error("activity recorder stopped")
 		}
 	}()
 	auditContext, stopAudit := context.WithCancel(workers)
 	defer stopAudit()
 	var auditDone chan struct{}
-	if reader := s.data.activityReader; reader != nil {
+	if reader := s.resources.data.activityReader; reader != nil {
 		auditDone = make(chan struct{})
 		go func() {
 			defer close(auditDone)
 			verifyActivityOnSchedule(auditContext, reader.VerifyRetainedChain)
 		}()
 	}
-	server := &http.Server{Addr: s.config.Listen, Handler: s.handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{s.certificate}}}
+	server := &http.Server{Addr: s.config.Listen, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{s.certificate}}}
 	done := make(chan struct{})
 	shutdownDone := make(chan struct{})
 	go func() {

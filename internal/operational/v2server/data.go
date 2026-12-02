@@ -19,6 +19,7 @@ import (
 	"privacy-proxy/internal/nodeapproval"
 	"privacy-proxy/internal/operational/activitysql"
 	"privacy-proxy/internal/operational/admissionsql"
+	"privacy-proxy/internal/operational/disclosuresql"
 	"privacy-proxy/internal/operational/explorerindex"
 	"privacy-proxy/internal/operational/walletsql"
 	"privacy-proxy/internal/policybundle"
@@ -32,32 +33,41 @@ import (
 	"privacy-proxy/internal/walletops"
 )
 
-// dataPlane owns concrete restricted adapters. It cannot accept a handler,
-// principal, arbitrary SQL callback or a replacement permission evaluator.
-type dataPlane struct {
+// dataResources are owned by the listener process. Policy revisions reuse the
+// same restricted adapters, local activity spool and worker lifetimes.
+type dataResources struct {
 	network             networkidentity.Binding
-	native              *rpcengine.Engine
-	metadata            *rpcengine.MetadataEngine
-	state               *rpcengine.StateEngine
-	history             *rpcengine.HistoryEngine
-	explorer            *rpcengine.ExplorerEngine
-	recorder            *activitylog.Recorder
+	wallets             *walletadapter.Resolver
 	feed                *quotefeed.Service
 	walletReader        *walletsql.Store
+	admissionWriter     *admissionsql.Store
 	admissionReader     *admissionsql.Store
-	namespaceFacts      *admissionsql.Store
 	address             *admissionsql.AddressReader
 	addressBinding      creationfacts.AddressReadBinding
 	shares              *admissionsql.ShareReader
 	shareBinding        historyfacts.ShareBinding
 	index               *explorerindex.Reader
 	indexBinding        explorerquery.Binding
+	activityWriter      *activitysql.Writer
 	activityReader      *activitysql.Reader
+	recorder            *activitylog.Recorder
 	transport           http.RoundTripper
 	reference           creationfacts.Source
 	referenceCredential rpcexecution.Credential
 	admissionState      admission.ExpectedState
-	financial           *admission.Service
+	protectedNamespace  *admissionsql.NamespaceReader
+	disclosureStore     *disclosuresql.Store
+}
+
+// dataPlane holds the consumers bound to one immutable Core snapshot.
+type dataPlane struct {
+	*dataResources
+	native    *rpcengine.Engine
+	metadata  *rpcengine.MetadataEngine
+	state     *rpcengine.StateEngine
+	history   *rpcengine.HistoryEngine
+	explorer  *rpcengine.ExplorerEngine
+	financial *admission.Service
 }
 
 func endpointCredential(c *Credential) (rpcexecution.Credential, string, error) {
@@ -71,11 +81,10 @@ func endpointCredential(c *Credential) (rpcexecution.Credential, string, error) 
 	return rpcexecution.Credential{Header: c.Header, Value: value}, c.FromEnv, nil
 }
 
-// buildData opens only existing stores. Bootstrap, migrations, source leases,
-// observer publication and privileged retention remain offline operations.
-func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws walletops.ExpectedState) (*dataPlane, error) {
+// openDataResources opens only existing stores and binds process-owned dependencies.
+func (s *Server) openDataResources(ctx context.Context, core *policybundle.CatalogSnapshot, wb walletops.ServiceBinding, ws walletops.ExpectedState) (*dataResources, error) {
 	c := s.config.Data
-	p := &dataPlane{network: networkidentity.Binding{Environment: wb.Environment, ChainID: wb.ChainID, GenesisHash: wb.GenesisHash, DeploymentID: wb.DeploymentID}}
+	p := &dataResources{network: networkidentity.Binding{Environment: wb.Environment, ChainID: wb.ChainID, GenesisHash: wb.GenesisHash, DeploymentID: wb.DeploymentID}}
 	key, e := p.network.Key()
 	if e != nil {
 		return nil, ErrInvalid
@@ -112,12 +121,12 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 	if e != nil {
 		return nil, e
 	}
-	writer, e := admissionsql.OpenCreationObserved(ctx, dsn, admission.DefaultCreationLimits())
+	p.admissionWriter, e = admissionsql.OpenCreationObserved(ctx, dsn, admission.DefaultCreationLimits())
 	if e != nil {
 		return nil, e
 	}
-	s.close = append(s.close, writer.Close)
-	s.readyChecks = append(s.readyChecks, func(ctx context.Context) error { return writer.CheckReady(ctx, key, p.admissionState) })
+	s.close = append(s.close, p.admissionWriter.Close)
+	s.readyChecks = append(s.readyChecks, func(ctx context.Context) error { return p.admissionWriter.CheckReady(ctx, key, p.admissionState) })
 	dsn, e = secret(c.Admission.ReaderDSNEnv)
 	if e != nil {
 		return nil, e
@@ -137,12 +146,12 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 	if e != nil {
 		return nil, e
 	}
-	p.namespaceFacts, e = admissionsql.OpenCreationFacts(ctx, dsn)
+	namespaceFacts, e := admissionsql.OpenCreationFacts(ctx, dsn)
 	if e != nil {
 		return nil, e
 	}
-	s.close = append(s.close, p.namespaceFacts.Close)
-	s.readyChecks = append(s.readyChecks, func(ctx context.Context) error { return p.namespaceFacts.CheckReady(ctx, key, p.admissionState) })
+	s.close = append(s.close, namespaceFacts.Close)
+	s.readyChecks = append(s.readyChecks, func(ctx context.Context) error { return namespaceFacts.CheckReady(ctx, key, p.admissionState) })
 	sourceSet, e := digest(c.Admission.AddressSourceSetDigest)
 	if e != nil {
 		return nil, e
@@ -152,7 +161,7 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 		return nil, e
 	}
 	p.addressBinding = creationfacts.AddressReadBinding{Network: network, State: creationfacts.State{Generation: p.admissionState.Generation, Coverage: creationfacts.Digest(coverage)}, SourceSet: creationfacts.Digest(sourceSet), Reference: creationfacts.Digest(reference), Profile: creationfacts.CurrentAddressProfile, Limits: creationfacts.DefaultAddressReadLimits()}
-	p.address, e = admissionsql.NewAddressReader(p.namespaceFacts, p.addressBinding)
+	p.address, e = admissionsql.NewAddressReader(namespaceFacts, p.addressBinding)
 	if e != nil {
 		return nil, e
 	}
@@ -171,11 +180,69 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 		return nil, e
 	}
 	s.readyChecks = append(s.readyChecks, func(ctx context.Context) error { return p.walletReader.CheckReady(ctx, ns, ws) })
-	wallets, e := walletadapter.New(p.walletReader, ns, ws, time.Now)
+	p.wallets, e = walletadapter.New(p.walletReader, ns, ws, time.Now)
 	if e != nil {
 		return nil, e
 	}
-	runtime, ok := s.core.Runtime()
+	p.indexBinding = explorerquery.Binding{Network: p.network, APIVersion: "chain_indexer.v2"}
+	p.index, e = explorerindex.OpenReader(ctx, c.Index.GRPCURL, p.indexBinding, explorerindex.DefaultLimits())
+	if e != nil {
+		return nil, e
+	}
+	s.close = append(s.close, p.index.Close)
+	scope := activitysql.Scope{NetworkKey: key, SourceID: c.Activity.SourceID, ExpectedGeneration: c.Activity.Generation}
+	dsn, e = secret(c.Activity.WriterDSNEnv)
+	if e != nil {
+		return nil, e
+	}
+	p.activityWriter, e = activitysql.OpenWriter(ctx, dsn, scope)
+	if e != nil {
+		return nil, e
+	}
+	s.close = append(s.close, p.activityWriter.Close)
+	s.readyChecks = append(s.readyChecks, p.activityWriter.CheckReady)
+	dsn, e = secret(c.Activity.ReaderDSNEnv)
+	if e != nil {
+		return nil, e
+	}
+	p.activityReader, e = activitysql.OpenReader(ctx, dsn, scope)
+	if e != nil {
+		return nil, e
+	}
+	s.close = append(s.close, p.activityReader.Close)
+	s.readyChecks = append(s.readyChecks, p.activityReader.CheckReady)
+	runtime, ok := core.Runtime()
+	if !ok {
+		return nil, ErrInvalid
+	}
+	if definition, plan, ok := runtime.PriceFeed(); ok {
+		var credential quotefeed.CredentialBinding
+		if binding := definition.Source().Credential; binding != nil {
+			value, e := secret(binding.FromEnv)
+			if e != nil {
+				return nil, e
+			}
+			credential = quotefeed.CredentialBinding{FromEnv: binding.FromEnv, Header: c.PriceFeedCredentialHeader, Value: value}
+		} else if c.PriceFeedCredentialHeader != "" {
+			return nil, ErrInvalid
+		}
+		p.feed, e = quotefeed.New(quotefeed.Config{Source: definition, Plan: plan, Clock: time.Now, CredentialBinding: credential, AllowPrivate: c.PriceFeedAllowPrivate})
+		if e != nil {
+			return nil, e
+		}
+		s.close = append(s.close, p.feed.Close)
+	} else if c.PriceFeedCredentialHeader != "" || c.PriceFeedAllowPrivate {
+		return nil, ErrInvalid
+	}
+	return p, nil
+}
+
+func (g *runtimeGeneration) buildData(resources *dataResources, wb walletops.ServiceBinding, ws walletops.ExpectedState) (*dataPlane, error) {
+	p := &dataPlane{dataResources: resources}
+	c := g.config.Data
+	network, transport := p.reference.Network, p.transport
+	credential, ref := p.referenceCredential, p.reference.CredentialRef
+	runtime, ok := g.core.Runtime()
 	if !ok {
 		return nil, ErrInvalid
 	}
@@ -195,15 +262,15 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 		}
 		nodes[n.OrganizationID] = n
 	}
-	if len(nodes) != len(s.core.Organizations()) {
+	if len(nodes) != len(g.core.Organizations()) {
 		return nil, ErrInvalid
 	}
 	methods := map[string]string{}
-	for _, m := range s.core.Methods() {
+	for _, m := range g.core.Methods() {
 		methods[m.Name] = m.Canonical
 	}
 	var captureSources []creationfacts.Source
-	for _, org := range s.core.Organizations() {
+	for _, org := range g.core.Organizations() {
 		n, ok := nodes[org.ID]
 		if !ok {
 			return nil, ErrInvalid
@@ -233,14 +300,14 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 		}
 		rawRefs := map[string]bool{}
 		usedRefs := map[string]bool{}
-		for _, id := range s.core.GroupIDs(org.ID) {
-			g, ok := s.core.Group(org.ID, id)
+		for _, id := range g.core.GroupIDs(org.ID) {
+			group, ok := g.core.Group(org.ID, id)
 			if !ok {
 				return nil, ErrInvalid
 			}
 			ref := ""
-			if g.RpcCredential != nil {
-				ref = g.RpcCredential.FromEnv
+			if group.RpcCredential != nil {
+				ref = group.RpcCredential.FromEnv
 				usedRefs[ref] = true
 			}
 			cr := credentials[ref]
@@ -253,13 +320,13 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 				return nil, e
 			}
 			requireSync := false
-			for _, name := range g.AllowedMethods {
+			for _, name := range group.AllowedMethods {
 				method := methods[name]
 				requireSync = requireSync || historyFamily(method) || method == "debug_traceTransaction" || method == "eth_sendTransaction" || method == "eth_sendRawTransaction" || method == "eth_syncing"
 			}
-			s.addReadyNode(readyClient, cr, requireSync, org.ID)
+			g.addReadyNode(readyClient, cr, requireSync, org.ID)
 			source := creationfacts.Source{Network: network, Organization: org.ID, URL: n.URL, CredentialRef: ref, CredentialHeader: cr.Header, Profile: "reth-prague-included-creations/v1", PragueStart: n.PragueStart, PragueEnd: n.PragueEnd}
-			for _, name := range g.AllowedMethods {
+			for _, name := range group.AllowedMethods {
 				canonical := methods[name]
 				switch {
 				case canonical == "eth_sendTransaction":
@@ -329,7 +396,7 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 			return nil, ErrInvalid
 		}
 	}
-	gate, e := creationcapture.New(creationcapture.Options{Network: network, State: p.addressBinding.State, Reference: p.reference, Sources: captureSources, CaughtUpAssertion: creationfacts.CaughtUpAssertion, Store: writer})
+	gate, e := creationcapture.New(creationcapture.Options{Network: network, State: p.addressBinding.State, Reference: p.reference, Sources: captureSources, CaughtUpAssertion: creationfacts.CaughtUpAssertion, Store: p.admissionWriter})
 	if e != nil {
 		return nil, e
 	}
@@ -338,37 +405,20 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 		return nil, e
 	}
 	var quotes admission.QuoteProvider
-	if definition, plan, ok := runtime.PriceFeed(); ok {
-		var credential quotefeed.CredentialBinding
-		if binding := definition.Source().Credential; binding != nil {
-			value, e := secret(binding.FromEnv)
-			if e != nil {
-				return nil, e
-			}
-			credential = quotefeed.CredentialBinding{FromEnv: binding.FromEnv, Header: c.PriceFeedCredentialHeader, Value: value}
-		} else if c.PriceFeedCredentialHeader != "" {
-			return nil, ErrInvalid
-		}
-		p.feed, e = quotefeed.New(quotefeed.Config{Source: definition, Plan: plan, Clock: time.Now, CredentialBinding: credential, AllowPrivate: c.PriceFeedAllowPrivate})
-		if e != nil {
-			return nil, e
-		}
-		s.close = append(s.close, p.feed.Close)
+	if p.feed != nil {
 		quotes = p.feed
-	} else if c.PriceFeedCredentialHeader != "" || c.PriceFeedAllowPrivate {
-		return nil, ErrInvalid
 	}
-	financial, e := admission.NewCreationObserved(admission.Config{Snapshot: s.core, Clock: time.Now, NetworkBinding: admission.NetworkBinding(p.network), ExpectedState: p.admissionState, Store: writer, QuoteProvider: quotes, ExpectedEvidenceProfile: rawProfile, CursorKeyring: admission.CursorKeyring{Active: admission.CursorKey{ID: c.Admission.CursorKeyID, Key: cursor}}, CaptureGate: gate})
+	financial, e := admission.NewCreationObserved(admission.Config{Snapshot: g.core, Clock: time.Now, NetworkBinding: admission.NetworkBinding(p.network), ExpectedState: p.admissionState, Store: p.admissionWriter, QuoteProvider: quotes, ExpectedEvidenceProfile: rawProfile, CursorKeyring: admission.CursorKeyring{Active: admission.CursorKey{ID: c.Admission.CursorKeyID, Key: cursor}}, CaptureGate: gate})
 	if e != nil {
 		return nil, e
 	}
 	p.financial = financial
-	p.native, e = rpcengine.NewCreationObservedWithMinedTrace(s.core, rpcengine.RawOptions{Utilities: &rpcengine.ExecutionUtilityOptions{NodeSigning: c.NodeSigning}, CallClients: callClients, RawNodes: rawNodes, Wallets: wallets, WalletBinding: wb, WalletState: ws, Admission: financial, CaptureGate: gate, Clock: time.Now, Associations: p.address, AssociationBinding: p.addressBinding}, rpcengine.MinedTraceOptions{Shares: p.shares, ShareExpected: p.shareBinding})
+	p.native, e = rpcengine.NewCreationObservedWithMinedTrace(g.core, rpcengine.RawOptions{Utilities: &rpcengine.ExecutionUtilityOptions{NodeSigning: c.NodeSigning}, CallClients: callClients, RawNodes: rawNodes, Wallets: p.wallets, WalletBinding: wb, WalletState: ws, Admission: financial, CaptureGate: gate, Clock: time.Now, Associations: p.address, AssociationBinding: p.addressBinding}, rpcengine.MinedTraceOptions{Shares: p.shares, ShareExpected: p.shareBinding})
 	if e != nil {
 		return nil, e
 	}
-	s.readyChecks = append(s.readyChecks, p.native.CheckOperationalReadiness, financial.CheckQuoteReadiness)
-	s.close = append(s.close, p.native.Close)
+	g.readyChecks = append(g.readyChecks, p.native.CheckOperationalReadiness, financial.CheckQuoteReadiness)
+	g.close = append(g.close, p.native.Close)
 	raw, e := readPinned(c.MetadataPolicy, 64<<10)
 	if e != nil {
 		return nil, e
@@ -398,7 +448,7 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 	if e != nil {
 		return nil, e
 	}
-	s.addReadyNode(md, credential, true, "")
+	g.addReadyNode(md, credential, true, "")
 	sd, e := rpcexecution.NewStateClient(transport, defaultSource, credential, rpcexecution.DefaultStateLimits())
 	if e != nil {
 		return nil, e
@@ -407,24 +457,18 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 	if e != nil {
 		return nil, e
 	}
-	p.metadata, e = rpcengine.NewMetadata(rpcengine.MetadataConfig{Snapshot: s.core, Policy: mp, Network: p.network, Default: md, Clients: metadataClients, QueryLimits: rpcexecution.DefaultMetadataLimits(), Clock: time.Now})
+	p.metadata, e = rpcengine.NewMetadata(rpcengine.MetadataConfig{Snapshot: g.core, Policy: mp, Network: p.network, Default: md, Clients: metadataClients, QueryLimits: rpcexecution.DefaultMetadataLimits(), Clock: time.Now})
 	if e != nil {
 		return nil, e
 	}
-	p.state, e = rpcengine.NewState(rpcengine.StateConfig{Snapshot: s.core, Policy: sp, Network: p.network, Default: sd, Clients: stateClients, Associations: p.address, AssociationBinding: p.addressBinding, Wallets: wallets, WalletBinding: wb, WalletState: ws, QueryLimits: rpcexecution.DefaultStateLimits(), Clock: time.Now})
+	p.state, e = rpcengine.NewState(rpcengine.StateConfig{Snapshot: g.core, Policy: sp, Network: p.network, Default: sd, Clients: stateClients, Associations: p.address, AssociationBinding: p.addressBinding, Wallets: p.wallets, WalletBinding: wb, WalletState: ws, QueryLimits: rpcexecution.DefaultStateLimits(), Clock: time.Now})
 	if e != nil {
 		return nil, e
 	}
-	p.history, e = rpcengine.NewHistory(rpcengine.HistoryConfig{Snapshot: s.core, Policy: hp, Network: p.network, Default: hd, Clients: historyClients, Wallets: wallets, WalletBinding: wb, WalletState: ws, Shares: p.shares, ShareExpected: p.shareBinding, QueryLimits: rpcexecution.DefaultHistoryReadLimits(), Clock: time.Now})
+	p.history, e = rpcengine.NewHistory(rpcengine.HistoryConfig{Snapshot: g.core, Policy: hp, Network: p.network, Default: hd, Clients: historyClients, Wallets: p.wallets, WalletBinding: wb, WalletState: ws, Shares: p.shares, ShareExpected: p.shareBinding, QueryLimits: rpcexecution.DefaultHistoryReadLimits(), Clock: time.Now})
 	if e != nil {
 		return nil, e
 	}
-	p.indexBinding = explorerquery.Binding{Network: p.network, APIVersion: "chain_indexer.v2"}
-	p.index, e = explorerindex.OpenReader(ctx, c.Index.GRPCURL, p.indexBinding, explorerindex.DefaultLimits())
-	if e != nil {
-		return nil, e
-	}
-	s.close = append(s.close, p.index.Close)
 	cursorKey, e := binarySecret(c.Index.CursorKeyEnv, 32)
 	if e != nil {
 		return nil, e
@@ -433,35 +477,19 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 	if e != nil {
 		return nil, e
 	}
-	p.explorer, e = rpcengine.NewExplorer(rpcengine.ExplorerConfig{Snapshot: s.core, History: p.history, State: p.state, Metadata: p.metadata, Index: p.index, IndexExpected: p.indexBinding, CursorKey: cursorKey, PseudonymKey: pseudonymKey})
+	p.explorer, e = rpcengine.NewExplorer(rpcengine.ExplorerConfig{Snapshot: g.core, History: p.history, State: p.state, Metadata: p.metadata, Index: p.index, IndexExpected: p.indexBinding, CursorKey: cursorKey, PseudonymKey: pseudonymKey})
 	if e != nil {
 		return nil, e
 	}
 
-	scope := activitysql.Scope{NetworkKey: key, SourceID: c.Activity.SourceID, ExpectedGeneration: c.Activity.Generation}
-	dsn, e = secret(c.Activity.WriterDSNEnv)
-	if e != nil {
-		return nil, e
-	}
-	activityWriter, e := activitysql.OpenWriter(ctx, dsn, scope)
-	if e != nil {
-		return nil, e
-	}
-	s.close = append(s.close, activityWriter.Close)
-	s.readyChecks = append(s.readyChecks, activityWriter.CheckReady)
-	dsn, e = secret(c.Activity.ReaderDSNEnv)
-	if e != nil {
-		return nil, e
-	}
-	p.activityReader, e = activitysql.OpenReader(ctx, dsn, scope)
-	if e != nil {
-		return nil, e
-	}
-	s.close = append(s.close, p.activityReader.Close)
-	s.readyChecks = append(s.readyChecks, p.activityReader.CheckReady)
+	return p, nil
+}
+
+func (s *Server) openRecorder(ctx context.Context, p *dataPlane) error {
+	c := s.config.Data
 	configDigest, e := digest(c.Activity.ConfigurationDigest)
 	if e != nil {
-		return nil, e
+		return e
 	}
 	labels := []string{"rpc.invalid_request", "rpc.invalid_transport"}
 	for _, b := range [][]string{p.metadata.OperationBinding().Methods, p.state.OperationBinding().Methods, p.history.OperationBinding().Methods, p.native.TraceOperationBinding().Methods, p.native.MinedTraceOperationBinding().Methods, p.native.UtilityOperationBinding().Methods, p.explorer.OperationBinding().Methods} {
@@ -471,12 +499,12 @@ func (s *Server) buildData(ctx context.Context, wb walletops.ServiceBinding, ws 
 	labels = append(labels, activitymethoddata.OperationalLabels()...)
 	slices.Sort(labels)
 	labels = slices.Compact(labels)
-	p.recorder, e = activitylog.New(ctx, activitylog.Config{Network: p.network, SourceID: c.Activity.SourceID, ProducerID: c.Activity.ProducerID, ExpectedGeneration: c.Activity.Generation, Configuration: activitylog.Digest(configDigest), Methods: labels, Clock: time.Now, BufferDirectory: c.Activity.BufferDirectory, Limits: activitylog.DefaultLimits()}, activityWriter)
+	p.recorder, e = activitylog.New(ctx, activitylog.Config{Network: p.network, SourceID: c.Activity.SourceID, ProducerID: c.Activity.ProducerID, ExpectedGeneration: c.Activity.Generation, Configuration: activitylog.Digest(configDigest), Methods: labels, Clock: time.Now, BufferDirectory: c.Activity.BufferDirectory, Limits: activitylog.DefaultLimits()}, p.activityWriter)
 	if e != nil {
-		return nil, e
+		return e
 	}
 	s.close = append(s.close, func() { _ = p.recorder.Close(context.Background()) })
-	return p, nil
+	return nil
 }
 
 func metadataFamily(s string) bool {
