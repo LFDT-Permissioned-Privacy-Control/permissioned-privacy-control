@@ -12,11 +12,10 @@
 //
 // Intentionally NOT overridden (falls through to embedded *Store):
 //
-//   - GetChainStatsFiltered
 //   - GetTransactionHistoryFiltered
 //
-// These subtract filtered counts / buckets from aggregate stats, which
-// would require scanning every row on the chain. See
+// This calculates viewer-scoped history buckets, which the indexer cannot
+// calculate without scanning its raw transaction results. See
 // docs/rd-855-behavioral-shifts.md §9 / §10 for the product decision
 // still pending.
 
