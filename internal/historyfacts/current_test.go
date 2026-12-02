@@ -1,6 +1,7 @@
 package historyfacts
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -59,6 +60,9 @@ func (s shareTrap) Read(context.Context, ShareQuery) (*SharePass, error) {
 func (s shareTrap) Recheck(context.Context, *SharePass) error {
 	panic("strict rechecked unused share reader")
 }
+func (s shareTrap) Recipient(context.Context, string, uint64, int) ([]common.Hash, error) {
+	panic("strict listed unused share reader")
+}
 
 func (s *shareSource) Metadata() ShareMetadata { return s.meta }
 func (s *shareSource) Read(ctx context.Context, q ShareQuery) (*SharePass, error) {
@@ -68,6 +72,19 @@ func (s *shareSource) Read(ctx context.Context, q ShareQuery) (*SharePass, error
 		return nil, err
 	}
 	return NewSharePass(s.meta.Identity, s.meta.Binding, q, s.rows, fence)
+}
+func (s *shareSource) Recipient(_ context.Context, actor string, through uint64, max int) ([]common.Hash, error) {
+	out := []common.Hash{}
+	for _, row := range s.rows {
+		if slices.Contains(row.Recipients, actor) && row.Witness.AnchorNumber <= through {
+			out = append(out, row.Hash)
+		}
+	}
+	if len(out) > max {
+		return nil, ErrTooBroad
+	}
+	slices.SortFunc(out, func(a, b common.Hash) int { return bytes.Compare(a[:], b[:]) })
+	return out, nil
 }
 func (s *shareSource) Recheck(ctx context.Context, p *SharePass) error {
 	if p.ValidateFor(s.meta.Identity, s.meta.Binding) != nil {

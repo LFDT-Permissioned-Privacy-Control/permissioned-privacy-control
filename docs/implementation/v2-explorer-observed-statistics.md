@@ -19,11 +19,28 @@ A page sample is never promoted into a total.
 The three observed fields are decimal strings for the returned page. An empty
 page has three zero counts.
 
-Use `page.next` as `cursor` with the same `limit`. OPS returns a continuation
-only if it has verified another visible row within its read budget. This keeps
-the raw index scan position and its completion private. When `hasMore` is false,
-the current traversal ends. For sparse history, narrower query filters can help
-locate visible rows beyond the current scan budget.
+Use `page.next` as `cursor` with the same `limit`. When `hasMore` is false, the
+traversal ends. One page carries at most the rows its node evidence allows, so a
+page can hold fewer than `limit` rows and still continue.
+
+The network-wide transaction list, and the statistics and chart built from it,
+read only the transactions the viewer will see, before the page limit:
+
+- transactions sent or received by the viewer's linked wallets;
+- transactions to contracts the viewer reads as an administrator;
+- transactions kept by one of their token transfers under the
+  transfer-participant rules;
+- transactions shared with the viewer (`visibleTo`).
+
+Strict deployments use the viewer's linked wallets only. Rows hidden from the
+viewer are not read, so they neither fill pages nor leave empty ones, and older
+visible rows stay reachable behind newer hidden activity. A page can still hold
+fewer rows than `limit`, or none when a `category` filter removes them, and
+continue. A transaction that names the viewer only inside call data, or only in
+a non-transfer event, is not listed. A viewer with more than 4096 visible
+addresses or shared transactions is served from the newest rows instead; that
+read continues only after verifying another visible row within its budget and
+never exposes the index scan position.
 
 `GET /api/v2/explorer/stats/tx-history?interval=day&limit=30` groups the emitted
 visible transaction page into `{timestamp, count}` buckets. Both values are

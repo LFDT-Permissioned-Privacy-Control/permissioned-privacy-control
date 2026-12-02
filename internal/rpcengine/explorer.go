@@ -9,7 +9,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -208,6 +210,13 @@ func (e *ExplorerEngine) readExplorerPage(ctx context.Context, r *ExplorerOperat
 		r.request.query.Fence = fence
 	}
 	r.request.query.Budget = r.readBudget
+	client := e.config.History.clients[HistoryBindingKey{current.Organization(), current.CredentialRef()}]
+	if client == nil {
+		return r.fail(503, "unavailable", UnavailableCompletion)
+	}
+	if err = selectExplorerCandidates(ctx, r, explorerCapacity(client.Bounds())); err != nil {
+		return r.fail(503, "unavailable", UnavailableCompletion)
+	}
 	pass, err := e.config.Index.ReadCohort(ctx, r.request.query)
 	if err != nil {
 		return explorerSourceFailure(r, err)
@@ -217,10 +226,6 @@ func (e *ExplorerEngine) readExplorerPage(ctx context.Context, r *ExplorerOperat
 	}
 	r.pass = pass
 	data := pass.Data()
-	client := e.config.History.clients[HistoryBindingKey{current.Organization(), current.CredentialRef()}]
-	if client == nil {
-		return r.fail(503, "unavailable", UnavailableCompletion)
-	}
 	// One bounded, fully processed prefix. Never advance across an unqualified
 	// candidate. A short/empty page can carry an authenticated continuation.
 	prefixData := data
@@ -306,6 +311,114 @@ func (e *ExplorerEngine) readExplorerPage(ctx context.Context, r *ExplorerOperat
 	r.captured.Class = SuccessfulCompletion
 	return r
 }
+
+// selectExplorerCandidates narrows a network-wide transaction list to the rows
+// the viewer will see, before the page limit (REDACTION_SPEC §1 Layer 2a), so
+// pages hold visible rows and never reveal hidden ones. The streams mirror the
+// row policy (explorer_render.transaction and RedactTransactions):
+//   - own linked addresses as sender or recipient (participant);
+//   - transactions to a contract the viewer reads as admin (the G10 admin
+//     exemption);
+//   - token transfers that keep their parent (transferKeepsParent): an own
+//     party, a Full party on a token the viewer administers, or two Full or
+//     zero parties on a token whose events the viewer may read;
+//   - visibleTo shares.
+//
+// A non-participant, non-admin row with a hidden side is dropped by G10, so a
+// Full contract alone nominates nothing. A participant named only in call data
+// or only in a non-transfer event (for example an Approval sent on the
+// viewer's behalf) is not nominated; the RPC layer returns null for it too
+// (RD-1317). Strict
+// lists use own linked addresses only (§3.10). Lists with a selected address,
+// hash, block or range keep that filter. A viewer whose Full set or shares
+// exceed the candidate bounds keeps the unfiltered scan.
+func selectExplorerCandidates(ctx context.Context, r *ExplorerOperationResult, capacity int) error {
+	q := &r.request.query
+	switch r.request.operation.Label {
+	case "explorer.transactions", "explorer.transactions_page", "explorer.stats", "explorer.tx_history":
+	default:
+		return nil
+	}
+	if q.Family != explorerquery.Transactions || q.Address != "" || len(q.AddressSet) > 0 || len(q.TokenSet) > 0 || q.Hash != "" || q.Block != nil || q.From != nil || q.Through != nil || q.Search != "" || q.Topic0 != "" || q.Token != "" || q.TokenKind != "" || q.Candidates != nil {
+		return nil
+	}
+	rows := min(capacity, q.RawLimit+1)
+	if rows < 1 {
+		return nil
+	}
+	current := r.current
+	c := &explorerquery.Candidates{Rows: rows}
+	own := map[common.Address]bool{}
+	for _, a := range current.OwnAddresses() {
+		if !own[a] {
+			own[a] = true
+			c.Parties = append(c.Parties, strings.ToLower(a.Hex()))
+		}
+	}
+	sort.Strings(c.Parties)
+	if current.Profile().Strict() {
+		q.Candidates = c
+		return nil
+	}
+	full, err := current.FullAddressSet(explorerquery.MaxCandidateAddresses)
+	if errors.Is(err, historyfacts.ErrTooBroad) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var fullText, fullOrZero, adminTokens, eventTokens []string
+	fullOrZero = append(fullOrZero, strings.ToLower(common.Address{}.Hex()))
+	for _, a := range full {
+		s := strings.ToLower(a.Hex())
+		fullText = append(fullText, s)
+		fullOrZero = append(fullOrZero, s)
+		if own[a] {
+			continue
+		}
+		if current.AdminForDataset(a) {
+			c.Destinations = append(c.Destinations, s)
+		}
+		em := current.Emitter(a)
+		if em.Admin {
+			adminTokens = append(adminTokens, s)
+		}
+		if em.Admin || em.HasGrant && em.Rules != nil && (em.Rules.Wildcard || len(em.Rules.Rules) > 0) {
+			eventTokens = append(eventTokens, s)
+		}
+	}
+	for _, set := range []*[]string{&c.Destinations, &fullText, &fullOrZero, &adminTokens, &eventTokens} {
+		sort.Strings(*set)
+	}
+	if len(c.Parties) > 0 {
+		c.Transfers = append(c.Transfers, explorerquery.TransferCandidates{AnyParty: c.Parties})
+	}
+	if len(adminTokens) > 0 && len(fullText) > 0 {
+		c.Transfers = append(c.Transfers, explorerquery.TransferCandidates{AnyParty: fullText, Tokens: adminTokens})
+	}
+	if len(eventTokens) > 0 {
+		if len(fullOrZero) > explorerquery.MaxCandidateAddresses {
+			return nil
+		}
+		c.Transfers = append(c.Transfers, explorerquery.TransferCandidates{From: fullOrZero, To: fullOrZero, Tokens: eventTokens})
+	}
+	// Every share is listed on every page: the indexer places each by its
+	// actual position, so no admission-time bound has to hold.
+	shares, err := current.SharedTransactions(ctx, math.MaxUint64, explorerquery.MaxCandidateShares)
+	if errors.Is(err, historyfacts.ErrTooBroad) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, h := range shares {
+		c.Shares = append(c.Shares, strings.ToLower(h.Hex()))
+	}
+	sort.Strings(c.Shares)
+	q.Candidates = c
+	return nil
+}
+
 func explorerSourceFailure(r *ExplorerOperationResult, err error) *ExplorerOperationResult {
 	switch {
 	case errors.Is(err, explorerquery.ErrTooBroad):

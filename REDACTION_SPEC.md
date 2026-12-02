@@ -75,7 +75,7 @@ These levels are computed per-address by the redaction engine based on the viewe
 | **Redacted** | Address replaced with `[PRIVATE]`; value and calldata zeroed | Address belongs to another org; viewer has no grant |
 | **Hidden** | Entry dropped entirely (address not disclosed even as `[PRIVATE]`) | Address belongs to another org and viewer has no right to see the tx at all |
 
-**Drop rule:** A transaction/transfer/log is dropped if **both** sides are Hidden. If one side is Hidden or Redacted and the other is Full, the entry is kept with the private side masked.
+**Drop rule:** A transaction/transfer/log is dropped if **both** sides are Hidden. If one side is Hidden or Redacted and the other is Full, the entry is kept with the private side masked, except under G10: a transaction or token transfer with a Hidden or Redacted side is dropped for a viewer who is not its participant, holds no `visibleTo` listing or union keep for it, and is not admin of the destination contract (for a token transfer, of the token contract). This matches `eth_getTransactionByHash`, which returns `null` to that viewer.
 
 **Nonce rule:** Nonce is tied to the sender. Strip nonce when `from` is Hidden or Redacted. Preserve nonce when only `to` is Hidden or Redacted (nonce belongs to the sender, who is visible).
 
@@ -492,7 +492,7 @@ A deployment-wide boolean flag (`ORG_ADMIN_VIEW_USER_TXS`, env var; `config.OrgA
 
 ## 4. Known Gaps
 
-The following gaps are numbered. G1, G2, G3, G4, G5, G6, G7, G8, G9, G11, G14, G16, G20, G21, G22, G24, G25, G27 are resolved. G15, G23 are outstanding.
+The following gaps are numbered. G1, G2, G3, G4, G5, G6, G7, G8, G9, G10, G11, G14, G16, G20, G21, G22, G24, G25, G27 are resolved. G15, G23 are outstanding.
 
 ### Resolved
 
@@ -504,6 +504,9 @@ The following gaps are numbered. G1, G2, G3, G4, G5, G6, G7, G8, G9, G11, G14, G
 - **G7 (resolved):** Transaction.contractAddress leaks deployed address — contract deployment transactions from hidden deployers are now dropped entirely via SQL-level visibility filtering (union-kept rows excepted: they survive with `contractAddress` at the viewer's own level, G27).
 - **G8 (resolved):** TokenHolder entries not dropped when address is Hidden — now dropped.
 - **G9 (resolved):** Log entries not dropped when emitter is Hidden — now dropped entirely.
+- **G10 (resolved): One-side-hidden transactions leaked activity metadata**
+  A transaction or token transfer with one Full and one Hidden/Redacted side used to survive with the private side masked, so a non-participant learned that *some* private party interacted with a visible address (timing, block, gas, amounts). Since 2026-04-11 (`aee30bc8`, PR #137) the stricter rule applies: such a row is dropped unless the viewer is a participant, holds a `visibleTo` listing or union keep (G27), or is admin of the destination contract (the G10 admin exemption: admins audit all activity on their contracts). It aligns the Explorer with the RPC envelope, where `eth_getTransactionByHash` returns `null` to the same viewer. Internal frames are not yet covered (G28). Lists: the V2 Explorer filters these rows before the page limit, so they do not shorten or empty its pages. The V1 list drops them after its SQL page, so a V1 page can come back short or empty, and a client paging with `before` stops at an empty page.
+
 - **G14 (resolved):** Token endpoints (`/tokens`, `/tokens/:address`, `/tokens/:address/holders`, `/tokens/:address/transfers`) returned raw unredacted token data without any visibility checks. Now: Hidden tokens are dropped from lists and return 404 from single-token endpoints. Redacted tokens have sensitive fields masked (`[PRIVATE]`, nil names/symbols, zeroed counts). Sub-endpoints (holders, transfers) return 404 for Hidden or Redacted token addresses. List total reflects filtered count only.
 - **G24 (resolved, RD-1009): Cross-redactor row-survival asymmetry**
   Standard-profile transfer-participant unions keep the parent of an entitled transfer reachable. They do not reveal addresses or change field masking. Disclosure-grant subjects are excluded from the union; see G27 for the remaining own-address/admin/coherence drivers.
@@ -521,9 +524,6 @@ The following gaps are numbered. G1, G2, G3, G4, G5, G6, G7, G8, G9, G11, G14, G
   The `/addresses/:address/stats` endpoint returned the pre-computed `tx_count` from the `address_stats` table without applying visibility filtering. A viewer who could only see 2 of 12 transactions still saw "Transactions: 12", leaking the total activity volume of the address. Same class of issue as RD-758 (fixed for paginated list endpoints and block counts) but missed for address summary counts. Fixed: the handler now computes a live `COUNT(*)` from the `transactions` table with the SQL-level visibility filter applied via `GetAddressTransactionCountFiltered`, overriding the stale `address_stats.tx_count`. The filter is built per-viewer using `buildVisibilityFilter`, matching the pattern used by block transaction counts.
 
 ### Outstanding
-
-- **G10: One-side-hidden transactions leak activity metadata**
-  When only one party in a transaction/transfer is hidden and the other is public, the entry survives the SQL visibility filter. The hidden side is masked (`[PRIVATE]`), but the viewer still learns that *some* private party interacted with the visible address — including timing, block number, gas used, and transfer amounts. For example, a non-participant can see "someone private called [public contract]." On a private network this metadata may be sensitive. The stricter alternative — drop if ANY side is hidden unless viewer is a participant — would eliminate this leak but significantly reduce explorer utility for public addresses. **Decision pending**: track as a design tradeoff. If tightened, the participant override in `RedactTransactions`/`RedactTransfers`/`RedactInternalTransactions` ensures participants still see their own activity.
 
 - **G11 (resolved, then redesigned): Visibility admin check — 3-tier model**
   Admin visibility on org contracts is now granted through two paths only: `is_org_admin = true` (tier 2, sees ALL org contracts) or any `contract_grant` on the specific contract (any claim including admin). The `'admin' = ANY(group_access.claims)` path was **removed** as part of the 3-tier admin model: contract admins (tier 3, admin claim without `is_org_admin`) now see only contracts explicitly granted to their group, not all org contracts. This is intentional — tier 3 is scoped to specific contracts. Any grant holder (regardless of claims) still sees their granted contracts as Full. **History:** Originally fixed in PR #84, regressed in PR #87, re-fixed, then redesigned with the 3-tier admin model.

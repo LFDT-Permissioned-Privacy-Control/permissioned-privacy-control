@@ -58,10 +58,11 @@ seed controlled rows using an offline owner connection, launch that service in
 a separate process, and access those rows through the production gRPC adapter.
 They exercise changed data, expiry/recovery, visibility and final recording
 without preserving an OPS SQL fallback. The named `indexer` lane fails if any
-of its seven required integration cases is missing or skipped. These include
+of its required integration cases is missing or skipped. These include
 shared protected-read row budgets and pruned point recovery, privacy and final
 reorg checks against the actual producer, sparse transaction continuation under
-the original node budget, and real HTTP address-selected disclosure reads.
+the original node budget, visible history reachable behind newer hidden rows,
+and real HTTP address-selected disclosure reads.
 A general Go
 test run without these fixture variables reports those cases as skipped; it
 is not equivalent to this release check. Native V2 CI prepares and runs them.

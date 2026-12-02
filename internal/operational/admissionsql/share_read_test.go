@@ -338,3 +338,48 @@ func TestHistorySharesActualReaderCurrentWalletAndPublicationFence(t *testing.T)
 		t.Fatal("stale original source generation accepted")
 	}
 }
+
+func TestShareRecipientListsOnlyThatActorWithinAnchor(t *testing.T) {
+	d := setupObserver(t)
+	binding, scope := creationScope(t, d.db)
+	network := networkidentity.Binding{Environment: binding.Environment, ChainID: binding.ChainID, GenesisHash: binding.GenesisHash, DeploymentID: binding.DeploymentID}
+	store, err := admissionsql.OpenReader(t.Context(), d.db.readerDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reader, err := admissionsql.NewShareReader(store, h.ShareBinding{Network: network, State: scope.State, SchemaProfile: h.ShareSchemaProfile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, other := f.Actor(f.Subject), f.Actor(f.AdminSubject)
+	put := func(hash common.Hash, recipient string, anchor uint64) {
+		s := scope
+		s.Hash = hash
+		share := historyShare(t, s, recipient)
+		share.Witness.AnchorNumber = anchor
+		putHistoryShare(t, d.app, s, share)
+	}
+	early, late, foreign := common.Hash{0xe1}, common.Hash{0x1a}, common.Hash{0xf0}
+	put(early, viewer, 1)
+	put(late, viewer, 5)
+	put(foreign, other, 1)
+	all, err := reader.Recipient(t.Context(), viewer, 10, 10)
+	if err != nil || len(all) != 2 || all[0] != late || all[1] != early {
+		t.Fatal("viewer shares ascending by hash", all, err)
+	}
+	if bounded, err := reader.Recipient(t.Context(), viewer, 3, 10); err != nil || len(bounded) != 1 || bounded[0] != early {
+		t.Fatal("anchor bound", bounded, err)
+	}
+	if theirs, err := reader.Recipient(t.Context(), other, 10, 10); err != nil || len(theirs) != 1 || theirs[0] != foreign {
+		t.Fatal("another actor's shares leaked or lost", theirs, err)
+	}
+	if _, err := reader.Recipient(t.Context(), viewer, 10, 1); err != h.ErrTooBroad {
+		t.Fatal("over max must be too broad", err)
+	}
+	for _, bad := range []string{"", "ops:p1:short", strings.Repeat("x", 50)} {
+		if _, err := reader.Recipient(t.Context(), bad, 10, 10); err == nil {
+			t.Fatal("malformed actor accepted", bad)
+		}
+	}
+}

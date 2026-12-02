@@ -42,7 +42,16 @@ type ShareReader interface {
 	Metadata() ShareMetadata
 	Read(context.Context, ShareQuery) (*SharePass, error)
 	Recheck(context.Context, *SharePass) error
+	// Recipient lists the hashes of transactions shared with actor whose
+	// admission anchor block is at or below throughBlock, ascending by hash.
+	// More than max results is ErrTooBroad. It returns no share contents: a
+	// caller that renders a listed row still reads and rechecks it with Read.
+	Recipient(ctx context.Context, actor string, throughBlock uint64, max int) ([]common.Hash, error)
 }
+
+// MaxRecipientShares bounds one Recipient listing.
+const MaxRecipientShares = 4096
+
 type ShareQuery struct {
 	Hashes   []common.Hash
 	fence    Fence
