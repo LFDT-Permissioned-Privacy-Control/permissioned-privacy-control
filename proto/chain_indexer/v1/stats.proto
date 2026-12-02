@@ -19,6 +19,9 @@ message ChainStats {
   // Moving average over the last N blocks (N is indexer config).
   float avg_block_time_seconds = 7;
   float avg_tx_per_block = 8;
+
+  // Totals are partial while historical stats backfill is running.
+  bool stats_incomplete = 11;
 }
 
 // TransactionHistoryBucket is one bin in a tx-count-over-time histogram.

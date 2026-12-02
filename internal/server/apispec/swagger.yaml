@@ -2719,6 +2719,12 @@ components:
           type: integer
         totalTransactions:
           type: integer
+        unavailable:
+          description: Unavailable lists the JSON field names whose zeros are placeholders.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
       type: object
     privacy-proxy_internal_explorer.Contract:
       properties:
@@ -11622,11 +11628,9 @@ paths:
       - Explorer
   /api/v1/explorer/stats:
     get:
-      description: 'Returns chain-wide aggregate counts (blocks, transactions, addresses,
-        tokens). Private network only (serves the explorer backend); not reachable
-        through the public ingress. The response is privacy-filtered for the resolved
-        viewer: totals reflect only rows the viewer may see, so a restricted viewer
-        sees smaller counts than the raw chain totals.'
+      description: Returns public block statistics and viewer-scoped totals. The unavailable
+        list identifies metrics whose zero values are placeholders. Private network
+        only (serves the explorer backend); not reachable through the public ingress.
       responses:
         "200":
           content:

@@ -60,7 +60,23 @@ The Open Privacy Suite exposes a set of internal REST endpoints specifically for
 | `GET /api/v1/explorer/transactions` | List recent transactions |
 | `GET /api/v1/explorer/addresses/:address/stats` | Get address-specific activity stats |
 | *(removed)* | The separate shared-logs endpoint has been replaced by `visibleTo` integration into regular views |
+| `GET /api/v1/explorer/stats` | Get public block statistics and available viewer totals |
 | `GET /api/v1/explorer/sync/status` | Get indexer synchronization levels |
+
+### Chain statistics
+
+The OPS API uses the Indexer gRPC service for public block statistics when
+`INDEXER_URL` is set in OPS. It can also read maintained Indexer PostgreSQL
+counters through `EXPLORER_DATABASE_URL`. Older schemas use bounded SQL
+queries.
+
+The `unavailable` array names fields whose zero values are placeholders. An
+unlisted zero is a measured zero. Totals affected by a pending historical
+backfill and block times without valid samples are marked unavailable.
+Strict-profile transaction counts use the viewer's own linked addresses.
+Standard-profile scopes with possible activity require additional row-level
+visibility checks, so the aggregate transaction count is unavailable. Token totals are unavailable in private
+views. Organization-pinned View-as shows public block statistics only.
 
 ## Identity Forwarding
 

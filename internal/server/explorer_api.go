@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"privacy-proxy/internal/apimodels"
 	"privacy-proxy/internal/auth"
@@ -343,7 +344,7 @@ func (s *Server) getExplorerChainID(c *gin.Context) {
 // getExplorerStats returns chain-wide aggregate statistics.
 //
 // @Summary      Chain statistics
-// @Description  Returns chain-wide aggregate counts (blocks, transactions, addresses, tokens). Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: totals reflect only rows the viewer may see, so a restricted viewer sees smaller counts than the raw chain totals.
+// @Description  Returns public block statistics and viewer-scoped totals. The unavailable list identifies metrics whose zero values are placeholders. Private network only (serves the explorer backend); not reachable through the public ingress.
 // @Tags         Explorer
 // @Produce      json
 // @Success      200 {object} explorer.ChainStats
@@ -351,13 +352,37 @@ func (s *Server) getExplorerChainID(c *gin.Context) {
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/stats [get]
 func (s *Server) getExplorerStats(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	if s.explorerStore == nil {
 		respondServiceUnavailable(c, "explorer store not configured")
 		return
 	}
+	ctx := c.Request.Context()
+	statsCtx, stopStats := context.WithTimeout(ctx, 650*time.Millisecond)
+	defer stopStats()
 	viewerDID := s.getViewerDIDFromRequest(c)
-	filter := s.buildVisibilityFilter(c.Request.Context(), viewerDID, s.isViewerAdmin(c.Request.Context(), viewerDID))
-	stats, err := s.explorerStore.GetChainStatsFiltered(c.Request.Context(), filter)
+	// View-as is organization-pinned. Its target's global private totals
+	// are not part of that view; only public chain statistics can be used.
+	filter := &explorer.VisibilityFilter{AllPrivate: true}
+	if !isImpersonating(c) {
+		scopeCtx, stopScope := context.WithTimeout(statsCtx, 150*time.Millisecond)
+		var scopeErr error
+		filter, scopeErr = s.buildChainStatsVisibility(scopeCtx, viewerDID)
+		stopScope()
+		if scopeErr != nil {
+			slog.Debug("explorer stats visibility unavailable", "error", scopeErr)
+		}
+	}
+	stats, err := s.explorerStore.GetChainStatsFiltered(statsCtx, filter)
+	if ctx.Err() != nil {
+		return
+	}
+	if errors.Is(statsCtx.Err(), context.DeadlineExceeded) {
+		c.JSON(http.StatusOK, explorer.ChainStats{PrivacyEnabled: true, Unavailable: []string{
+			"totalBlocks", "totalTransactions", "totalAddresses", "totalTokens", "avgBlockTime",
+		}})
+		return
+	}
 	if err != nil {
 		respondInternalErrorAndLog(c, "failed to get chain stats",
 			"explorer: GetChainStatsFiltered failed",
@@ -365,6 +390,58 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, stats)
+}
+
+// buildChainStatsVisibility resolves only the visibility needed for stats.
+// Best-effort list filters deliberately under-return on errors, so they cannot
+// establish that an aggregate is exact.
+func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string) (*explorer.VisibilityFilter, error) {
+	filter := &explorer.VisibilityFilter{AllPrivate: true}
+	contracts, err := s.db.GetAllRegisteredAddresses(ctx)
+	if err != nil {
+		return filter, err
+	}
+	wallets, err := s.db.GetAllLinkedEOAAddresses(ctx)
+	if err != nil {
+		return filter, err
+	}
+	addresses := append(contracts, wallets...)
+	if s.readProfile().Strict() {
+		if len(addresses) > 0 {
+			detailed, err := s.db.GetBatchVisibilityDetailed(ctx, viewerDID, addresses)
+			if err != nil {
+				return filter, err
+			}
+			strictVisibilityFilter(filter, detailed)
+		}
+		filter.ChainStatsTransactionsExact = true
+	} else {
+		if len(addresses) > 0 {
+			visibility, err := s.db.GetBatchVisibility(ctx, viewerDID, addresses)
+			if err != nil {
+				return filter, err
+			}
+			for address, level := range visibility {
+				if level == explorer.VisibilityFull {
+					filter.VisibleAddresses = append(filter.VisibleAddresses, address)
+				}
+			}
+		}
+		// In the standard profile a G10 redaction can suppress a row that
+		// passes the SQL address predicate. Verify the empty scope separately.
+		if len(filter.VisibleAddresses) == 0 {
+			shares, err := s.db.GetVisibleTxHashesForDID(ctx, viewerDID)
+			if err != nil {
+				return filter, err
+			}
+			filter.ChainStatsTransactionsExact = len(shares) == 0
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return filter, err
+	}
+	filter.ChainStatsVisibilityKnown = true
+	return filter, nil
 }
 
 // maxExplorerPageLimit caps the page size of explorer list endpoints (RD-1179).
