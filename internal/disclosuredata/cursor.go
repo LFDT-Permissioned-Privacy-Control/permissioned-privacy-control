@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -363,4 +364,28 @@ func (c *Cursor) Open(raw string, b CursorBinding, now time.Time) (Continuation,
 	out.sourceSet = set
 	out.expires = expiry
 	return out, nil
+}
+
+// KeysDisjoint checks that key material is not shared across distinct rings.
+func KeysDisjoint(rings ...Keys) bool {
+	all := make([][]Key, 0, len(rings))
+	for _, ring := range rings {
+		keys := []Key{ring.Active}
+		if ring.Previous != nil {
+			keys = append(keys, *ring.Previous)
+		}
+		all = append(all, keys)
+	}
+	for i := range all {
+		for j := i + 1; j < len(all); j++ {
+			for _, a := range all[i] {
+				for _, b := range all[j] {
+					if hmac.Equal(a.Bytes, b.Bytes) {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }

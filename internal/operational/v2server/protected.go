@@ -68,16 +68,12 @@ func dataKeys(r KeyRing) (disclosuredata.Keys, error) {
 	}
 	return out, nil
 }
-func adminKeys(r KeyRing) (disclosurecase.CursorKeys, error) {
-	v, e := dataKeys(r)
-	if e != nil {
-		return disclosurecase.CursorKeys{}, e
-	}
+func adminKeys(v disclosuredata.Keys) disclosurecase.CursorKeys {
 	out := disclosurecase.CursorKeys{Active: disclosurecase.CursorKey{ID: v.Active.ID, Key: v.Active.Bytes}}
 	if v.Previous != nil {
 		out.Previous = &disclosurecase.CursorKey{ID: v.Previous.ID, Key: v.Previous.Bytes}
 	}
-	return out, nil
+	return out
 }
 func modelEra(c Era) (historynamespace.ModelEra, error) {
 	var era historynamespace.ModelEra
@@ -154,7 +150,7 @@ func (g *runtimeGeneration) mountProtected(ctx context.Context, p *dataPlane, wb
 	if e != nil {
 		return e
 	}
-	admin, e := adminKeys(c.AdminCursorKeys)
+	admin, e := dataKeys(c.AdminCursorKeys)
 	if e != nil {
 		return e
 	}
@@ -162,7 +158,12 @@ func (g *runtimeGeneration) mountProtected(ctx context.Context, p *dataPlane, wb
 	if e != nil {
 		return e
 	}
-	cases, e := disclosurecase.NewWithRetainedData(disclosurecase.Config{Snapshot: g.core, Clock: time.Now, Store: p.disclosureStore, StoreEpoch: c.StoreEpoch, CursorKeys: admin}, disclosurecase.RetainedDataConfig{Network: p.network, Sources: sources, RenderKeys: render, CursorKeys: cursors})
+	if !disclosuredata.KeysDisjoint(render, cursors, admin) {
+		return ErrInvalid
+	}
+	admin = g.deriveCursorKeys("disclosure-admin", admin)
+	cursors = g.deriveCursorKeys("disclosure-data", cursors)
+	cases, e := disclosurecase.NewWithRetainedData(disclosurecase.Config{Snapshot: g.core, Clock: time.Now, Store: p.disclosureStore, StoreEpoch: c.StoreEpoch, CursorKeys: adminKeys(admin)}, disclosurecase.RetainedDataConfig{Network: p.network, Sources: sources, RenderKeys: render, CursorKeys: cursors})
 	if e != nil {
 		return e
 	}

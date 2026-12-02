@@ -23,6 +23,7 @@ type runtimeGeneration struct {
 	core             *policybundle.CatalogSnapshot
 	handler          *http.ServeMux
 	config           Config
+	cursorEpoch      [32]byte
 	data             *dataPlane
 	close            []func()
 	readyChecks      []func(context.Context) error
@@ -38,8 +39,8 @@ func (g *runtimeGeneration) release() {
 	}
 }
 
-func (s *Server) buildGeneration(ctx context.Context, c Config, core *policybundle.CatalogSnapshot) (*runtimeGeneration, error) {
-	g := &runtimeGeneration{core: core, handler: http.NewServeMux(), config: c, readyChecks: append([]func(context.Context) error(nil), s.readyChecks...)}
+func (s *Server) buildGeneration(ctx context.Context, c Config, core *policybundle.CatalogSnapshot, cursorEpoch [32]byte) (*runtimeGeneration, error) {
+	g := &runtimeGeneration{core: core, handler: http.NewServeMux(), config: c, cursorEpoch: cursorEpoch, readyChecks: append([]func(context.Context) error(nil), s.readyChecks...)}
 	fail := func(stage string) (*runtimeGeneration, error) {
 		g.release()
 		return nil, fmt.Errorf("%s generation assembly failed", stage)
@@ -147,9 +148,11 @@ func (s *Server) buildGeneration(ctx context.Context, c Config, core *policybund
 	}
 	diagnosticsHTTP.Register(g.handler)
 	g.handler.HandleFunc("GET /health/ready", g.ready.handler)
-	g.handler.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
-	})
+	g.handler.HandleFunc("GET /health/live", live)
 	return g, nil
+}
+
+func live(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -29,14 +29,18 @@ import (
 // Server owns the listener and shared state. Every runtime generation uses
 // the same broker, transports, stores, recorder and background workers.
 type Server struct {
-	config      Config
-	certificate tls.Certificate
-	close       []func()
-	once        sync.Once
-	closed      atomic.Bool
-	readyChecks []func(context.Context) error
-	resources   servingResources
-	active      *runtimeGeneration
+	config          Config
+	certificate     tls.Certificate
+	close           []func()
+	once            sync.Once
+	closed          atomic.Bool
+	readyChecks     []func(context.Context) error
+	resources       servingResources
+	active          *runtimeGeneration
+	activeConfig    File
+	reloadDirectory string
+	reloadMu        sync.Mutex
+	gate            generationGate
 }
 
 type servingResources struct {
@@ -56,6 +60,8 @@ func (s *Server) Close() {
 	if s != nil {
 		s.closed.Store(true)
 		s.once.Do(func() {
+			s.reloadMu.Lock()
+			defer s.reloadMu.Unlock()
 			if s.active != nil {
 				s.active.release()
 			}
@@ -65,7 +71,13 @@ func (s *Server) Close() {
 		})
 	}
 }
-func (s *Server) Handler() http.Handler { return s.active.handler }
+func (s *Server) Handler() http.Handler {
+	if s.reloadDirectory != "" {
+		return &s.gate
+	}
+	return s.active.handler
+}
+
 func load(ctx context.Context, s Selection, profile string) (*policybundle.CatalogSnapshot, error) {
 	if _, e := digest(s.ManifestDigest); e != nil {
 		return nil, e
@@ -81,6 +93,10 @@ func load(ctx context.Context, s Selection, profile string) (*policybundle.Catal
 }
 
 func Open(parent context.Context, c Config) (*Server, error) {
+	return open(parent, c, [32]byte{})
+}
+
+func open(parent context.Context, c Config, cursorEpoch [32]byte) (*Server, error) {
 	if parent == nil {
 		return nil, ErrInvalid
 	}
@@ -248,7 +264,7 @@ func Open(parent context.Context, c Config) (*Server, error) {
 	if e = s.openProtected(ctx, s.resources.data); e != nil {
 		return fail("protected stores")
 	}
-	s.active, e = s.buildGeneration(ctx, c, core)
+	s.active, e = s.buildGeneration(ctx, c, core, cursorEpoch)
 	if e != nil {
 		s.Close()
 		return nil, e
@@ -273,7 +289,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	// The approved delivery profile advertises actual data consumers. Do not
 	// start a partial identity-only listener under that profile while they are
 	// still being composed; no placeholder route stands in for those services.
-	if s.active == nil {
+	if s.resources.data == nil {
 		return errors.New("Core delivery consumers are not configured")
 	}
 	if ctx == nil || s.resources.data == nil || s.resources.data.recorder == nil || s.resources.data.recorder.CheckHealth() != nil {

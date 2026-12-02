@@ -448,9 +448,11 @@ make demo-v2-revoke-reader
 make demo-v2-restore-reader
 ```
 
-Each command drains OPS, prepares a new immutable bundle, updates runtime pins
-and restarts. Identities, operational epochs, wallet links and transactions
-remain. No customer approval or SQL policy edit is involved.
+Each command prepares a new immutable bundle and updated runtime pins, then
+activates it in OPS without a process restart. The active selection is
+acknowledged after a bounded request drain. The Reader session, wallet links
+and transactions remain available. The runtime keeps its active selection
+across an ordinary resume, even when a staged revision failed to activate.
 
 To demonstrate the claim mapping itself, use the export from step 1. Save a
 rollback copy and optionally track those configuration sources in a local Git repo:

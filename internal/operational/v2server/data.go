@@ -1,6 +1,7 @@
 package v2server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"net/http"
@@ -408,7 +409,7 @@ func (g *runtimeGeneration) buildData(resources *dataResources, wb walletops.Ser
 	if p.feed != nil {
 		quotes = p.feed
 	}
-	financial, e := admission.NewCreationObserved(admission.Config{Snapshot: g.core, Clock: time.Now, NetworkBinding: admission.NetworkBinding(p.network), ExpectedState: p.admissionState, Store: p.admissionWriter, QuoteProvider: quotes, ExpectedEvidenceProfile: rawProfile, CursorKeyring: admission.CursorKeyring{Active: admission.CursorKey{ID: c.Admission.CursorKeyID, Key: cursor}}, CaptureGate: gate})
+	financial, e := admission.NewCreationObserved(admission.Config{Snapshot: g.core, Clock: time.Now, NetworkBinding: admission.NetworkBinding(p.network), ExpectedState: p.admissionState, Store: p.admissionWriter, QuoteProvider: quotes, ExpectedEvidenceProfile: rawProfile, CursorKeyring: admission.CursorKeyring{Active: admission.CursorKey{ID: c.Admission.CursorKeyID, Key: g.cursorKey("finance", cursor)}}, CaptureGate: gate})
 	if e != nil {
 		return nil, e
 	}
@@ -477,7 +478,10 @@ func (g *runtimeGeneration) buildData(resources *dataResources, wb walletops.Ser
 	if e != nil {
 		return nil, e
 	}
-	p.explorer, e = rpcengine.NewExplorer(rpcengine.ExplorerConfig{Snapshot: g.core, History: p.history, State: p.state, Metadata: p.metadata, Index: p.index, IndexExpected: p.indexBinding, CursorKey: cursorKey, PseudonymKey: pseudonymKey})
+	if bytes.Equal(cursorKey, pseudonymKey) {
+		return nil, ErrInvalid
+	}
+	p.explorer, e = rpcengine.NewExplorer(rpcengine.ExplorerConfig{Snapshot: g.core, History: p.history, State: p.state, Metadata: p.metadata, Index: p.index, IndexExpected: p.indexBinding, CursorKey: g.cursorKey("explorer", cursorKey), PseudonymKey: pseudonymKey})
 	if e != nil {
 		return nil, e
 	}

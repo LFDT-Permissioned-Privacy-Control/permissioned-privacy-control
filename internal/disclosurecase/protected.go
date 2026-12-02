@@ -2,7 +2,6 @@ package disclosurecase
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -146,24 +145,8 @@ func newWithData(config Config, dc DataConfig, retained d.RetainedSources) (*Ser
 	if e != nil {
 		return nil, ErrInvalid
 	}
-	all := [][]d.Key{}
-	for _, ring := range []d.Keys{render, cursorKeys, adminKeys} {
-		keys := []d.Key{ring.Active}
-		if ring.Previous != nil {
-			keys = append(keys, *ring.Previous)
-		}
-		all = append(all, keys)
-	}
-	for i := range all {
-		for j := i + 1; j < len(all); j++ {
-			for _, a := range all[i] {
-				for _, b := range all[j] {
-					if hmac.Equal(a.Bytes, b.Bytes) {
-						return nil, ErrInvalid
-					}
-				}
-			}
-		}
+	if !d.KeysDisjoint(render, cursorKeys, adminKeys) {
+		return nil, ErrInvalid
 	}
 	cursors, e := d.NewCursor(cursorKeys)
 	if e != nil {

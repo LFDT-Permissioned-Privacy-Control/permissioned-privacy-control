@@ -11,6 +11,7 @@ func (g *runtimeGeneration) mountAccessLogs(p *dataPlane) error {
 	if e != nil {
 		return e
 	}
+	keys = g.deriveCursorKeys("access-logs", keys)
 	ring := accesslog.Keys{Active: accesslog.Key{ID: keys.Active.ID, Bytes: keys.Active.Bytes}}
 	if keys.Previous != nil {
 		ring.Previous = &accesslog.Key{ID: keys.Previous.ID, Bytes: keys.Previous.Bytes}

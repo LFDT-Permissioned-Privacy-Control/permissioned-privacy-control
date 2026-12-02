@@ -2,6 +2,8 @@ package v2demo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -51,29 +53,39 @@ func runtimeFiles(ctx context.Context, s State, core, broker *policybundle.Catal
 	if e != nil {
 		return e
 	}
-	rf, e := writeJSON(s.file("ops/sso-runtime.json"), ssohttp.RuntimeSource{APIVersion: "ops.sso.runtime/v1", Kind: "SSORuntime", CoreManifestDigest: string(core.Metadata().ManifestDigest), BrokerManifestDigest: string(broker.Metadata().ManifestDigest), ClientCatalogDigest: clients.Digest(), ContextKey: ssohttp.KeyRef{ID: "demo-context", FromEnv: "DEMO_SSO_CONTEXT"}, GrantKey: ssohttp.KeyRef{ID: "demo-grant", FromEnv: "DEMO_SSO_GRANT"}})
+	manifest := string(core.Metadata().ManifestDigest)
+	rf, e := writeRuntimeRevision(s, "sso-runtime", ssohttp.RuntimeSource{APIVersion: "ops.sso.runtime/v1", Kind: "SSORuntime", CoreManifestDigest: string(core.Metadata().ManifestDigest), BrokerManifestDigest: string(broker.Metadata().ManifestDigest), ClientCatalogDigest: clients.Digest(), ContextKey: ssohttp.KeyRef{ID: "demo-context", FromEnv: "DEMO_SSO_CONTEXT"}, GrantKey: ssohttp.KeyRef{ID: "demo-grant", FromEnv: "DEMO_SSO_GRANT"}})
 	if e != nil {
 		return e
 	}
 	cfg.SSO = vs.SSO{AppDSNEnv: "DEMO_SSO_APP_DSN", RecoveryEpoch: s.Epochs["sso"], Clients: cf, Runtime: rf}
-	manifest := string(core.Metadata().ManifestDigest)
-	cfg.Data.MetadataPolicy, e = writeJSON(s.file("ops/metadata-policy.json"), rpcmetadatapolicy.Source{APIVersion: rpcmetadatapolicy.APIVersion, Kind: rpcmetadatapolicy.Kind, BundleManifestDigest: manifest, AnonymousMethods: []string{}})
+	cfg.Data.MetadataPolicy, e = writeRuntimeRevision(s, "metadata-policy", rpcmetadatapolicy.Source{APIVersion: rpcmetadatapolicy.APIVersion, Kind: rpcmetadatapolicy.Kind, BundleManifestDigest: manifest, AnonymousMethods: []string{}})
 	if e != nil {
 		return e
 	}
-	cfg.Data.StatePolicy, e = writeJSON(s.file("ops/state-policy.json"), rpcstatepolicy.Source{APIVersion: rpcstatepolicy.APIVersion, Kind: rpcstatepolicy.Kind, BundleManifestDigest: manifest, AnonymousMethods: []string{}, PreRegisteredAddresses: []rpcstatepolicy.PreRegisteredAddress{}, LinkedWalletBasics: true})
+	cfg.Data.StatePolicy, e = writeRuntimeRevision(s, "state-policy", rpcstatepolicy.Source{APIVersion: rpcstatepolicy.APIVersion, Kind: rpcstatepolicy.Kind, BundleManifestDigest: manifest, AnonymousMethods: []string{}, PreRegisteredAddresses: []rpcstatepolicy.PreRegisteredAddress{}, LinkedWalletBasics: true})
 	if e != nil {
 		return e
 	}
-	cfg.Data.HistoryPolicy, e = writeJSON(s.file("ops/history-policy.json"), rpchistorypolicy.Source{APIVersion: rpchistorypolicy.APIVersion, Kind: rpchistorypolicy.Kind, BundleManifestDigest: manifest, AnonymousMethods: []string{}})
+	cfg.Data.HistoryPolicy, e = writeRuntimeRevision(s, "history-policy", rpchistorypolicy.Source{APIVersion: rpchistorypolicy.APIVersion, Kind: rpchistorypolicy.Kind, BundleManifestDigest: manifest, AnonymousMethods: []string{}})
 	if e != nil {
 		return e
 	}
-	pinned, e := writeJSON(s.file("ops/server.json"), cfg)
+	pinned, e := writeRuntimeRevision(s, "server", cfg)
 	if e != nil {
+		return e
+	}
+	if _, e = writeJSON(s.file("ops/server-selection.json"), pinned); e != nil {
+		return e
+	}
+	// The offline check command follows the current demo selection.
+	if _, e = writeJSON(s.file("ops/server.json"), cfg); e != nil {
 		return e
 	}
 	if _, e = writeBytes(s.file("ops/server.sha256"), []byte(pinned.Digest+"\n")); e != nil {
+		return e
+	}
+	if _, e = writeBytes(s.file("ops/server.path"), []byte(pinned.Path+"\n")); e != nil {
 		return e
 	}
 	env := map[string]string{}
@@ -105,6 +117,16 @@ func runtimeFiles(ctx context.Context, s State, core, broker *policybundle.Catal
 	}
 	return nil
 }
+func writeRuntimeRevision(s State, name string, value any) (vs.File, error) {
+	raw, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return vs.File{}, err
+	}
+	raw = append(raw, '\n')
+	hash := sha256.Sum256(raw)
+	return writeBytes(s.file(fmt.Sprintf("ops/revisions/%s-%x.json", name, hash)), raw)
+}
+
 func Revision(ctx context.Context, root, walletOutput string, grant bool) error {
 	root, e := canonicalRoot(root)
 	if e != nil {
