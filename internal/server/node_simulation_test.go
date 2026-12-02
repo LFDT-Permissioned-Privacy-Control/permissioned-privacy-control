@@ -125,7 +125,9 @@ func TestNodeSimulationDiagnosticRequiresNamedHumanAndSelectedOrg(t *testing.T) 
 
 func TestRethModeClosesLegacyExecutionWritersAndReferenceSimulation(t *testing.T) {
 	f := configurationAPI(t)
-	f.server.config.NodePolicy = config.NodePolicyConfig{Mode: "reth"}
+	// A complete Reth consumer: activating the execution-rules stream below
+	// requires a configured runtime, not just the mode name.
+	f.server.config.NodePolicy = releaseCutConsumerConfig(t)
 	base := "/api/v1/admin/orgs/" + f.orgID + "/execution-policy/revisions"
 	for _, suffix := range []string{"", "/00000000-0000-0000-0000-000000000001/activate", "/00000000-0000-0000-0000-000000000001/simulate"} {
 		response := f.request(t, f.admin, http.MethodPost, base+suffix, map[string]any{})
