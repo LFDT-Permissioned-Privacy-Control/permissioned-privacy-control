@@ -3,6 +3,7 @@ package historyfacts
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"slices"
 	"time"
 
@@ -317,6 +318,39 @@ func (c *Current) WithSharesWithin(ctx context.Context, hashes []common.Hash, ma
 	next.shares = pass
 	next.charged += pass.ChargedBytes()
 	return &next, nil
+}
+
+// SharedTransactions lists transactions shared with this viewer whose
+// admission anchor is at or below throughBlock. It only nominates rows: a row
+// is shown as shared after WithShares reads and Listed confirms it. Strict
+// reads use no shares and never touch the share source.
+func (c *Current) SharedTransactions(ctx context.Context, throughBlock uint64, max int) ([]common.Hash, error) {
+	if c == nil || c.owner == nil || c.view == nil || max < 1 || max > MaxRecipientShares {
+		return nil, ErrInvalid
+	}
+	if c.Profile().Strict() {
+		return nil, nil
+	}
+	bound, cancel, err := c.Bind(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	m := c.owner.config.Shares.Metadata()
+	if m.Identity != c.owner.shareIdentity || m.Binding != c.owner.config.ShareExpected || m.Mode != "reader" {
+		return nil, ErrUnavailable
+	}
+	hashes, err := c.owner.config.Shares.Recipient(bound, c.view.ActorID(), throughBlock, max)
+	if err != nil {
+		if errors.Is(err, ErrTooBroad) {
+			return nil, ErrTooBroad
+		}
+		return nil, ErrUnavailable
+	}
+	if bound.Err() != nil || c.fence.Check() != nil || c.view.RequireLive() != nil {
+		return nil, ErrUnavailable
+	}
+	return hashes, nil
 }
 
 func (c *Current) Listed(hash common.Hash) bool {

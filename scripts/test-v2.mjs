@@ -19,6 +19,7 @@ const suites = {
   indexer: {
     packages: ['./internal/operational/explorerindex', './internal/operational/protectedsource', './internal/activitylog', './internal/rpcexecution', './internal/disclosuredata', './internal/historyfacts', './internal/admissionsharedata', './internal/explorerquery', './internal/rpcengine'],
     required: ['TestExplorerActualWalletShareIndexNodeAndOneRecorderHTTP',
+      'TestExplorerActualSparseVisibleHistoryBehindHiddenRows', 'TestExplorerActualLimitAbovePageCapacityContinues',
       'TestExplorerActualTransferKindFilterCursorAndCurrentRightsHTTP',
       'TestExplorerActualBlockCountsStandardAndEmptyGroup', 'TestExplorerActualBlockCountsStrict',
       'TestExplorerActualBlockCountsMethodGate', 'TestExplorerActualBlockCountsBudgetCutoff',

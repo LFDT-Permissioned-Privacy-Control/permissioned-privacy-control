@@ -332,6 +332,12 @@ func (o *operation) list(ctx context.Context, v q.Query, page *pb.PageRequest) (
 	return info, rows, nil
 }
 func (o *operation) context(ctx context.Context, rows []q.Record) ([]q.Record, error) {
+	return o.contextFor(ctx, rows, len(rows) > 0 && (rows[0].Family == q.Transactions || rows[0].Family == q.Search))
+}
+
+// contextFor reads the parent bundles of rows. transfers selects whether the
+// parent-only fallback also pages each parent's token transfers.
+func (o *operation) contextFor(ctx context.Context, rows []q.Record, transfers bool) ([]q.Record, error) {
 	hashes := [][]byte{}
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -441,7 +447,7 @@ func (o *operation) context(ctx context.Context, rows []q.Record) ([]q.Record, e
 			return nil, e
 		}
 		families := []q.Family{}
-		if len(rows) > 0 && (rows[0].Family == q.Transactions || rows[0].Family == q.Search) {
+		if transfers {
 			families = []q.Family{q.Transfers}
 		}
 		for _, family := range families {
@@ -514,6 +520,11 @@ func (r *Reader) ReadCohort(ctx context.Context, v q.Query) (*q.ReadPass, error)
 		data.Rows = []q.Record{{Family: v.Family, Key: "1", JSON: raw}}
 		if v.Family == q.Sync {
 			data.Context = []q.Record{{Family: q.Progress, Key: "1", JSON: raw}}
+		}
+	} else if normalized.Candidates != nil {
+		data, e = o.candidates(bound, normalized, chain.Page)
+		if e != nil {
+			return nil, e
 		}
 	} else {
 		key, e := keyWire(normalized.Family, normalized.After)

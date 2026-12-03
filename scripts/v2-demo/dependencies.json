@@ -8,7 +8,7 @@
     },
     "indexer": {
       "repository": "https://github.com/gateway-fm/ops-indexer.git",
-      "commit": "ffb6ddfc388354d31bc38626f84a6a502466aab8",
+      "commit": "c010798836052ab993f7991f925a1c4f346dacdf",
       "overrideEnvironment": "OPS_V2_DEMO_INDEXER_SOURCE"
     }
   }

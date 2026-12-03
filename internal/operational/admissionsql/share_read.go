@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	a "privacy-proxy/internal/admission"
 	h "privacy-proxy/internal/admissionsharedata"
+	"privacy-proxy/internal/identity"
 )
 
 // ShareReader borrows an existing restricted reader Store. It owns neither a
@@ -173,6 +174,51 @@ func (r *ShareReader) Read(ctx context.Context, q h.ShareQuery) (*h.SharePass, e
 		return nil, a.ErrUnavailable
 	}
 	return h.NewSharePass(r.meta.Identity, b, q, shares, fence)
+}
+
+// Recipient lists transactions shared with one actor (GIN index on
+// recipients). The anchor bound is sound for paging: a transaction is mined at
+// or after its admission anchor, so a share anchored above throughBlock cannot
+// be at or below it.
+func (r *ShareReader) Recipient(ctx context.Context, actor string, throughBlock uint64, max int) ([]common.Hash, error) {
+	if r == nil || r.store == nil || r.store.mode != "reader" || r.store.schemaVersion != 3 || ctx == nil || max < 1 || max > h.MaxRecipientShares || !identity.ValidActorID(actor) {
+		return nil, a.ErrInvalid
+	}
+	b := r.meta.Binding
+	n := a.NetworkBinding{Environment: b.Network.Environment, ChainID: b.Network.ChainID, GenesisHash: b.Network.GenesisHash, DeploymentID: b.Network.DeploymentID}
+	key, genesis, err := bindingValues(n)
+	if err != nil {
+		return nil, a.ErrInvalid
+	}
+	out := make([]common.Hash, 0, 16)
+	err = r.store.readReady(ctx, key, b.State, func(ctx context.Context, tx pgx.Tx) error {
+		if verifyBinding(ctx, tx, key, n, genesis) != nil {
+			return a.ErrUnavailable
+		}
+		rows, err := tx.Query(ctx, `SELECT tx_hash FROM ops_admission_v2.tx_shares WHERE network_key=$1 AND recipients @> ARRAY[$2::text] AND anchor_number <= $3::numeric ORDER BY tx_hash LIMIT $4`, key[:], actor, strconv.FormatUint(throughBlock, 10), max+1)
+		if err != nil {
+			return a.ErrUnavailable
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var hash []byte
+			if rows.Scan(&hash) != nil || len(hash) != 32 {
+				return a.ErrUnavailable
+			}
+			if len(out) == max {
+				return h.ErrTooBroad
+			}
+			out = append(out, common.BytesToHash(hash))
+		}
+		if rows.Err() != nil || ctx.Err() != nil {
+			return a.ErrUnavailable
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 func (r *ShareReader) Recheck(ctx context.Context, original *h.SharePass) error {
 	if r == nil || original.ValidateFor(r.meta.Identity, r.meta.Binding) != nil {

@@ -918,6 +918,15 @@ func (x *explorerRender) render(data explorerquery.Data, count int) ([]byte, err
 	var last, lastVisible *explorerquery.Position
 	processed := 0
 	moreVisible := false
+	// One page carries at most count rows (the node-evidence capacity). On the
+	// unfiltered scan, when more rows may exist beyond them, keep the last
+	// processed row as the probe for "another visible row", or a limit at or
+	// above count could never produce a continuation, even for a viewer who
+	// sees every row. A candidate read continues after its last row instead.
+	limit := x.result.request.limit
+	if x.result.request.query.Candidates == nil && !(data.Exhausted && count == len(data.Rows)) && count > 1 && count-1 < limit {
+		limit = count - 1
+	}
 	for i, row := range data.Rows[:count] {
 		var value any
 		var ok bool
@@ -937,7 +946,7 @@ func (x *explorerRender) render(data explorerquery.Data, count int) ([]byte, err
 		if err != nil {
 			return nil, err
 		}
-		if ok && len(items) == x.result.request.limit {
+		if ok && len(items) == limit {
 			moreVisible = true
 			break
 		}
@@ -962,11 +971,13 @@ func (x *explorerRender) render(data explorerquery.Data, count int) ([]byte, err
 	// already returned to the caller. Keep raw progress for internal counts.
 	page := wire.PageInfo{Population: wire.Population, Consistency: data.Consistency, EndedAt: "ENDED_AT_UNSPECIFIED", HistoryFrom: qptr(data.HistoryFrom), HasMore: &moreVisible}
 	exhausted := data.Exhausted && processed == len(data.Rows) && count == len(data.Rows) && !moreVisible
-	if !exhausted && !moreVisible && processed == len(data.Rows) && count == len(data.Rows) && data.Next != nil {
+	candidates := request.query.Candidates != nil
+	if !candidates && !exhausted && !moreVisible && processed == len(data.Rows) && count == len(data.Rows) && data.Next != nil {
 		pos := *data.Next
 		last = &pos
 	}
-	if moreVisible {
+	switch {
+	case moreVisible:
 		if lastVisible == nil {
 			return nil, explorerquery.ErrTooBroad
 		}
@@ -974,6 +985,18 @@ func (x *explorerRender) render(data explorerquery.Data, count int) ([]byte, err
 		if e != nil {
 			return nil, e
 		}
+		page.Next = &next
+	case candidates && !exhausted && last != nil:
+		// A candidate read pages over the rows the viewer could see (the V1
+		// visibility filter), never the raw index. Continue after the last
+		// candidate this page processed; its position is never a raw scan
+		// boundary.
+		next, e := x.result.owner.sealExplorerCursor(x.result, *last)
+		if e != nil {
+			return nil, e
+		}
+		more := true
+		page.HasMore = &more
 		page.Next = &next
 	}
 	x.result.scanPosition = last

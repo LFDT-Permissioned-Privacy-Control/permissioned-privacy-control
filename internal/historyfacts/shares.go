@@ -8,6 +8,7 @@ import (
 
 const ShareSchemaProfile = admissionsharedata.ShareSchemaProfile
 const MaxShareHashes = admissionsharedata.MaxShareHashes
+const MaxRecipientShares = admissionsharedata.MaxRecipientShares
 
 type ShareBinding = admissionsharedata.ShareBinding
 type ReaderIdentity = admissionsharedata.ReaderIdentity

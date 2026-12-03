@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -78,6 +79,22 @@ func (s *historyShares) Read(ctx context.Context, q historyfacts.ShareQuery) (*h
 		q = historyfacts.ShareQuery{Hashes: q.Hashes}
 	}
 	return historyfacts.NewSharePass(s.meta.Identity, s.meta.Binding, q, rows, fence)
+}
+func (s *historyShares) Recipient(_ context.Context, actor string, through uint64, max int) ([]common.Hash, error) {
+	if s.unavailable {
+		return nil, historyfacts.ErrUnavailable
+	}
+	out := []common.Hash{}
+	for _, row := range s.rows {
+		if slices.Contains(row.Recipients, actor) && row.Witness.AnchorNumber <= through {
+			out = append(out, row.Hash)
+		}
+	}
+	if len(out) > max {
+		return nil, historyfacts.ErrTooBroad
+	}
+	slices.SortFunc(out, func(a, b common.Hash) int { return bytes.Compare(a[:], b[:]) })
+	return out, nil
 }
 func (s *historyShares) Recheck(ctx context.Context, p *historyfacts.SharePass) error {
 	next, err := s.Read(ctx, p.Query())
