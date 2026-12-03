@@ -24,7 +24,9 @@ traversal ends. One page carries at most the rows its node evidence allows, so a
 page can hold fewer than `limit` rows and still continue.
 
 The network-wide transaction list, and the statistics and chart built from it,
-read only the transactions the viewer will see, before the page limit:
+use Indexer predicates to narrow transaction candidates. OPS applies the current
+privacy rules before counting a row toward the visible page limit. Candidates
+can include:
 
 - transactions sent or received by the viewer's linked wallets;
 - transactions to contracts the viewer reads as an administrator;
@@ -32,15 +34,20 @@ read only the transactions the viewer will see, before the page limit:
   transfer-participant rules;
 - transactions shared with the viewer (`visibleTo`).
 
-Strict deployments use the viewer's linked wallets only. Rows hidden from the
-viewer are not read, so they neither fill pages nor leave empty ones, and older
-visible rows stay reachable behind newer hidden activity. A page can still hold
-fewer rows than `limit`, or none when a `category` filter removes them, and
-continue. A transaction that names the viewer only inside call data, or only in
-a non-transfer event, is not listed. A viewer with more than 4096 visible
-addresses or shared transactions is served from the newest rows instead; that
-read continues only after verifying another visible row within its budget and
-never exposes the index scan position.
+Strict deployments use the viewer's linked wallets only. A transaction that
+names the viewer only inside call data, or only in a non-transfer event, is
+excluded. A page may be short or empty, including when a `category` filter removes
+the selected rows. Follow `page.next` when `hasMore` is true.
+
+The candidate path selects whole blocks within a 1,024-parent budget. If the
+next block alone has more than 1,024 candidate parents, the read can return
+HTTP 422 and stop traversal before older rows. The Indexer's address predicate
+also scans contract creations before it checks the created address. Unrelated
+creations can consume the scan budget, so a sparse read can stop before it
+establishes another visible row and may return HTTP 422. Continuation cursors
+stay opaque and omit the Indexer's raw scan position. A viewer with more than
+4,096 visible addresses or shared transactions uses the bounded newest-first
+read, which continues only after verifying another visible row within its budget.
 
 `GET /api/v2/explorer/stats/tx-history?interval=day&limit=30` groups the emitted
 visible transaction page into `{timestamp, count}` buckets. Both values are
