@@ -26,6 +26,7 @@ services:
       - observer-config:/exports/observer
       - reth-config:/exports/reth
       - ops-spool:/exports/ops-spool
+      - ops-reload:/exports/ops-reload
       - reth-data:/exports/reth-data
       - circuits:/circuits
       - ${OPS_V2_DEMO_ROOT}/.tmp/v2-circuits:/host-circuits:ro
@@ -113,8 +114,8 @@ services:
     environment:
       SSL_CERT_FILE: /demo/ca.crt
     entrypoint: ["/bin/sh", "-ec"]
-    command: ['exec ops-v2-serve --config /demo/ops/server.json --sha256 "$$(cat /demo/ops/server.sha256)"']
-    volumes: ["ops-config:/demo:ro", "configuration-sources:/configuration-sources:ro", "ops-spool:/var/lib/ops/activity"]
+    command: ['exec ops-v2-serve --config "$$(cat /var/lib/ops/reload/base.path)" --sha256 "$$(cat /var/lib/ops/reload/base.sha256)" --reload-directory /var/lib/ops/reload']
+    volumes: ["ops-config:/demo:ro", "configuration-sources:/configuration-sources:ro", "ops-spool:/var/lib/ops/activity", "ops-reload:/var/lib/ops/reload"]
     stop_grace_period: 30s
   observer:
     <<: *owned
@@ -164,6 +165,7 @@ volumes:
   observer-config: *volume
   reth-config: *volume
   ops-spool: *volume
+  ops-reload: *volume
   reth-data: *volume
   postgres-data: *volume
   circuits: *volume

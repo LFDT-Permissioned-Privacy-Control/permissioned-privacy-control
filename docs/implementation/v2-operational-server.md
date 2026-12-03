@@ -278,3 +278,53 @@ restore and lost-state recovery require the explicit drained recovery/epoch
 procedures of each component. Liveness alone does not establish current node,
 SQL, observer or index coverage; request-time source and authority checks remain
 in force.
+
+## Activating read-grant revisions
+
+A single serving replica using OPS preflight can reload an approved read-grant
+revision without a process restart. Start with `--reload-directory` pointing
+at an absolute, private, writable, persistent directory. Keep the approved
+startup configuration and its referenced files available as the deployment
+anchor. The server does not read candidate requests from the network.
+
+Publish the approved Core bundle and the corresponding pinned serving JSON
+through the normal release workflow. The SSO runtime, RPC metadata, state
+and history files must carry the new manifest digest. Keep their policy
+settings the same. Keep both revisions' artifacts available for recovery or
+rollback. An approved revision can add, remove, reassign or edit read grants
+on existing contracts and groups. With intra-org grant tracing enabled, a
+reload must preserve which groups are associated with each contract. Changes
+that affect native admission, guard delivery, identity, network or stores use
+the stopped deployment workflow.
+
+Read `config.sha256` in the server's `active.json`. Atomically publish
+`candidate.json` in the same directory and signal the server with `SIGHUP`.
+The candidate contains the absolute path and exact digest of the already
+approved serving JSON, plus the active config digest it expects.
+
+```json
+{
+  "config": {
+    "path": "/etc/ops/revisions/next/server.json",
+    "sha256": "sha256:NEXT_CONFIG_DIGEST"
+  },
+  "expectedActive": "sha256:ACTIVE_CONFIG_DIGEST"
+}
+```
+
+The server fully validates and assembles the candidate before it pauses
+admission. It waits for old responses to finish and publishes the validated
+selection before serving the new generation. During the pause, requests
+receive a retryable 503 and liveness stays available. A rejected candidate
+or timed-out drain leaves the current generation active. If the server cannot
+confirm the durability of a completed selection rename, it keeps protected
+requests unavailable until an operator verifies recovery. The restricted
+serving logs report activation success or failure. Do not edit `active.json`.
+
+Rollback submits a new activation request selecting a previously approved
+artifact. Each activation invalidates previous Explorer, disclosure, access-log
+and finance cursors, including cursors issued earlier by the same bundle.
+Existing sessions and stores are reused. After a successful activation the
+server verifies and restores the active selection on restart. A new approved
+startup deployment with incompatible non-grant changes needs a new empty
+reload directory. Fleet-wide activation requires a coordinated traffic drain.

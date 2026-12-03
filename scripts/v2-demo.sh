@@ -69,6 +69,24 @@ copy_runtime() {
   done
 }
 export_serving() { compose run --rm --no-deps --user 0 --entrypoint sh bootstrap /opt/v2-demo/export.sh; }
+set_reload_baseline() {
+  # A routine resume preserves the running selection. Only a drained full
+  # deployment changes an existing startup anchor.
+  compose run --rm --no-deps --user 0 --entrypoint sh bootstrap -ec '
+    cd /exports/ops-reload
+    if [ "$1" = preserve ] && { [ -e base.path ] || [ -e base.sha256 ] || [ -e active.json ]; }; then
+      [ -f base.path ] && [ -f base.sha256 ]
+      exit
+    fi
+    umask 077
+    cp /demo/ops/server.path base.path
+    cp /demo/ops/server.sha256 base.sha256
+    chown 1000:1000 base.path base.sha256
+    rm -f active.json candidate.json' reload-baseline "$1"
+}
+active_ops_digest() {
+  compose exec -T ops cat /var/lib/ops/reload/active.json | node -e 'console.log(JSON.parse(require("fs").readFileSync(0)).config.sha256)'
+}
 copy_public() {
   compose run --rm --no-deps --entrypoint cat bootstrap /demo/runtime.json > "$OPS_V2_DEMO_CONTROL_DIR/runtime.json"
   compose run --rm --no-deps --entrypoint cat bootstrap /wallet-output/wallet-state/metadata.json > "$OPS_V2_DEMO_CONTROL_DIR/wallet-metadata.json"
@@ -117,6 +135,7 @@ start_prepared() {
   compose run --rm --no-deps bootstrap upgrade-activity --root /demo --drained
   copy_runtime
   export_serving
+  set_reload_baseline preserve
   compose run --rm --no-deps explorer-admin
   if ! compose run --rm --no-deps bootstrap explorer-state --root /demo > "$OPS_V2_DEMO_CONTROL_DIR/explorer-state.log" 2>&1; then
     compose run --rm --no-deps explorer-admin 'exec sso-v2-admin --source /demo/explorer/source.json --sha256 "$(cat /demo/explorer/source.sha256)" --action initialize'
@@ -172,6 +191,7 @@ case "${1:-up}" in
       compose run --rm --no-deps -v "$IDENTITY_INPUT:/input/identity.json:ro" bootstrap apply-identity --root /demo --wallet-output /wallet-output/wallet-state --identity-file /input/identity.json
       copy_runtime
       export_serving
+      set_reload_baseline replace
       compose up -d --force-recreate ops explorer-api explorer-web
       compose run --rm --no-deps bootstrap wait --root /demo
       trap - ERR INT TERM
@@ -197,11 +217,27 @@ case "${1:-up}" in
   logs) compose logs -f;;
   revision)
     [ "$OWNED_COUNT" != 0 ] || { echo 'Run demo up first.' >&2; exit 1; }
-    compose stop ops
+    container="$(compose ps -q ops)"
+    [ -n "$container" ] || { echo 'Start the demo before activating a revision.' >&2; exit 1; }
+    started="$(docker inspect --format '{{.State.StartedAt}}' "$container")"
+    previous="$(active_ops_digest)"
     compose run --rm --no-deps bootstrap revision --root /demo --reader-grant "${2:-off}" --wallet-output /wallet-output/wallet-state
-    copy_runtime
     export_serving
-    compose up -d --force-recreate ops
-    compose run --rm --no-deps bootstrap wait --root /demo;;
+    selection="$(compose exec -T ops cat /demo/ops/server-selection.json)"
+    next="$(node -e 'console.log(JSON.parse(process.argv[1]).sha256)' "$selection")"
+    node -e 'console.log(JSON.stringify({config: JSON.parse(process.argv[1]), expectedActive: process.argv[2]}))' "$selection" "$previous" | \
+      compose exec -T ops sh -ec 'cd /var/lib/ops/reload; umask 077; temporary=$(mktemp .candidate.XXXXXX); cat > "$temporary"; mv "$temporary" candidate.json'
+    compose kill -s HUP ops
+    for ((attempt=0; attempt<45; attempt++)); do
+      if [ "$(active_ops_digest 2>/dev/null || true)" = "$next" ]; then
+        compose run --rm --no-deps bootstrap wait --root /demo
+        [ "$(compose ps -q ops)" = "$container" ] && [ "$(docker inspect --format '{{.State.StartedAt}}' "$container")" = "$started" ]
+        echo 'OPS activated the approved Reader grant revision without restart.'
+        exit 0
+      fi
+      sleep 1
+    done
+    echo 'OPS did not activate the selected revision. Check the serving logs.' >&2
+    exit 1;;
   *) echo 'Usage: v2-demo.sh up|resume|check|check-prepared|check-ui|walkthrough|export-config DIR|check-config FILE|apply-config FILE|check-mapping admin|reader|status|down|reset|logs|repair-tls|revision on|off' >&2; exit 2;;
 esac

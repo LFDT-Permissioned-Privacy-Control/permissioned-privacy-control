@@ -15,6 +15,7 @@ import (
 	"privacy-proxy/internal/identity"
 	"privacy-proxy/internal/operational/ssohttp"
 	vs "privacy-proxy/internal/operational/v2server"
+	"privacy-proxy/internal/policybundle"
 	"privacy-proxy/internal/ssopolicy"
 	"slices"
 	"strings"
@@ -167,6 +168,9 @@ func TestInitPersistsIdentityAuthorityAndNativeRevision(t *testing.T) {
 	if selection.ManifestDigest == newSelection.ManifestDigest || bs.ManifestDigest != newBS.ManifestDigest || sameBroker.Metadata().ManifestDigest != broker.Metadata().ManifestDigest || ids.Digest() != nextIDs.Digest() {
 		t.Fatal("permission revision changed identity/broker or failed to change rules")
 	}
+	if !policybundle.AllowsReadGrantReload(current, changed) || !policybundle.AllowsReadGrantReload(changed, current) {
+		t.Fatal("whole Reader grant removal or restoration cannot activate")
+	}
 
 	s.ReaderGrant, s.Configured = true, true
 	if e = save(s); e != nil {
@@ -261,6 +265,9 @@ func TestInitPersistsIdentityAuthorityAndNativeRevision(t *testing.T) {
 	newPD, _ := promotedIDs.ProfileDigest(CommonPrivadoProfile)
 	if promotedIDs.Digest() != promotedBrokerIDs.Digest() || promotedIDs.Digest() == ids.Digest() || pd != newPD || promotedSelection.ManifestDigest == selection.ManifestDigest || promotedBS.ManifestDigest == bs.ManifestDigest {
 		t.Fatal("mapping changed proof requirements or failed to rebind both bundles")
+	}
+	if policybundle.AllowsReadGrantReload(current, promoted) {
+		t.Fatal("an identity mapping change can activate through grant reload")
 	}
 	if e = runtimeFiles(context.Background(), s, promoted, promotedBroker, &cfg); e != nil {
 		t.Fatal(e)

@@ -118,7 +118,7 @@ func TestDiagnosticsExactConfiguredOrgBindingsDespiteDeduplication(t *testing.T)
 	a, ca := makeClient("https://private-a.node/rpc", "A")
 	b, cb := makeClient("https://private-b.node/rpc", "B")
 	fallback, cf := makeClient("https://private-default.node/rpc", "DEFAULT")
-	s := &Server{}
+	s := &runtimeGeneration{}
 	s.addReadyNode(a, ca, false, "org-a")
 	s.addReadyNode(a, ca, false, "org-a")
 	s.addReadyNode(b, cb, false, "org-b")

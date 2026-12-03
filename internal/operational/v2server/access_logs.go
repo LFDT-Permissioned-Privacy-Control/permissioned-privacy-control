@@ -6,16 +6,17 @@ import (
 	"time"
 )
 
-func (s *Server) mountAccessLogs(p *dataPlane) error {
-	keys, e := dataKeys(s.config.Protected.AdminCursorKeys)
+func (g *runtimeGeneration) mountAccessLogs(p *dataPlane) error {
+	keys, e := dataKeys(g.config.Protected.AdminCursorKeys)
 	if e != nil {
 		return e
 	}
+	keys = g.deriveCursorKeys("access-logs", keys)
 	ring := accesslog.Keys{Active: accesslog.Key{ID: keys.Active.ID, Bytes: keys.Active.Bytes}}
 	if keys.Previous != nil {
 		ring.Previous = &accesslog.Key{ID: keys.Previous.ID, Bytes: keys.Previous.Bytes}
 	}
-	service, e := accesslog.New(accesslog.Config{Snapshot: s.core, Reader: activitysource.AdminReader{Store: p.activityReader}, Expected: p.activityReader.Metadata(), Clock: time.Now, Keys: ring})
+	service, e := accesslog.New(accesslog.Config{Snapshot: g.core, Reader: activitysource.AdminReader{Store: p.activityReader}, Expected: p.activityReader.Metadata(), Clock: time.Now, Keys: ring})
 	if e != nil {
 		return e
 	}
@@ -23,6 +24,6 @@ func (s *Server) mountAccessLogs(p *dataPlane) error {
 	if e != nil {
 		return e
 	}
-	handler.Register(s.handler)
+	handler.Register(g.handler)
 	return nil
 }
