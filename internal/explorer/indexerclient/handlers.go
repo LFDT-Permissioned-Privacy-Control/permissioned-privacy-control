@@ -93,6 +93,22 @@ func (b *Backend) GetChainStats(ctx context.Context) (*explorer.ChainStats, erro
 	return mapChainStats(resp), nil
 }
 
+// GetChainStatsFiltered uses the configured indexer for public chain facts and
+// delegates the viewer scope to the local SQL store.
+func (b *Backend) GetChainStatsFiltered(ctx context.Context, filter *explorer.VisibilityFilter) (*explorer.ChainStats, error) {
+	sourceCtx, stop := context.WithTimeout(ctx, explorer.ChainStatsSourceTimeout)
+	stats, err := b.GetChainStats(sourceCtx)
+	sourceErr := sourceCtx.Err()
+	stop()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err != nil || sourceErr != nil || stats == nil {
+		return b.Store.GetChainStatsFiltered(ctx, filter)
+	}
+	return b.Store.ApplyChainStatsVisibility(ctx, *stats, filter)
+}
+
 func (b *Backend) GetSyncStatus(ctx context.Context) (*explorer.SyncStatus, error) {
 	resp, err := b.client.GetSyncStatus(ctx, &indexerv1.Empty{})
 	if err != nil {
