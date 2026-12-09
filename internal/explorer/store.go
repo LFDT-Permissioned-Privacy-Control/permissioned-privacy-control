@@ -554,9 +554,9 @@ type VisibilityFilter struct {
 	// A subset of VisibleTxHashes.
 	ListedTxHashes []string
 
-	// These flags are set only after resolving the stats request's visibility.
-	ChainStatsVisibilityKnown   bool
-	ChainStatsTransactionsExact bool
+	// ChainStatsVisibilityKnown is set once the stats request has resolved the
+	// viewer's complete allowlist.
+	ChainStatsVisibilityKnown bool
 }
 
 // isFilterActive returns true if the filter has any effect.

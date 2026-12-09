@@ -149,7 +149,7 @@ type ChainStats struct {
 	AvgBlockTime      float64  `json:"avgBlockTime"`
 	PrivacyEnabled    bool     `json:"privacyEnabled"`
 	// Unavailable lists the JSON field names whose zeros are placeholders.
-	Unavailable []string `json:"unavailable,omitempty"`
+	Unavailable []string `json:"unavailable,omitempty" enums:"totalBlocks,totalTransactions,totalAddresses,totalTokens,avgBlockTime"`
 }
 
 type Token struct {

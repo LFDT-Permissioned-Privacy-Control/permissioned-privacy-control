@@ -105,8 +105,7 @@ func (b *Backend) GetTransactionsWithCategoriesFiltered(ctx context.Context, lim
 // first few pages — typical UI use.
 //
 // Total is the visibility-aware, DB-wide COUNT(*) from the embedded SQL
-// *Store (CountTransactionsFiltered) — the same count GetChainStatsFiltered
-// already relies on through this backend. Previously this returned
+// *Store (CountTransactionsFiltered). Previously this returned
 // len(filtered rows after skip), a page-local total that grew as the client
 // paginated (e.g. 47 on page 1, 70 on page 2), inflating the computed page
 // count and producing phantom pages. The rows still come from the indexer;

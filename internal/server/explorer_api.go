@@ -341,10 +341,18 @@ func (s *Server) getExplorerChainID(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"chain_id": 1})
 }
 
+// Timeouts of GET /api/v1/explorer/stats. The viewer's scope is resolved
+// first, then public statistics are read within explorer.ChainStatsSourceTimeout;
+// the request deadline leaves room for both plus encoding the response.
+const (
+	explorerStatsTimeout      = 400 * time.Millisecond
+	explorerStatsScopeTimeout = 150 * time.Millisecond
+)
+
 // getExplorerStats returns chain-wide aggregate statistics.
 //
 // @Summary      Chain statistics
-// @Description  Returns public block statistics and viewer-scoped totals. The unavailable list identifies metrics whose zero values are placeholders. Private network only (serves the explorer backend); not reachable through the public ingress.
+// @Description  Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or misses the time limit, while the indexer backfills history, and, for any privacy-scoped viewer, for transaction and token totals (raw chain totals would include rows the viewer cannot see). totalAddresses for a scoped viewer is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.
 // @Tags         Explorer
 // @Produce      json
 // @Success      200 {object} explorer.ChainStats
@@ -358,14 +366,14 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	statsCtx, stopStats := context.WithTimeout(ctx, 650*time.Millisecond)
+	statsCtx, stopStats := context.WithTimeout(ctx, explorerStatsTimeout)
 	defer stopStats()
 	viewerDID := s.getViewerDIDFromRequest(c)
 	// View-as is organization-pinned. Its target's global private totals
 	// are not part of that view; only public chain statistics can be used.
 	filter := &explorer.VisibilityFilter{AllPrivate: true}
 	if !isImpersonating(c) {
-		scopeCtx, stopScope := context.WithTimeout(statsCtx, 150*time.Millisecond)
+		scopeCtx, stopScope := context.WithTimeout(statsCtx, explorerStatsScopeTimeout)
 		var scopeErr error
 		filter, scopeErr = s.buildChainStatsVisibility(scopeCtx, viewerDID)
 		stopScope()
@@ -378,9 +386,7 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 		return
 	}
 	if errors.Is(statsCtx.Err(), context.DeadlineExceeded) {
-		c.JSON(http.StatusOK, explorer.ChainStats{PrivacyEnabled: true, Unavailable: []string{
-			"totalBlocks", "totalTransactions", "totalAddresses", "totalTokens", "avgBlockTime",
-		}})
+		c.JSON(http.StatusOK, explorer.UnavailableChainStats())
 		return
 	}
 	if err != nil {
@@ -392,9 +398,9 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 	c.JSON(http.StatusOK, stats)
 }
 
-// buildChainStatsVisibility resolves only the visibility needed for stats.
-// Best-effort list filters deliberately under-return on errors, so they cannot
-// establish that an aggregate is exact.
+// buildChainStatsVisibility resolves the viewer's allowlist for stats. Only
+// the number of visible addresses is derived from it, so a failed lookup
+// leaves ChainStatsVisibilityKnown unset and that total unavailable.
 func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string) (*explorer.VisibilityFilter, error) {
 	filter := &explorer.VisibilityFilter{AllPrivate: true}
 	contracts, err := s.db.GetAllRegisteredAddresses(ctx)
@@ -406,17 +412,14 @@ func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string
 		return filter, err
 	}
 	addresses := append(contracts, wallets...)
-	if s.readProfile().Strict() {
-		if len(addresses) > 0 {
+	if len(addresses) > 0 {
+		if s.readProfile().Strict() {
 			detailed, err := s.db.GetBatchVisibilityDetailed(ctx, viewerDID, addresses)
 			if err != nil {
 				return filter, err
 			}
 			strictVisibilityFilter(filter, detailed)
-		}
-		filter.ChainStatsTransactionsExact = true
-	} else {
-		if len(addresses) > 0 {
+		} else {
 			visibility, err := s.db.GetBatchVisibility(ctx, viewerDID, addresses)
 			if err != nil {
 				return filter, err
@@ -426,15 +429,6 @@ func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string
 					filter.VisibleAddresses = append(filter.VisibleAddresses, address)
 				}
 			}
-		}
-		// In the standard profile a G10 redaction can suppress a row that
-		// passes the SQL address predicate. Verify the empty scope separately.
-		if len(filter.VisibleAddresses) == 0 {
-			shares, err := s.db.GetVisibleTxHashesForDID(ctx, viewerDID)
-			if err != nil {
-				return filter, err
-			}
-			filter.ChainStatsTransactionsExact = len(shares) == 0
 		}
 	}
 	if err := ctx.Err(); err != nil {

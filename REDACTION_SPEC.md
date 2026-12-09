@@ -54,7 +54,7 @@ The SQL `WHERE NOT(...)` clause excludes:
 
 **Block Transaction Counts:** Per-block transaction counts returned by the explorer API are adjusted per-viewer via `GetBlockTransactionCountFiltered`, which applies the same visibility filter. The `transaction_count` in block list responses reflects only the transactions visible to the current viewer.
 
-**Chain Stats:** `TotalTransactions` and `TotalAddresses` in the `/api/explorer/stats` response are filtered for viewer visibility. The raw database totals are never exposed.
+**Chain Stats:** a privacy-scoped viewer never receives raw chain totals from `/api/explorer/stats`. `totalTransactions` and `totalTokens` are listed in `unavailable` (zero placeholders), and `totalAddresses` is the number of known addresses visible to the viewer. Block count and average block time are public chain facts.
 
 **Transaction History:** Daily and hourly transaction count charts (`/api/explorer/stats/charts/txs`) are filtered to exclude hidden transactions. A viewer's chart data reflects only transaction volume they are permitted to see.
 
