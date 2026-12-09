@@ -12,6 +12,7 @@ import (
 	"privacy-proxy/internal/activitylog"
 	"privacy-proxy/internal/activitymethoddata"
 	"privacy-proxy/internal/admission"
+	"privacy-proxy/internal/audit"
 	"privacy-proxy/internal/creationcapture"
 	"privacy-proxy/internal/creationfacts"
 	"privacy-proxy/internal/explorerquery"
@@ -51,6 +52,7 @@ type dataResources struct {
 	indexBinding        explorerquery.Binding
 	activityWriter      *activitysql.Writer
 	activityReader      *activitysql.Reader
+	activityTamper      audit.Notifier
 	recorder            *activitylog.Recorder
 	transport           http.RoundTripper
 	reference           creationfacts.Source
@@ -212,6 +214,10 @@ func (s *Server) openDataResources(ctx context.Context, core *policybundle.Catal
 	}
 	s.close = append(s.close, p.activityReader.Close)
 	s.readyChecks = append(s.readyChecks, p.activityReader.CheckReady)
+	p.activityTamper, e = activityTamperNotifier(c.Activity.TamperWebhookURLEnv)
+	if e != nil {
+		return nil, e
+	}
 	runtime, ok := core.Runtime()
 	if !ok {
 		return nil, ErrInvalid

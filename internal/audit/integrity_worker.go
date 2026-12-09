@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -294,19 +295,39 @@ func (w *WebhookNotifier) Notify(ctx context.Context, result *Result) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
 	if err != nil {
-		slog.Error("audit tamper webhook: build request failed", "err", err)
+		slog.Error("audit tamper webhook: build request failed", "host", webhookHost(w.URL), "err", redactURLError(err))
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "privacy-proxy/audit-integrity")
 	resp, err := w.Client.Do(req)
 	if err != nil {
-		slog.Error("audit tamper webhook: POST failed", "url", w.URL, "err", err)
+		slog.Error("audit tamper webhook: POST failed", "host", webhookHost(w.URL), "err", redactURLError(err))
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		slog.Error("audit tamper webhook: non-success status",
-			"url", w.URL, "status", resp.StatusCode)
+			"host", webhookHost(w.URL), "status", resp.StatusCode)
 	}
+}
+
+// webhookHost names the webhook destination for logs. The path and query are
+// left out because incoming-webhook URLs often carry the receiver's token.
+func webhookHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
+// redactURLError drops the full URL that net/http and net/url embed in their
+// errors, keeping the operation and the underlying cause.
+func redactURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
 }

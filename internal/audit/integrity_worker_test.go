@@ -1,9 +1,12 @@
 package audit
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -73,5 +76,40 @@ func TestWebhookNotifier_StrictClientRefusesPrivateAtDial(t *testing.T) {
 
 	if got := hits.Load(); got != 0 {
 		t.Fatalf("loopback server hits = %d, want 0 — the dial guard must refuse before connect", got)
+	}
+}
+
+// TestWebhookNotifier_LogsNeverCarryTheURLToken: incoming-webhook URLs carry
+// the receiver's token in the path or query, so delivery failures may name the
+// host only — neither the URL nor net/http's *url.Error text may reach the log.
+func TestWebhookNotifier_LogsNeverCarryTheURLToken(t *testing.T) {
+	const secretPath, secretQuery = "SECRET-PATH-TOKEN", "SECRET-QUERY-TOKEN"
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer failing.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closedURL := closed.URL
+	closed.Close()
+
+	for name, base := range map[string]string{"non-success status": failing.URL, "POST failed": closedURL} {
+		logs.Reset()
+		n, err := newWebhookNotifierForEnv(base+"/services/"+secretPath+"?key="+secretQuery, true)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		n.Notify(context.Background(), &Result{})
+		out := logs.String()
+		if !strings.Contains(out, "audit tamper webhook") || !strings.Contains(out, strings.TrimPrefix(base, "http://")) {
+			t.Fatalf("%s: failure not logged with its host: %q", name, out)
+		}
+		if strings.Contains(out, secretPath) || strings.Contains(out, secretQuery) {
+			t.Fatalf("%s: webhook token reached the log: %q", name, out)
+		}
 	}
 }

@@ -73,6 +73,20 @@ func makeCut(s sourceState, id int64, hash string, asOf time.Time) Cut {
 	return Cut{Metadata: m, Reference: ref, Epoch: framedHash("ops-activity-epoch/v1", m.NetworkKey[:], []byte(m.SourceID), []byte(m.Generation)), Coverage: framedHash("ops-activity-chain-cut/v1", m.NetworkKey[:], []byte(m.SourceID), []byte(m.Generation), m.Configuration[:], []byte(strconv.FormatInt(id, 10)), h), HeadID: id, HeadHash: hash, RetainedFromMicros: s.floor, AsOf: asOf.UTC().Truncate(time.Microsecond)}
 }
 func (r *Reader) readState(ctx context.Context, tx pgx.Tx) (sourceState, error) {
+	s, err := r.readSource(ctx, tx)
+	if err != nil {
+		return s, err
+	}
+	if err := checkHead(ctx, tx, s, "reader"); err != nil {
+		return s, err
+	}
+	return s, nil
+}
+
+// readSource checks the selected source, schema and role but not the retained
+// head. VerifyRetainedChain uses it directly because its full walk checks the
+// head itself and must report a head mismatch as a chain violation.
+func (r *Reader) readSource(ctx context.Context, tx pgx.Tx) (sourceState, error) {
 	s, err := selected(ctx, tx, r.scope, false, true)
 	if err != nil {
 		return s, err
@@ -84,9 +98,6 @@ func (r *Reader) readState(ctx context.Context, tx pgx.Tx) (sourceState, error) 
 		return s, err
 	}
 	if err := checkRole(ctx, tx, s.roles, "reader"); err != nil {
-		return s, err
-	}
-	if err := checkHead(ctx, tx, s, "reader"); err != nil {
 		return s, err
 	}
 	return s, nil

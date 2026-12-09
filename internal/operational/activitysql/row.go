@@ -19,28 +19,59 @@ type logRow struct {
 	seq, ordinal                                                                     int64
 	observed                                                                         int64
 	envelope                                                                         a.Envelope
+	null                                                                             bool // a nullable column held NULL
 }
 
 const logColumns = `id,external_id,method,status_code,ip_address,created_at,correlation_id,CASE WHEN octet_length(request_params)<=2048 THEN request_params ELSE NULL END,entry_hash,response_status,hash_format_version,buffer_seq,chain_name,org_id,activity_run_id::text,activity_producer_id::text,activity_kind,activity_ordinal,activity_observed_us,activity_record_id::text,activity_outcome`
 
 func scanLog(row pgx.Row) (logRow, error) {
-	var l logRow
-	if row.Scan(&l.id, &l.actor, &l.method, &l.status, &l.ip, &l.at, &l.correlation, &l.params, &l.hash, &l.http, &l.format, &l.seq, &l.chain, &l.org, &l.run, &l.producer, &l.kind, &l.ordinal, &l.observed, &l.record, &l.outcome) != nil {
+	l, err := readLog(row)
+	if err != nil {
+		return l, err
+	}
+	if !l.decode() {
 		return l, a.ErrUnavailable
+	}
+	return l, nil
+}
+
+// readLog only scans the selected columns; a failure here is a read error.
+// Nullable columns scan into pointers so a NULL stored value reaches decode
+// as a malformed row instead of failing the scan.
+func readLog(row pgx.Row) (logRow, error) {
+	var l logRow
+	var ip, correlation, params, hash, org, run, producer, record, outcome *string
+	var at *time.Time
+	var http, kind *int
+	var seq, ordinal, observed *int64
+	if row.Scan(&l.id, &l.actor, &l.method, &l.status, &ip, &at, &correlation, &params, &hash, &http, &l.format, &seq, &l.chain, &org, &run, &producer, &kind, &ordinal, &observed, &record, &outcome) != nil {
+		return l, a.ErrUnavailable
+	}
+	l.null = ip == nil || at == nil || correlation == nil || params == nil || hash == nil || org == nil || run == nil || producer == nil || record == nil || outcome == nil || http == nil || kind == nil || seq == nil || ordinal == nil || observed == nil
+	if !l.null {
+		l.ip, l.at, l.correlation, l.params, l.hash, l.org = *ip, *at, *correlation, *params, *hash, *org
+		l.run, l.producer, l.record, l.outcome = *run, *producer, *record, *outcome
+		l.http, l.kind, l.seq, l.ordinal, l.observed = *http, *kind, *seq, *ordinal, *observed
+	}
+	return l, nil
+}
+
+// decode checks a row that was read successfully against its canonical
+// envelope. False means the stored row itself is malformed or inconsistent.
+func (l *logRow) decode() bool {
+	if l.null {
+		return false
 	}
 	e, err := a.DecodeEnvelope([]byte(l.params))
 	if err != nil {
-		return l, a.ErrUnavailable
+		return false
 	}
 	l.envelope = e
 	l.at = l.at.UTC()
 	if _, err := a.ParseDigestHex(l.hash); err != nil {
-		return l, a.ErrUnavailable
+		return false
 	}
-	if l.id < 1 || l.seq < 1 || l.ordinal < 1 || l.kind != 1 || l.format != 2 || l.actor != e.ActorID || l.method != e.Method || l.status != int(e.Status) || l.ip != e.IP || l.at.UnixMicro() != e.ObservedMicros || l.at.Nanosecond()%1000 != 0 || l.correlation != e.RecordID || l.http != int(e.HTTP) || l.org != e.DataOrg || l.run != e.RunID || l.producer != e.ProducerID || l.record != e.RecordID || l.outcome != e.Outcome || strconv.FormatInt(l.seq, 10) != e.BufferSeq || strconv.FormatInt(l.ordinal, 10) != e.Ordinal || l.observed != e.ObservedMicros {
-		return l, a.ErrUnavailable
-	}
-	return l, nil
+	return !(l.id < 1 || l.seq < 1 || l.ordinal < 1 || l.kind != 1 || l.format != 2 || l.actor != e.ActorID || l.method != e.Method || l.status != int(e.Status) || l.ip != e.IP || l.at.UnixMicro() != e.ObservedMicros || l.at.Nanosecond()%1000 != 0 || l.correlation != e.RecordID || l.http != int(e.HTTP) || l.org != e.DataOrg || l.run != e.RunID || l.producer != e.ProducerID || l.record != e.RecordID || l.outcome != e.Outcome || strconv.FormatInt(l.seq, 10) != e.BufferSeq || strconv.FormatInt(l.ordinal, 10) != e.Ordinal || l.observed != e.ObservedMicros)
 }
 
 type registeredRun struct {

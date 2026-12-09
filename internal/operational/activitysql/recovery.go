@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -70,7 +71,7 @@ func (r *Reader) VerifyRetainedChain(ctx context.Context) error {
 		return err
 	}
 	defer rollback(tx)
-	s, err := r.readState(ctx, tx)
+	s, err := r.readSource(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -86,10 +87,24 @@ func verifyRetainedChain(ctx context.Context, tx pgx.Tx, s sourceState, reader b
 	if err != nil {
 		return err
 	}
+	var count, bytes int64
+	// Read and query failures stay ErrUnavailable. Rows that were read but do
+	// not verify return a ChainViolation, which also satisfies ErrUnavailable.
+	violation := func(reason string, row int64) error {
+		return &a.ChainViolation{Chain: s.chain, Reason: reason, RowID: row, Scanned: count}
+	}
 	if last > s.headID {
+		return violation(a.ViolationHeadMismatch, 0)
+	}
+	// Retention deletes every row at or below the anchor in the same
+	// transaction that moves it, so a retained row there was put back.
+	var below int64
+	switch err := tx.QueryRow(ctx, `SELECT id FROM `+relation+` WHERE chain_name=$1 AND id<=$2 ORDER BY id LIMIT 1`, s.chain, last).Scan(&below); {
+	case err == nil:
+		return violation(a.ViolationUnregisteredRow, below)
+	case !errors.Is(err, pgx.ErrNoRows):
 		return a.ErrUnavailable
 	}
-	var count, bytes int64
 	for {
 		rows, err := tx.Query(ctx, `SELECT `+logColumns+` FROM `+relation+` WHERE chain_name=$1 AND id>$2 ORDER BY id LIMIT 1024`, s.chain, last)
 		if err != nil {
@@ -97,11 +112,18 @@ func verifyRetainedChain(ctx context.Context, tx pgx.Tx, s sourceState, reader b
 		}
 		page := make([]logRow, 0, 1024)
 		ids := make([]string, 0, 1024)
+		// A malformed row ends the page; the rows before it are still checked
+		// in order so the first violation in the chain is the one reported.
+		var malformed int64
 		for rows.Next() {
-			l, err := scanLog(rows)
+			l, err := readLog(rows)
 			if err != nil {
 				rows.Close()
 				return err
+			}
+			if !l.decode() {
+				malformed = l.id
+				break
 			}
 			page = append(page, l)
 			ids = append(ids, l.run)
@@ -111,7 +133,7 @@ func verifyRetainedChain(ctx context.Context, tx pgx.Tx, s sourceState, reader b
 		if err != nil {
 			return a.ErrUnavailable
 		}
-		if len(page) == 0 {
+		if len(page) == 0 && malformed == 0 {
 			break
 		}
 		runs, err := loadRuns(ctx, tx, ids)
@@ -120,12 +142,12 @@ func verifyRetainedChain(ctx context.Context, tx pgx.Tx, s sourceState, reader b
 		}
 		for _, l := range page {
 			if l.id <= last || !registered(runs[l.run], l.envelope, uint64(l.seq), s) {
-				return a.ErrUnavailable
+				return violation(a.ViolationUnregisteredRow, l.id)
 			}
 			content := audit.AccessLogChainContentV2(l.id, l.actor, l.method, l.ip, l.status, l.http, l.at, l.correlation, l.params)
 			h := sha256.Sum256([]byte(prev + content))
 			if hex.EncodeToString(h[:]) != l.hash {
-				return a.ErrUnavailable
+				return violation(a.ViolationHashMismatch, l.id)
 			}
 			if count >= s.limits.Rows || int64(len(l.params)) > s.limits.Bytes-bytes {
 				return a.ErrTooBroad
@@ -135,9 +157,12 @@ func verifyRetainedChain(ctx context.Context, tx pgx.Tx, s sourceState, reader b
 			last = l.id
 			prev = l.hash
 		}
+		if malformed != 0 {
+			return violation(a.ViolationMalformedRow, malformed)
+		}
 	}
 	if count != s.rows || bytes != s.bytes || last != s.headID || prev != s.headHash {
-		return a.ErrUnavailable
+		return violation(a.ViolationHeadMismatch, 0)
 	}
 	return nil
 }

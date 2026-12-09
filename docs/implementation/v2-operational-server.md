@@ -153,8 +153,11 @@ sharing that database before the owner migration. The explicit owner-only
 rewriting history or changing grants; see [activity source](v2-activity-source.md).
 
 The server seals activity, checks its health and verifies the retained activity
-hash chain hourly using its existing read-only credentials. Verification
-failures are written to the service log. The deployment separately
+hash chain at start and every 15 minutes using its existing read-only
+credentials. Chain violations are written to the service log and, when
+`data.activity.tamperWebhookURLEnv` names an environment variable holding an
+HTTPS URL, POSTed to that webhook; an invalid URL refuses startup. A pass that
+cannot read the database is logged but not reported as tampering. The deployment separately
 runs the required indexer, creation observer and selected retention workers.
 Keep owner/retention credentials out of the serving environment and preserve
 the original spool across restarts; do not start a second spool owner.

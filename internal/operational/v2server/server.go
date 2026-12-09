@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"privacy-proxy/internal/activitylog"
+	"privacy-proxy/internal/audit"
 	b "privacy-proxy/internal/identitybroker"
 	"privacy-proxy/internal/identitybroker/azure"
 	"privacy-proxy/internal/identityhttp"
@@ -316,7 +318,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		auditDone = make(chan struct{})
 		go func() {
 			defer close(auditDone)
-			verifyActivityOnSchedule(auditContext, reader.VerifyRetainedChain)
+			verifyActivityOnSchedule(auditContext, reader.VerifyRetainedChain, activityVerifyInterval, s.resources.data.activityTamper)
 		}()
 	}
 	server := &http.Server{Addr: s.config.Listen, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{s.certificate}}}
@@ -348,20 +350,71 @@ func (s *Server) Serve(ctx context.Context) error {
 	return err
 }
 
-func verifyActivityOnSchedule(ctx context.Context, verify func(context.Context) error) {
-	tick := time.NewTicker(time.Hour)
+// activityVerifyInterval matches the legacy audit-chain verifier's cadence.
+const activityVerifyInterval = 15 * time.Minute
+
+// verifyActivityOnSchedule checks the retained activity chain at start and
+// then on every interval. Tampering is logged and sent to the optional tamper
+// notifier; a pass that cannot read the database is only logged.
+func verifyActivityOnSchedule(ctx context.Context, verify func(context.Context) error, interval time.Duration, notifier audit.Notifier) {
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
+		pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		err := verify(pass)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		reportActivityVerification(ctx, err, notifier)
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			err := verify(pass)
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				slog.Error("scheduled activity chain verification failed", "err", err)
-			}
 		}
 	}
+}
+
+func reportActivityVerification(ctx context.Context, err error, notifier audit.Notifier) {
+	var violation *activitylog.ChainViolation
+	switch {
+	case err == nil:
+		slog.Debug("activity chain verified intact")
+	case errors.As(err, &violation):
+		slog.Error("activity chain integrity violation detected",
+			"chain", violation.Chain,
+			"reason", violation.Reason,
+			"row_id", violation.RowID,
+			"scanned_rows", violation.Scanned)
+		if notifier != nil {
+			notifier.Notify(ctx, &audit.Result{
+				Chain:               audit.ChainName(violation.Chain),
+				FirstMismatchID:     violation.RowID,
+				FirstMismatchReason: violation.Reason,
+				ScannedRows:         violation.Scanned,
+				FinishedAt:          time.Now().UTC(),
+			})
+		}
+	default:
+		slog.Error("scheduled activity chain verification could not complete", "err", err)
+	}
+}
+
+// activityTamperNotifier builds the optional tamper webhook from an
+// environment variable name. The URL passes the same SSRF guard as the legacy
+// tamper webhook; an invalid value refuses startup instead of silently
+// disabling the alert.
+func activityTamperNotifier(ref string) (audit.Notifier, error) {
+	if ref == "" {
+		return nil, nil
+	}
+	url, err := secret(ref)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	notifier, err := audit.NewWebhookNotifier(url)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	return notifier, nil
 }

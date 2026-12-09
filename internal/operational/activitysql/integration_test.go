@@ -207,8 +207,36 @@ func TestRestrictedWriterSealPruneAndPreservedOrphan(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforePrune.Close()
+	var prunedID int64
+	if err := x.owner.QueryRow(ctx, `SELECT min(id) FROM public.access_logs WHERE activity_run_id IS NOT NULL`).Scan(&prunedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.owner.Exec(ctx, `CREATE TEMP TABLE pruned_row AS SELECT * FROM public.access_logs WHERE id=$1`, prunedID); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := r.Prune(ctx, 2500000, 5000); err != nil || n != 1 {
 		t.Fatal("prefix only", n, err)
+	}
+	if err := reader.VerifyRetainedChain(ctx); err != nil {
+		t.Fatal("verification after the anchor moved", err)
+	}
+	// A pruned row put back below the anchor is outside the walked range; the
+	// verifier must still report it.
+	if _, err := x.owner.Exec(ctx, `SET session_replication_role = replica; INSERT INTO public.access_logs SELECT * FROM pruned_row`); err != nil {
+		t.Fatal(err)
+	}
+	var violation *a.ChainViolation
+	if err := reader.VerifyRetainedChain(ctx); !errors.As(err, &violation) || violation.Reason != a.ViolationUnregisteredRow || violation.RowID != prunedID {
+		t.Fatal("row restored below the anchor", err)
+	}
+	if _, err := x.owner.Exec(ctx, `DELETE FROM public.access_logs WHERE id=$1`, prunedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.owner.Exec(ctx, `SET session_replication_role = origin`); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.VerifyRetainedChain(ctx); err != nil {
+		t.Fatal("verification after removing the restored row", err)
 	}
 	if err := beforePrune.CheckCurrent(ctx); err == nil {
 		t.Fatal("old case period remained eligible after floor crossed it")
@@ -230,4 +258,7 @@ func TestRestrictedWriterSealPruneAndPreservedOrphan(t *testing.T) {
 		t.Fatal("trusted head continuity after full prune", err)
 	}
 	verifyChain(1)
+	if err := reader.VerifyRetainedChain(ctx); err != nil {
+		t.Fatal("verification after a full prune and a new seal", err)
+	}
 }

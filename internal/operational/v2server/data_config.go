@@ -48,6 +48,10 @@ type Activity struct {
 	Generation          string `json:"generation"`
 	ConfigurationDigest string `json:"configurationDigest"`
 	BufferDirectory     string `json:"bufferDirectory"`
+	// TamperWebhookURLEnv optionally names the environment variable holding
+	// an HTTPS URL that receives a POST when the retained chain does not
+	// verify. Unset keeps tamper alerts in the service log only.
+	TamperWebhookURLEnv string `json:"tamperWebhookURLEnv,omitempty" optional:"true"`
 }
 type Index struct {
 	GRPCURL         string `json:"grpcURL"`
