@@ -1,15 +1,16 @@
 package policybundle_test
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 	"privacy-proxy/internal/policybundle"
 )
 
@@ -19,7 +20,7 @@ func identityFixture(t *testing.T) fixture {
 	f.options.IdentityLimits = identity.DefaultLimits()
 	f.manifest.Profile = policybundle.IdentityProfileID
 	f.manifest.RequiredCapabilities = append(f.manifest.RequiredCapabilities, policybundle.CapabilityIdentity)
-	s := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "ops-core", Keys: []identity.PublicKey{{Kid: "k1", Alg: "EdDSA", Kty: "OKP", Crv: "Ed25519", X: base64.RawURLEncoding.EncodeToString(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, 32)).Public().(ed25519.PublicKey))}}, AllowedProfiles: []string{"azure"}}}, Profiles: []identity.Profile{{ID: "azure", Kind: identity.AzureHuman, TenantID: orgID, Issuer: "https://login.microsoftonline.com/" + orgID + "/v2.0", APIAudience: groupID, ClientID: contractID, DelegatedScope: "api://bank/access", FactSource: "appRoles"}}, Mappings: []identity.Mapping{{ID: "reader", ProfileID: "azure", OrganizationID: orgID, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "azure.role", Value: "Reader"}, GroupIDs: []string{groupID}}}}
+	s := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "ops-core", Keys: []identity.PublicKey{{Kid: "k1", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(identitytest.Key(1).Public().(*mldsa65.PublicKey).Bytes())}}, AllowedProfiles: []string{"azure"}}}, Profiles: []identity.Profile{{ID: "azure", Kind: identity.AzureHuman, TenantID: orgID, Issuer: "https://login.microsoftonline.com/" + orgID + "/v2.0", APIAudience: groupID, ClientID: contractID, DelegatedScope: "api://bank/access", FactSource: "appRoles"}}, Mappings: []identity.Mapping{{ID: "reader", ProfileID: "azure", OrganizationID: orgID, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "azure.role", Value: "Reader"}, GroupIDs: []string{groupID}}}}
 	f.docs["identity.json"] = encode(t, s)
 	f.manifest.IdentityCatalog = &policybundle.IdentityCatalogRef{Path: "identity.json", SHA256: policybundle.RawDigest(f.docs["identity.json"])}
 	return f

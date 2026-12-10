@@ -6,7 +6,6 @@ package activitylog_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -29,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -36,11 +36,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc"
+
 	"privacy-proxy/internal/admission"
 	"privacy-proxy/internal/compliancepolicy"
 	"privacy-proxy/internal/creationcapture"
 	"privacy-proxy/internal/creationfacts"
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 	"privacy-proxy/internal/nativeadmission"
 	"privacy-proxy/internal/networkidentity"
 	"privacy-proxy/internal/nodeapproval"
@@ -111,7 +113,7 @@ func encoded(t *testing.T, v any) []byte {
 	}
 	return b
 }
-func signingKey() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32)) }
+func signingKey() *mldsa65.PrivateKey { return identitytest.Key(7) }
 func contract(id, address string) policybundle.Contract {
 	return policybundle.Contract{ID: id, Address: address, Name: "contract", ABI: json.RawMessage(`[]`), ReadGrants: []policybundle.ReadGrant{}}
 }
@@ -144,7 +146,7 @@ func (f fixture) load(t *testing.T) *policybundle.CatalogSnapshot {
 		foreignIDs = f.bMappedGroups
 	}
 	mappings = append(mappings, identity.Mapping{ID: "foreign", ProfileID: "azure", OrganizationID: orgB, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "azure.role", Value: foreign}, GroupIDs: foreignIDs})
-	source := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "core", Keys: []identity.PublicKey{{Kid: "k1", Alg: "EdDSA", Kty: "OKP", Crv: "Ed25519", X: base64.RawURLEncoding.EncodeToString(signingKey().Public().(ed25519.PublicKey))}}, AllowedProfiles: []string{"azure"}}}, Profiles: []identity.Profile{{ID: "azure", Kind: identity.AzureHuman, TenantID: tenant, Issuer: "https://login.microsoftonline.com/" + tenant + "/v2.0", APIAudience: oid, ClientID: reader, DelegatedScope: "api://bank/access", FactSource: "appRoles"}}, Mappings: mappings}
+	source := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "core", Keys: []identity.PublicKey{{Kid: "k1", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(signingKey().Public().(*mldsa65.PublicKey).Bytes())}}, AllowedProfiles: []string{"azure"}}}, Profiles: []identity.Profile{{ID: "azure", Kind: identity.AzureHuman, TenantID: tenant, Issuer: "https://login.microsoftonline.com/" + tenant + "/v2.0", APIAudience: oid, ClientID: reader, DelegatedScope: "api://bank/access", FactSource: "appRoles"}}, Mappings: mappings}
 	docs := map[string][]byte{"identity.json": encoded(t, source), "runtime.json": encoded(t, f.runtime)}
 	profileID, profile := policybundle.RuntimeCallProfileID, policybundle.RuntimeCallProfile("rpc/v1")
 	limits := compliancepolicy.Limits{}
@@ -282,9 +284,7 @@ func tokenSubject(t *testing.T, snapshot *policybundle.CatalogSnapshot, roles []
 		facts = append(facts, identity.Fact{Kind: "azure.role", Value: role})
 	}
 	claims := jwt.MapClaims{"iss": "https://ops.test", "aud": "core", "sub": "ops:p1:" + base64.RawURLEncoding.EncodeToString(h.Sum(nil)), "jti": "integration", "iat": now, "nbf": now, "exp": now + 300, "principal_kind": "human", "source_profile": "azure", "source_profile_digest": digest, "identity_authority": issuer, "source_subject": subject, "source_tenant": tenant, "source_verified_at": now, "claims_as_of": now, "source_not_after": now + 3600, "facts": facts}
-	tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	tok.Header["typ"], tok.Header["kid"] = "ops-access+jwt", "k1"
-	raw, e := tok.SignedString(signingKey())
+	raw, e := identitytest.Token(claims, "k1", signingKey())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -566,7 +566,7 @@ func operationalLink(t *testing.T, service *walletops.Service, token string, add
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err = service.Verify(t.Context(), token, walletops.VerifyRequest{Nonce: challenge.Nonce, Address: address.Hex(), Signature: "0x" + hex.EncodeToString(signature)})
+	response, err = service.Verify(t.Context(), token, walletops.VerifyRequest{Nonce: challenge.Nonce, Address: address.Hex(), Signature: "0x" + hex.EncodeToString(signature[:])})
 	if err != nil {
 		t.Fatal(err)
 	}

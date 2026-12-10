@@ -5,7 +5,6 @@ package v2demo
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -27,6 +26,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
+
 	vs "privacy-proxy/internal/operational/v2server"
 )
 
@@ -38,7 +38,11 @@ const ChainID = "31337"
 const Environment = "demo"
 const Deployment = "native-v2-local-demo"
 
+const demoStateVersion = 2
+
 var ErrInvalid = errors.New("invalid isolated V2 demo state")
+
+var errLegacyAccessKey = fmt.Errorf("%w: this project uses the previous signing key. Select a fresh OPS_V2_DEMO_PROJECT", ErrInvalid)
 
 type Ports struct {
 	OPS            int `json:"ops"`
@@ -98,7 +102,13 @@ func readState(root string) (State, error) {
 	if e == nil {
 		e = json.Unmarshal(b, &s)
 	}
-	if e != nil || s.Version != 1 || s.Root != root {
+	if e != nil || s.Root != root {
+		return s, ErrInvalid
+	}
+	if s.Version == 1 {
+		return s, errLegacyAccessKey
+	}
+	if s.Version != demoStateVersion {
 		return s, ErrInvalid
 	}
 	return s, nil
@@ -171,13 +181,12 @@ func initState(root string, privateNetwork bool) error {
 		if old.PrivateNetwork != privateNetwork {
 			return ErrInvalid
 		}
-		if old.Version == 1 {
-			if e := ensureTLS(old); e != nil {
-				return e
-			}
-			return old.writeTail()
+		if e := ensureTLS(old); e != nil {
+			return e
 		}
-		return ErrInvalid
+		return old.writeTail()
+	} else if errors.Is(e, errLegacyAccessKey) {
+		return e
 	}
 	if _, e := os.Stat(filepath.Join(root, "private", "state.json")); !os.IsNotExist(e) {
 		return ErrInvalid
@@ -200,7 +209,7 @@ func initState(root string, privateNetwork bool) error {
 			}
 		}
 	}
-	s := State{Version: 1, Root: root, CreatedAt: time.Now().Unix(), Ports: Ports{values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9]}, Secrets: map[string]string{}, Epochs: map[string]string{}, ReaderGrant: true}
+	s := State{Version: demoStateVersion, Root: root, CreatedAt: time.Now().Unix(), Ports: Ports{values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9]}, Secrets: map[string]string{}, Epochs: map[string]string{}, ReaderGrant: true}
 	s.PrivateNetwork = privateNetwork
 	for _, name := range []string{"broker", "wallet", "admission", "sso", "disclosure", "index", "activitySource", "activityProducer"} {
 		s.Epochs[name] = uuid.NewString()
@@ -208,11 +217,7 @@ func initState(root string, privateNetwork bool) error {
 	for _, name := range []string{"DEMO_POSTGRES_PASSWORD", "DEMO_ROLE_SEED", "OPS_BROKER_REFRESH_DEMO", "OPS_BROKER_ENCRYPTION_DEMO", "DEMO_SSO_CONTEXT", "DEMO_SSO_GRANT", "DEMO_EXPLORER_SECRET", "DEMO_ADMISSION_CURSOR", "DEMO_ADMIN_CURSOR", "DEMO_RENDER_KEY", "DEMO_DATA_CURSOR", "DEMO_INDEX_CURSOR", "DEMO_INDEX_PSEUDONYM", "E2B_STATE", "E2B_TOKEN"} {
 		s.Secrets[name] = randomSecret(32)
 	}
-	_, private, e := ed25519.GenerateKey(rand.Reader)
-	if e != nil {
-		return e
-	}
-	s.Secrets["DEMO_ACCESS_PRIVATE"] = base64.RawURLEncoding.EncodeToString(private)
+	s.Secrets["DEMO_ACCESS_PRIVATE"] = randomSecret(32)
 	s.TargetContract = strings.ToLower(crypto.CreateAddress(crypto.PubkeyToAddress(mustKey(2).PublicKey), 0).Hex())
 	if e = writeTLS(s); e != nil {
 		return e

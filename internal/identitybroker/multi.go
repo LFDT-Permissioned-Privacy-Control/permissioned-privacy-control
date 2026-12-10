@@ -1,7 +1,6 @@
 package identitybroker
 
 import (
-	"crypto/ed25519"
 	"net"
 	"net/http"
 	"net/netip"
@@ -35,7 +34,7 @@ type MultiConfig struct {
 // provider implementation, query, document bytes or network override cannot be
 // injected as an alternate identity authority.
 func NewMulti(c MultiConfig) (*Service, error) {
-	if c.Snapshot == nil || c.Store == nil || c.PublicProofStore == nil || c.Clock == nil || len(c.AccessSigningBinding.PrivateKey) != ed25519.PrivateKeySize || c.Snapshot.Metadata().Profile != policybundle.BrokerMultiProfileID {
+	if c.Snapshot == nil || c.Store == nil || c.PublicProofStore == nil || c.Clock == nil || c.AccessSigningBinding.PrivateKey == nil || c.Snapshot.Metadata().Profile != policybundle.BrokerMultiProfileID {
 		return nil, ErrInvalid
 	}
 	auth, ok := c.Snapshot.AuthBroker()

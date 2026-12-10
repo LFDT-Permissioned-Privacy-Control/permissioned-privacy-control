@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
 	"privacy-proxy/internal/brokerpolicy"
 	f "privacy-proxy/internal/brokertest"
 	df "privacy-proxy/internal/disclosuretest"
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 	"privacy-proxy/internal/policybundle"
 )
 
@@ -48,9 +50,7 @@ func signed(t *testing.T, snapshot *policybundle.CatalogSnapshot, service bool, 
 	}
 	claims := jwt.MapClaims{"iss": "https://ops.test", "aud": "core", "sub": actor, "jti": "own-self-test", "iat": testNow, "nbf": testNow, "exp": testNow + 300, "principal_kind": kind, "source_profile": profile, "source_profile_digest": digest, "identity_authority": p.Issuer, "source_subject": source.Subject, "source_tenant": p.TenantID, "source_verified_at": testNow, "claims_as_of": testNow, "facts": facts}
 	claims["source_not_after"] = testNow + 3600
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	token.Header["typ"], token.Header["kid"] = "ops-access+jwt", "test"
-	raw, err := token.SignedString(f.SigningKey())
+	raw, err := identitytest.Token(claims, "test", f.SigningKey())
 	if err != nil {
 		t.Fatal(err)
 	}

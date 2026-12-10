@@ -287,6 +287,24 @@ func TestStatePolicyHasOnlyPureMethodPolicyDependency(t *testing.T) {
 	}
 }
 
+// Permit only the pinned ML-DSA-65 implementation and its arithmetic
+// dependencies. A new crypto package must still have its closure reviewed.
+func accessCryptoDependency(path string) bool {
+	switch path {
+	case "github.com/cloudflare/circl/sign",
+		"github.com/cloudflare/circl/sign/internal/dilithium",
+		"github.com/cloudflare/circl/sign/internal/dilithium/params",
+		"github.com/cloudflare/circl/sign/mldsa/mldsa65",
+		"github.com/cloudflare/circl/sign/mldsa/mldsa65/internal",
+		"github.com/cloudflare/circl/internal/sha3",
+		"github.com/cloudflare/circl/simd/keccakf1600",
+		"golang.org/x/sys/cpu":
+		return true
+	default:
+		return false
+	}
+}
+
 func TestIdentityDependencyBoundary(t *testing.T) {
 	const pkg = "privacy-proxy/internal/identity"
 	cmd := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", pkg)
@@ -297,7 +315,7 @@ func TestIdentityDependencyBoundary(t *testing.T) {
 	}
 	allowed := map[string]bool{pkg: true, "privacy-proxy/internal/strictjson": true, "github.com/golang-jwt/jwt/v5": true}
 	for _, dep := range strings.Fields(string(out)) {
-		if !allowed[dep] {
+		if !allowed[dep] && !accessCryptoDependency(dep) {
 			t.Errorf("identity imports dependency outside its pure local verification boundary: %s", dep)
 		}
 	}
@@ -796,7 +814,7 @@ func TestSSOStorageBoundaries(t *testing.T) {
 		for _, dep := range strings.Fields(string(out)) {
 			allowed := dep == pkg
 			if pkg == "privacy-proxy/internal/ssopolicy" {
-				allowed = allowed || dep == "privacy-proxy/internal/identity" || dep == "privacy-proxy/internal/strictjson" || dep == "github.com/golang-jwt/jwt/v5"
+				allowed = allowed || dep == "privacy-proxy/internal/identity" || dep == "privacy-proxy/internal/strictjson" || dep == "github.com/golang-jwt/jwt/v5" || accessCryptoDependency(dep)
 			}
 			if pkg == "privacy-proxy/internal/operational/ssosql" {
 				allowed = allowed || dep == "privacy-proxy/internal/ssotransaction"

@@ -1,4 +1,4 @@
-import { AccessResult, actor, invalid, liveExpiry, object, session, text } from './protocol'
+import { AccessResult, MAX_ACCESS_TOKEN_BYTES, actor, invalid, liveExpiry, object, session, text } from './protocol'
 
 export type Provider = 'azure' | 'privado'
 export interface MultiSession { actorId: string; browserSessionId: string; provider: Provider; sourceProfile: string }
@@ -44,7 +44,7 @@ export function holderDid(value: unknown): value is string {
 export function multiAccess(value: unknown): MultiAccess {
   const v = object(value, ['accessToken', 'tokenType', 'actorId', 'principalKind', 'provider',
     'sourceProfile', 'expiresAt', 'browserSessionId'])
-  if (!text(v.accessToken, 16384) || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.accessToken) ||
+  if (!text(v.accessToken, MAX_ACCESS_TOKEN_BYTES) || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.accessToken) ||
     v.tokenType !== 'Bearer' || v.principalKind !== 'human' || !provider(v.provider) || !profile(v.sourceProfile) ||
     !actor(v.actorId) || !session(v.browserSessionId) || !liveExpiry(v.expiresAt)) return invalid()
   return { ...v } as unknown as MultiAccess

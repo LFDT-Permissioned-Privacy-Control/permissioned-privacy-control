@@ -23,7 +23,7 @@ func TestTokenRawDecodedAndStructuralLimitsAtBoundary(t *testing.T) {
 	base := compile(t, azureOnly(), defaults)
 	m := claims(t, base, "azure")
 	compact := token(t, m)
-	headerBytes := len(raw(t, map[string]any{"typ": "ops-access+jwt", "alg": "EdDSA", "kid": "k1"}))
+	headerBytes := len(raw(t, map[string]any{"typ": "ops-access+jwt", "alg": identity.AccessAlgorithm, "kid": "k1"}))
 	payloadBytes := len(raw(t, m))
 	for _, tc := range []struct {
 		name     string
@@ -77,7 +77,7 @@ func TestTokenRawDecodedAndStructuralLimitsAtBoundary(t *testing.T) {
 			denied(t, verifier(t, base), token(t, extra))
 		})
 	}
-	oversizedHeader := map[string]any{"typ": "ops-access+jwt", "alg": "EdDSA", "kid": strings.Repeat("k", defaults.MaxKidBytes+1)}
+	oversizedHeader := map[string]any{"typ": "ops-access+jwt", "alg": identity.AccessAlgorithm, "kid": strings.Repeat("k", defaults.MaxKidBytes+1)}
 	denied(t, verifier(t, base), signRaw(t, raw(t, oversizedHeader), raw(t, m), privateKey()))
 	deep := claims(t, base, "azure")
 	deep["unknown"] = json.RawMessage(strings.Repeat("[", defaults.MaxTokenJSONDepth+1) + "0" + strings.Repeat("]", defaults.MaxTokenJSONDepth+1))
@@ -171,7 +171,7 @@ func TestDefaultFactAndHeaderCapsAcceptTheirExactBoundary(t *testing.T) {
 	}
 	m["facts"] = []identity.Fact{{Kind: "azure.role", Value: strings.Repeat("r", l.MaxFactValueBytes+1)}}
 	denied(t, v, token(t, m))
-	header := raw(t, map[string]any{"typ": "ops-access+jwt", "alg": "EdDSA", "kid": "k1"})
+	header := raw(t, map[string]any{"typ": "ops-access+jwt", "alg": identity.AccessAlgorithm, "kid": "k1"})
 	header = append(header, bytes.Repeat([]byte{' '}, l.MaxDecodedHeaderBytes-len(header))...)
 	if _, e := v.VerifyAccess(signRaw(t, header, raw(t, claims(t, c, "azure")), privateKey())); e != nil {
 		t.Fatal("default header boundary rejected", e)
@@ -183,7 +183,7 @@ func TestDefaultFactAndHeaderCapsAcceptTheirExactBoundary(t *testing.T) {
 	v = verifier(t, c)
 	payload := raw(t, claims(t, c, "azure"))
 	payload = append(payload, bytes.Repeat([]byte{' '}, l.MaxDecodedPayloadBytes-len(payload))...)
-	header = raw(t, map[string]any{"typ": "ops-access+jwt", "alg": "EdDSA", "kid": "k1"})
+	header = raw(t, map[string]any{"typ": "ops-access+jwt", "alg": identity.AccessAlgorithm, "kid": "k1"})
 	if _, e := v.VerifyAccess(signRaw(t, header, payload, privateKey())); e != nil {
 		t.Fatal("decoded payload boundary rejected", e)
 	}
@@ -211,7 +211,7 @@ func TestOtherScalarCapsRespectSemanticAndConfiguredBoundaries(t *testing.T) {
 			}
 			m := claims(t, c, "azure")
 			if tc.field == "kid" {
-				denied(t, v, signRaw(t, raw(t, map[string]any{"typ": "ops-access+jwt", "alg": "EdDSA", "kid": tc.value}), raw(t, m), privateKey()))
+				denied(t, v, signRaw(t, raw(t, map[string]any{"typ": "ops-access+jwt", "alg": identity.AccessAlgorithm, "kid": tc.value}), raw(t, m), privateKey()))
 			} else {
 				m[tc.field] = tc.value
 				denied(t, v, token(t, m))

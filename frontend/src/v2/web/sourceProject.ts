@@ -116,7 +116,7 @@ export function browserNumbersSafe(value: unknown): boolean {
   return !value || typeof value !== 'object' || Object.values(value).every(browserNumbersSafe)
 }
 const catalogShapes: Record<string, { kind: string; versions: string[] }> = {
-  identityCatalog: { kind: 'IdentityCatalog', versions: ['ops.identity-catalog/v1alpha1'] },
+  identityCatalog: { kind: 'IdentityCatalog', versions: ['ops.identity-catalog/v1alpha2'] },
   runtimeCatalog: { kind: 'RuntimePolicy', versions: Array.from({ length: 7 }, (_, i) => 'ops.runtime-policy/v1alpha' + (i + 1)) },
   disclosureCatalog: { kind: 'DisclosurePolicy', versions: ['ops.disclosure-policy/v1alpha1'] },
   complianceCatalog: { kind: 'CompliancePolicy', versions: ['ops.compliance-policy/v1alpha1'] },

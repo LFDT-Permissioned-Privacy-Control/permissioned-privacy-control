@@ -4,8 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"privacy-proxy/internal/identity"
 	"time"
+
+	"privacy-proxy/internal/identity"
 )
 
 // SessionBinding is an owner-bound, read-only capture. It cannot mint access,
@@ -166,6 +167,8 @@ func (s *Service) CheckHandoffSecrets(contextKey, grantKey SecretBinding, client
 	for _, r := range source.EncryptionKeys {
 		refs[r.FromEnv] = true
 	}
+	signingSeed := s.private.Seed()
+	seedDigest := sha256.Sum256(signingSeed)
 	seen := map[[32]byte]bool{}
 	for i, b := range all {
 		if b.FromEnv == "" || refs[b.FromEnv] || i < 2 && len(b.Value) != 32 || i >= 2 && (len(b.Value) < 32 || len(b.Value) > 256) {
@@ -206,13 +209,8 @@ func (s *Service) CheckHandoffSecrets(contextKey, grantKey SecretBinding, client
 				}
 			}
 		}
-		for _, key := range [][]byte{s.private, s.private.Seed()} {
-			if len(key) == len(b.Value) {
-				x := sha256.Sum256(key)
-				if subtle.ConstantTimeCompare(x[:], d[:]) == 1 {
-					return ErrInvalid
-				}
-			}
+		if len(b.Value) == len(signingSeed) && subtle.ConstantTimeCompare(seedDigest[:], d[:]) == 1 {
+			return ErrInvalid
 		}
 	}
 	return nil

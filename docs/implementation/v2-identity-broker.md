@@ -25,10 +25,38 @@ Renewal HMAC and refresh-encryption keys each have one active key and at most on
 retained key. The document contains only IDs and `OPS_BROKER_REFRESH_*` or
 `OPS_BROKER_ENCRYPTION_*` references. Trusted assembly supplies actual material;
 libraries do not read environment variables. HMAC keys are 32–128 bytes, AES keys
-32 bytes, and material must differ across uses and from the Ed25519 signing
-key/seed. The private signing key must match the approved public key. Key removal
+32 bytes, and material must differ across uses and from the ML-DSA-65 signing
+seed. The private signing key must match the approved public key. Key removal
 can force affected sessions to log in again; keep a retained key for the intended
 session window if that disruption is undesirable.
+
+## Access signing key setup and upgrade
+
+Generate a dedicated ML-DSA-65 key and capture its public JWK.
+
+```sh
+go run ./cmd/ops-v2-access-key -kid access-2026 -private-file /secure/path/access.seed > access-public.json
+```
+
+The mode-0600 file contains the canonical unpadded base64url encoding of a
+32-byte seed. Load its exact contents from the secret manager into the broker
+environment variable selected by `signingPrivateKeyEnv`. Use the public JWK in
+the approved OPS identity catalog (`ops.identity-catalog/v1alpha2`) for Core and
+the broker, and in Explorer's approved `ops.explorer-sso/v3` source. The key
+generator refuses an existing seed file.
+
+For an existing V2 deployment, rebuild and pin the approved bundles with the new
+key and drain traffic during the coordinated OPS and Explorer upgrade. Apply
+Explorer's offline SSO migration and recover its session store with the new
+source before taking traffic. Old native V2 access tokens become invalid at cutover
+and users sign in again. For a local demo, choose a fresh project so the
+provisioner generates a new signing key and source files.
+
+The compact access token can be up to 20 KiB. Proxies that forward bearer
+requests must support a single Authorization header of that size plus its
+prefix. Allow at least 32 KiB for the full request headers, including other
+headers. Explorer stores the bearer server-side and sends opaque cookies to the
+browser.
 
 ## Provider evidence and freshness
 

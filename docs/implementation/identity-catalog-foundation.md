@@ -6,10 +6,13 @@ assertions locally. It does not implement login, a provider verifier, broker,
 session/refresh storage, user directory or a production authorization consumer.
 Existing server authentication remains unchanged.
 
-The closed `ops.identity-catalog/v1alpha1` document contains `apiVersion`,
+The closed `ops.identity-catalog/v1alpha2` document contains `apiVersion`,
 `kind: IdentityCatalog`, `issuers`, `profiles` and `mappings`. Empty explicit
 arrays express deny-all. Issuers contain only exact issuer/audience/public
-Ed25519 keys and the source profiles they may assert. Profiles are flat closed
+ML-DSA-65 keys and the source profiles they may assert. Each key uses
+`{kid, alg, kty, pub}` with `alg: "ML-DSA-65"`, `kty: "AKP"` and a canonical
+unpadded base64url public key as specified by
+[RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html). Profiles are flat closed
 variants: `azure-human/v1`, `azure-service/v1`, `privado-identity/v1` and
 `privado-role-query/v1`. Variant fields cannot be mixed. The Azure profile pins
 one public-cloud tenant/v2 issuer, own API UUID, client binding and role/group
@@ -41,8 +44,8 @@ changes affect the catalog digest; profile changes invalidate assertions using
 the previous profile digest. Getters return detached source and metadata copies.
 
 Access assertions are exactly three canonical unpadded base64url segments, an
-exact `{typ: ops-access+jwt, alg: EdDSA, kid}` header and closed integer-second
-claims. The verifier accepts only approved local Ed25519 keys and checks issuer,
+exact `{typ: ops-access+jwt, alg: ML-DSA-65, kid}` header and closed integer-second
+claims. The verifier accepts only approved local ML-DSA-65 keys and checks issuer,
 scalar audience, allowed source profile/digest, identity/tenant/kind, facts and
 signature. It never fetches keys or accepts direct provider tokens, old HMAC
 tokens, renewal handles, supplied OPS group lists or algorithm fallbacks.

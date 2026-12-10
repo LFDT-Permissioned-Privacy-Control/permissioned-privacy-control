@@ -12,7 +12,7 @@ import (
 
 func TestActivityUpgradeRequiresDrainedConfiguredOwnedState(t *testing.T) {
 	root := t.TempDir()
-	base := State{Version: 1, Root: root, Configured: true, ActivityGeneration: uuid.NewString(), Ports: Ports{Postgres: 5432}}
+	base := State{Version: demoStateVersion, Root: root, Configured: true, ActivityGeneration: uuid.NewString(), Ports: Ports{Postgres: 5432}}
 	base.Epochs = map[string]string{"activitySource": uuid.NewString(), "activityProducer": uuid.NewString()}
 	base.Secrets = map[string]string{"DEMO_POSTGRES_PASSWORD": "test-only-owner-secret"}
 	for _, tc := range []struct {

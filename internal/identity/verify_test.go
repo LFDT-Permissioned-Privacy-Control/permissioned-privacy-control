@@ -1,8 +1,6 @@
 package identity_test
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"math"
@@ -10,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 )
 
 func TestAccessCryptographyAndTrustSubstitutionReject(t *testing.T) {
@@ -27,26 +28,22 @@ func TestAccessCryptographyAndTrustSubstitutionReject(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { m := claims(t, c, "azure"); edit(m); denied(t, v, token(t, m)) })
 	}
-	for name, edit := range map[string]func(map[string]any){"alg none": func(h map[string]any) { h["alg"] = "none" }, "HS fallback": func(h map[string]any) { h["alg"] = "HS256" }, "ES variant": func(h map[string]any) { h["alg"] = "ES256" }, "wrong typ": func(h map[string]any) { h["typ"] = "ops-refresh+jwt" }, "wrong kid": func(h map[string]any) { h["kid"] = "unknown" }, "empty kid": func(h map[string]any) { h["kid"] = "" }, "embedded key": func(h map[string]any) { h["jwk"] = map[string]any{} }, "remote key": func(h map[string]any) { h["jku"] = "https://evil.test" }, "cert hint": func(h map[string]any) { h["x5u"] = "https://evil.test" }} {
+	for name, edit := range map[string]func(map[string]any){"alg none": func(h map[string]any) { h["alg"] = "none" }, "HS fallback": func(h map[string]any) { h["alg"] = "HS256" }, "EdDSA downgrade": func(h map[string]any) { h["alg"] = "EdDSA" }, "ES variant": func(h map[string]any) { h["alg"] = "ES256" }, "wrong typ": func(h map[string]any) { h["typ"] = "ops-refresh+jwt" }, "wrong kid": func(h map[string]any) { h["kid"] = "unknown" }, "empty kid": func(h map[string]any) { h["kid"] = "" }, "embedded key": func(h map[string]any) { h["jwk"] = map[string]any{} }, "remote key": func(h map[string]any) { h["jku"] = "https://evil.test" }, "cert hint": func(h map[string]any) { h["x5u"] = "https://evil.test" }} {
 		t.Run(name, func(t *testing.T) {
-			h := map[string]any{"alg": "EdDSA", "typ": "ops-access+jwt", "kid": "k1"}
+			h := map[string]any{"alg": identity.AccessAlgorithm, "typ": "ops-access+jwt", "kid": "k1"}
 			edit(h)
 			denied(t, v, signRaw(t, raw(t, h), raw(t, claims(t, c, "azure")), privateKey()))
 		})
 	}
-	wrong := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, 32))
-	denied(t, v, signRaw(t, raw(t, map[string]any{"alg": "EdDSA", "typ": "ops-access+jwt", "kid": "k1"}), raw(t, claims(t, c, "azure")), wrong))
+	wrong := identitytest.Key(2)
+	denied(t, v, signRaw(t, raw(t, map[string]any{"alg": identity.AccessAlgorithm, "typ": "ops-access+jwt", "kid": "k1"}), raw(t, claims(t, c, "azure")), wrong))
 	good := token(t, claims(t, c, "azure"))
 	parts := strings.Split(good, ".")
-	alphabet := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-	last := strings.IndexByte(alphabet, parts[2][len(parts[2])-1])
-	noncanonical := parts[2][:len(parts[2])-1] + string(alphabet[last+1]) // Same decoded signature bytes, nonzero unused bits.
-	denied(t, v, parts[0]+"."+parts[1]+"."+noncanonical)
 	for _, bad := range []string{good + ".extra", good + "=", strings.Join([]string{parts[0], parts[1], parts[2][:len(parts[2])-1]}, "."), parts[0] + ".." + parts[2], "." + parts[1] + "." + parts[2], strings.Replace(good, ".", "\n.", 1), parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString(make([]byte, 65)), "not-a-token"} {
 		denied(t, v, bad)
 	}
 	duplicate := strings.Replace(string(raw(t, claims(t, c, "azure"))), `"jti":"request-1"`, `"jti":"request-1","jti":"request-2"`, 1)
-	denied(t, v, signRaw(t, raw(t, map[string]any{"typ": "ops-access+jwt", "alg": "EdDSA", "kid": "k1"}), []byte(duplicate), privateKey()))
+	denied(t, v, signRaw(t, raw(t, map[string]any{"typ": "ops-access+jwt", "alg": identity.AccessAlgorithm, "kid": "k1"}), []byte(duplicate), privateKey()))
 	m := claims(t, c, "azure")
 	m["facts"] = []identity.Fact{{Kind: "azure.role", Value: "reader"}}
 	p, e := v.VerifyAccess(token(t, m))
@@ -101,7 +98,7 @@ func TestAssertionFreshnessHasNoStackedWindowOrExpiryLeeway(t *testing.T) {
 	}
 	// A public-key rotation does not alter the source profile digest.
 	s := fixture()
-	s.Issuers[0].Keys[0].X = base64.RawURLEncoding.EncodeToString(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, 32)).Public().(ed25519.PublicKey))
+	s.Issuers[0].Keys[0].Pub = base64.RawURLEncoding.EncodeToString(identitytest.Key(2).Public().(*mldsa65.PublicKey).Bytes())
 	next := compile(t, s, identity.DefaultLimits())
 	d, _ := c.ProfileDigest("azure")
 	d2, _ := next.ProfileDigest("azure")

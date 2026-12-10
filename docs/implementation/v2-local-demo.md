@@ -556,7 +556,10 @@ Explorer/indexer revisions are locked in
 [dependencies.json](../../scripts/v2-demo/dependencies.json). Explicit local
 source overrides must be the exact clean revisions. There is no branch fallback
 or silent test skip. Logs and public URLs are under `.tmp/v2-demo/<project>/`;
-`OPS_V2_DEMO_PROJECT` selects a different isolated project.
+`OPS_V2_DEMO_PROJECT` selects a different isolated project. If you have a
+demo from before the ML-DSA-65 signing upgrade, use a fresh project name,
+for example `OPS_V2_DEMO_PROJECT=ops-v2-mldsa make demo-v2`. The previous
+project files remain available.
 
 Localhost cookies span ports, so these trusted local services do not demonstrate
 cross-host cookie isolation. The separate origin/session controls are described

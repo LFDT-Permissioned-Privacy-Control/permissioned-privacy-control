@@ -1,8 +1,6 @@
 package runtimepolicy_test
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -17,11 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/golang-jwt/jwt/v5"
 
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 	"privacy-proxy/internal/policybundle"
 	"privacy-proxy/internal/policycore"
 	"privacy-proxy/internal/runtimepolicy"
@@ -58,7 +58,7 @@ func marshal(t *testing.T, v any) []byte {
 	}
 	return b
 }
-func key() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32)) }
+func key() *mldsa65.PrivateKey { return identitytest.Key(3) }
 func newFixture() fixture {
 	groups := []policybundle.Group{
 		{ID: reader, Slug: "reader", Name: "Reader", AllowedMethods: []string{"chain_call", "eth_getCode"}, Claims: []string{}, RpcCredential: &policybundle.SecretRef{FromEnv: one}},
@@ -77,7 +77,7 @@ func newFixture() fixture {
 func (f fixture) load(t *testing.T) *policybundle.CatalogSnapshot {
 	t.Helper()
 	directory := t.TempDir()
-	source := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "core", Keys: []identity.PublicKey{{Kid: "k1", Alg: "EdDSA", Kty: "OKP", Crv: "Ed25519", X: base64.RawURLEncoding.EncodeToString(key().Public().(ed25519.PublicKey))}}, AllowedProfiles: []string{"azure"}}}, Profiles: []identity.Profile{{ID: "azure", Kind: identity.AzureHuman, TenantID: tenant, Issuer: "https://login.microsoftonline.com/" + tenant + "/v2.0", APIAudience: oid, ClientID: reader, DelegatedScope: "api://bank/access", FactSource: "appRoles"}}, Mappings: f.mappings}
+	source := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "core", Keys: []identity.PublicKey{{Kid: "k1", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(key().Public().(*mldsa65.PublicKey).Bytes())}}, AllowedProfiles: []string{"azure"}}}, Profiles: []identity.Profile{{ID: "azure", Kind: identity.AzureHuman, TenantID: tenant, Issuer: "https://login.microsoftonline.com/" + tenant + "/v2.0", APIAudience: oid, ClientID: reader, DelegatedScope: "api://bank/access", FactSource: "appRoles"}}, Mappings: f.mappings}
 	documents := map[string][]byte{}
 	doc := func(kind policybundle.Kind, org string, spec any) []byte {
 		return marshal(t, map[string]any{"apiVersion": policybundle.DocumentAPIVersion, "kind": kind, "organizationId": org, "spec": spec})
@@ -137,9 +137,7 @@ func access(t *testing.T, snapshot *policybundle.CatalogSnapshot, facts ...strin
 		verified = append(verified, identity.Fact{Kind: "azure.role", Value: value})
 	}
 	claims := map[string]any{"iss": "https://ops.test", "aud": "core", "sub": "ops:p1:" + base64.RawURLEncoding.EncodeToString(hash.Sum(nil)), "jti": "request", "iat": now, "nbf": now, "exp": now + 300, "principal_kind": "human", "source_profile": "azure", "source_profile_digest": digest, "identity_authority": issuer, "source_subject": oid, "source_tenant": tenant, "source_verified_at": now, "claims_as_of": now, "source_not_after": now + 3600, "facts": verified}
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims(claims))
-	token.Header["typ"], token.Header["kid"] = "ops-access+jwt", "k1"
-	compact, e := token.SignedString(key())
+	compact, e := identitytest.Token(jwt.MapClaims(claims), "k1", key())
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -43,7 +43,7 @@ Access JSON contains `accessToken`, `tokenType:"Bearer"`, canonical `actorId`,
 `principalKind`, `provider:"azure"`, `sourceProfile` and integral Unix
 `expiresAt`. Human results add `browserSessionId`, the public own-family UUID.
 It is context metadata, not a credential. Machine results omit it. Token bytes
-are bounded to 16 KiB and the complete response to 24 KiB. Provider tokens,
+are bounded to 20 KiB and the complete response to 24 KiB. Provider tokens,
 refresh handles, facts, roles, signing keys and database details are excluded.
 Responses use no-store, no-cache, nosniff and no-referrer headers. Finite error
 codes contain no provider error text, code, cookie or token.

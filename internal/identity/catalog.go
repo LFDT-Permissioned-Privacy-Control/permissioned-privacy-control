@@ -1,16 +1,18 @@
 package identity
 
 import (
-	"crypto/ed25519"
+	"bytes"
 	"encoding/json"
 	"slices"
 	"sort"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 type issuerTrust struct {
 	audience string
 	profiles map[string]bool
-	keys     map[string]ed25519.PublicKey
+	keys     map[string]*mldsa65.PublicKey
 }
 type mappingKey struct {
 	profile, org string
@@ -82,25 +84,30 @@ func Compile(source SourceCatalog, groups GroupIndex, limits Limits) (*Catalog, 
 		if _, dup := c.issuers[issuer.Issuer]; dup {
 			return nil, invalid("duplicate", "issuers.issuer")
 		}
-		trust := issuerTrust{audience: issuer.Audience, profiles: map[string]bool{}, keys: map[string]ed25519.PublicKey{}}
+		trust := issuerTrust{audience: issuer.Audience, profiles: map[string]bool{}, keys: map[string]*mldsa65.PublicKey{}}
 		for _, id := range issuer.AllowedProfiles {
 			if _, ok := c.profiles[id]; !ok {
 				return nil, invalid("reference", "issuers.allowedProfiles")
 			}
 			trust.profiles[id], authorized[id] = true, true
 		}
+		var zeroPublicKey [mldsa65.PublicKeySize]byte
 		for _, key := range issuer.Keys {
-			if !ascii(key.Kid, limits.MaxKidBytes) || key.Alg != "EdDSA" || key.Kty != "OKP" || key.Crv != "Ed25519" {
+			if !ascii(key.Kid, limits.MaxKidBytes) || key.Alg != AccessAlgorithm || key.Kty != AccessKeyType {
 				return nil, invalid("key", "issuers.keys")
 			}
 			if _, dup := trust.keys[key.Kid]; dup {
 				return nil, invalid("duplicate", "issuers.keys.kid")
 			}
-			decoded, err := decodeSegment(key.X, ed25519.PublicKeySize)
-			if err != nil || len(decoded) != ed25519.PublicKeySize {
-				return nil, invalid("key", "issuers.keys.x")
+			decoded, err := decodeSegment(key.Pub, mldsa65.PublicKeySize)
+			if err != nil || len(decoded) != mldsa65.PublicKeySize || bytes.Equal(decoded, zeroPublicKey[:]) {
+				return nil, invalid("key", "issuers.keys.pub")
 			}
-			trust.keys[key.Kid] = ed25519.PublicKey(decoded)
+			pub := new(mldsa65.PublicKey)
+			if err := pub.UnmarshalBinary(decoded); err != nil {
+				return nil, invalid("key", "issuers.keys.pub")
+			}
+			trust.keys[key.Kid] = pub
 		}
 		sort.Slice(issuer.Keys, func(i, j int) bool { return issuer.Keys[i].Kid < issuer.Keys[j].Kid })
 		c.issuers[issuer.Issuer] = trust
@@ -189,7 +196,7 @@ func sourceBounds(s SourceCatalog, l Limits) error {
 			}
 		}
 		for _, key := range issuer.Keys {
-			if !add(key.Kid, key.Alg, key.Kty, key.Crv, key.X) {
+			if !add(key.Kid, key.Alg, key.Kty, key.Pub) {
 				return invalid("limit", "issuers")
 			}
 		}

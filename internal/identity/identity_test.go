@@ -1,8 +1,6 @@
 package identity_test
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"reflect"
@@ -12,9 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 )
 
 const tenant = "11111111-1111-1111-1111-111111111111"
@@ -45,7 +44,7 @@ func raw(t *testing.T, v any) []byte {
 	}
 	return b
 }
-func privateKey() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, 32)) }
+func privateKey() *mldsa65.PrivateKey { return identitytest.Key(1) }
 func fixture() identity.SourceCatalog {
 	profiles := []identity.Profile{
 		{ID: "azure", Kind: identity.AzureHuman, TenantID: tenant, Issuer: azureIssuer, APIAudience: "77777777-7777-7777-7777-777777777777", ClientID: "88888888-8888-8888-8888-888888888888", DelegatedScope: "api://77777777-7777-7777-7777-777777777777/access", FactSource: "appRoles"},
@@ -53,7 +52,7 @@ func fixture() identity.SourceCatalog {
 		{ID: "did", Kind: identity.PrivadoIdentity, VerifierID: "did:iden3:polygon:amoy:987654321ABCDEFGH", Network: "polygon:amoy", IdentityStateContract: "0x1111111111111111111111111111111111111111"},
 		{ID: "role", Kind: identity.PrivadoRole, VerifierID: "did:iden3:polygon:amoy:987654321ABCDEFGH", Network: "polygon:amoy", IdentityStateContract: "0x1111111111111111111111111111111111111111", AllowedCredentialIssuers: []string{holder}, ContextDigest: "sha256:" + strings.Repeat("a", 64), Context: "https://example.test/context", Type: "BankRole", CircuitID: "credentialAtomicQuerySigV2", Predicates: []identity.Predicate{{ID: "banker", Field: "role", Operator: "eq", Value: "7"}}},
 	}
-	return identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "ops-core", Keys: []identity.PublicKey{{Kid: "k1", Alg: "EdDSA", Kty: "OKP", Crv: "Ed25519", X: base64.RawURLEncoding.EncodeToString(privateKey().Public().(ed25519.PublicKey))}}, AllowedProfiles: []string{"azure", "service", "did", "role"}}}, Profiles: profiles, Mappings: []identity.Mapping{
+	return identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "ops-core", Keys: []identity.PublicKey{{Kid: "k1", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(privateKey().Public().(*mldsa65.PublicKey).Bytes())}}, AllowedProfiles: []string{"azure", "service", "did", "role"}}}, Profiles: profiles, Mappings: []identity.Mapping{
 		{ID: "read", ProfileID: "azure", OrganizationID: org, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "azure.role", Value: "Reader"}, GroupIDs: []string{group}},
 		{ID: "service", ProfileID: "service", OrganizationID: org, PrincipalKind: identity.Service, Fact: identity.Fact{Kind: "azure.group", Value: group}, GroupIDs: []string{group2}},
 		{ID: "role", ProfileID: "role", OrganizationID: org, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "privado.predicate", Value: "banker"}, GroupIDs: []string{group}},
@@ -81,17 +80,17 @@ func claims(t *testing.T, c *identity.Catalog, id string) map[string]any {
 	}
 	return m
 }
-func signRaw(t *testing.T, h, p []byte, key ed25519.PrivateKey) string {
+func signRaw(t *testing.T, h, p []byte, key *mldsa65.PrivateKey) string {
 	t.Helper()
 	encoded := base64.RawURLEncoding.EncodeToString(h) + "." + base64.RawURLEncoding.EncodeToString(p)
-	signature, e := jwt.SigningMethodEdDSA.Sign(encoded, key)
-	if e != nil {
+	var signature [mldsa65.SignatureSize]byte
+	if e := mldsa65.SignTo(key, []byte(encoded), nil, false, signature[:]); e != nil {
 		t.Fatal(e)
 	}
-	return encoded + "." + base64.RawURLEncoding.EncodeToString(signature)
+	return encoded + "." + base64.RawURLEncoding.EncodeToString(signature[:])
 }
 func token(t *testing.T, c map[string]any) string {
-	return signRaw(t, raw(t, map[string]any{"typ": "ops-access+jwt", "alg": "EdDSA", "kid": "k1"}), raw(t, c), privateKey())
+	return signRaw(t, raw(t, map[string]any{"typ": "ops-access+jwt", "alg": identity.AccessAlgorithm, "kid": "k1"}), raw(t, c), privateKey())
 }
 func verifier(t *testing.T, c *identity.Catalog) *identity.Verifier {
 	t.Helper()
@@ -142,11 +141,11 @@ func TestCatalogMappingActorGoldensAndImmutableOwnership(t *testing.T) {
 		}
 	}
 	// Mutating callers/getters cannot replace the verified key or a mapping.
-	s.Issuers[0].Keys[0].X = "changed"
+	s.Issuers[0].Keys[0].Pub = "changed"
 	s.Mappings[0].GroupIDs[0] = group2
 	s.Profiles[0].FactSource = "groupIds"
 	detached := c.Source()
-	detached.Issuers[0].Keys[0].X = "changed"
+	detached.Issuers[0].Keys[0].Pub = "changed"
 	detached.Mappings[0].GroupIDs[0] = group2
 	detached.Profiles[0].ID = "changed"
 	p.Facts()[0].Value = "Admin"

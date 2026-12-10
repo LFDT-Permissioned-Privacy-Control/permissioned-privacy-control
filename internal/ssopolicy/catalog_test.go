@@ -1,13 +1,15 @@
 package ssopolicy
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"privacy-proxy/internal/identity"
 	"strings"
 	"testing"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+
+	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 )
 
 const org = "11111111-1111-4111-8111-111111111111"
@@ -24,8 +26,8 @@ func (r *refs) HasGroup(o, g string) bool  { return r.Group(o, g) }
 func identities(t *testing.T) *identity.Catalog {
 	t.Helper()
 	p := []identity.Profile{{ID: "azure", Kind: identity.AzureHuman, TenantID: org, Issuer: "https://login.microsoftonline.com/" + org + "/v2.0", APIAudience: group, ClientID: org, DelegatedScope: "api://" + group + "/access", FactSource: "appRoles"}, {ID: "did", Kind: identity.PrivadoIdentity, VerifierID: "did:iden3:polygon:amoy:987654321ABCDEFGH", Network: "polygon:amoy", IdentityStateContract: "0x1111111111111111111111111111111111111111"}, {ID: "service", Kind: identity.AzureService, TenantID: org, Issuer: "https://login.microsoftonline.com/" + org + "/v2.0", APIAudience: group, AllowedClientIDs: []string{org}, FactSource: "groupIds"}}
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x51}, 32)).Public().(ed25519.PublicKey)
-	s := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "ops-core", AllowedProfiles: []string{"azure", "did", "service"}, Keys: []identity.PublicKey{{Kid: "fixture", Alg: "EdDSA", Kty: "OKP", Crv: "Ed25519", X: base64.RawURLEncoding.EncodeToString(key)}}}}, Profiles: p, Mappings: []identity.Mapping{}}
+	key := identitytest.Key(0x51).Public().(*mldsa65.PublicKey).Bytes()
+	s := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "ops-core", AllowedProfiles: []string{"azure", "did", "service"}, Keys: []identity.PublicKey{{Kid: "fixture", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(key)}}}}, Profiles: p, Mappings: []identity.Mapping{}}
 	c, e := identity.Compile(s, &refs{}, identity.DefaultLimits())
 	if e != nil {
 		t.Fatal(e)

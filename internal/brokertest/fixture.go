@@ -3,17 +3,18 @@
 package brokertest
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+
 	"privacy-proxy/internal/brokerpolicy"
 	f "privacy-proxy/internal/disclosuretest"
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 	"privacy-proxy/internal/policybundle"
 	"privacy-proxy/internal/policycore"
 	"privacy-proxy/internal/policyprofiles"
@@ -25,12 +26,12 @@ const Audience = "99999999-9999-9999-9999-999999999999"
 const HumanClient = "aaaaaaaa-1111-1111-1111-111111111111"
 const ServiceClient = "bbbbbbbb-1111-1111-1111-111111111111"
 
-func SigningKey() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, 32)) }
+func SigningKey() *mldsa65.PrivateKey { return identitytest.Key(9) }
 func BrokerSource() brokerpolicy.Source {
 	return brokerpolicy.Source{APIVersion: brokerpolicy.APIVersion, Kind: brokerpolicy.Kind, IssuerID: "ops", AccessKeyID: "test", WebOrigin: "https://ops.test", CompletionURI: "https://ops.test/auth/complete", AzureProfiles: []brokerpolicy.AzureBinding{{ProfileID: HumanProfile, RedirectURI: "https://ops.test/api/v2/auth/azure/callback", ClientSecret: &brokerpolicy.SecretRef{FromEnv: "OPS_BROKER_AZURE_TEST"}}, {ProfileID: ServiceProfile}}, RenewalKeys: []brokerpolicy.KeyRef{{ID: "mac-test", FromEnv: "OPS_BROKER_REFRESH_TEST", Active: true}}, EncryptionKeys: []brokerpolicy.KeyRef{{ID: "aes-test", FromEnv: "OPS_BROKER_ENCRYPTION_TEST", Active: true}}}
 }
 func IdentitySource() identity.SourceCatalog {
-	return identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "core", Keys: []identity.PublicKey{{Kid: "test", Alg: "EdDSA", Kty: "OKP", Crv: "Ed25519", X: base64.RawURLEncoding.EncodeToString(SigningKey().Public().(ed25519.PublicKey))}}, AllowedProfiles: []string{HumanProfile, ServiceProfile}}}, Profiles: []identity.Profile{{ID: HumanProfile, Kind: identity.AzureHuman, TenantID: f.Tenant, Issuer: "https://login.microsoftonline.com/" + f.Tenant + "/v2.0", APIAudience: Audience, ClientID: HumanClient, DelegatedScope: "api://" + Audience + "/access", FactSource: "appRoles"}, {ID: ServiceProfile, Kind: identity.AzureService, TenantID: f.Tenant, Issuer: "https://login.microsoftonline.com/" + f.Tenant + "/v2.0", APIAudience: Audience, AllowedClientIDs: []string{ServiceClient}, FactSource: "appRoles"}}, Mappings: []identity.Mapping{{ID: "reader", ProfileID: HumanProfile, OrganizationID: f.Org, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "azure.role", Value: "Reader"}, GroupIDs: []string{f.AuditorGroup}}, {ID: "admin", ProfileID: HumanProfile, OrganizationID: f.Org, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "azure.role", Value: "Admin"}, GroupIDs: []string{f.AdminGroup}}, {ID: "service", ProfileID: ServiceProfile, OrganizationID: f.Org, PrincipalKind: identity.Service, Fact: identity.Fact{Kind: "azure.role", Value: "Service"}, GroupIDs: []string{f.AuditorGroup}}}}
+	return identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "core", Keys: []identity.PublicKey{{Kid: "test", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(SigningKey().Public().(*mldsa65.PublicKey).Bytes())}}, AllowedProfiles: []string{HumanProfile, ServiceProfile}}}, Profiles: []identity.Profile{{ID: HumanProfile, Kind: identity.AzureHuman, TenantID: f.Tenant, Issuer: "https://login.microsoftonline.com/" + f.Tenant + "/v2.0", APIAudience: Audience, ClientID: HumanClient, DelegatedScope: "api://" + Audience + "/access", FactSource: "appRoles"}, {ID: ServiceProfile, Kind: identity.AzureService, TenantID: f.Tenant, Issuer: "https://login.microsoftonline.com/" + f.Tenant + "/v2.0", APIAudience: Audience, AllowedClientIDs: []string{ServiceClient}, FactSource: "appRoles"}}, Mappings: []identity.Mapping{{ID: "reader", ProfileID: HumanProfile, OrganizationID: f.Org, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "azure.role", Value: "Reader"}, GroupIDs: []string{f.AuditorGroup}}, {ID: "admin", ProfileID: HumanProfile, OrganizationID: f.Org, PrincipalKind: identity.Human, Fact: identity.Fact{Kind: "azure.role", Value: "Admin"}, GroupIDs: []string{f.AdminGroup}}, {ID: "service", ProfileID: ServiceProfile, OrganizationID: f.Org, PrincipalKind: identity.Service, Fact: identity.Fact{Kind: "azure.role", Value: "Service"}, GroupIDs: []string{f.AuditorGroup}}}}
 }
 
 func Snapshot(t testing.TB, change func(*identity.SourceCatalog, *brokerpolicy.Source)) *policybundle.CatalogSnapshot {

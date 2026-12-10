@@ -8,9 +8,11 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
+
+	"privacy-proxy/internal/identity"
 	b "privacy-proxy/internal/identitybroker"
 	m "privacy-proxy/internal/ssotransaction"
-	"strings"
 )
 
 func boundedBody(r *http.Request, media string, max int) ([]byte, error) {
@@ -99,7 +101,7 @@ func bearer(r *http.Request) (string, error) {
 		return "", b.ErrUnauthorized
 	}
 	raw := strings.TrimPrefix(v[0], "Bearer ")
-	if !ascii(raw, 1, 16384, false) || strings.Count(raw, ".") != 2 {
+	if !ascii(raw, 1, identity.MaxAccessTokenBytes, false) || strings.Count(raw, ".") != 2 {
 		return "", b.ErrUnauthorized
 	}
 	return raw, nil

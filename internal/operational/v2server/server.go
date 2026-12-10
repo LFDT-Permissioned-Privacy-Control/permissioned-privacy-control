@@ -2,7 +2,6 @@ package v2server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -12,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 
 	"privacy-proxy/internal/activitylog"
 	"privacy-proxy/internal/audit"
@@ -185,10 +186,12 @@ func open(parent context.Context, c Config, cursorEpoch [32]byte) (*Server, erro
 		return fail("Azure provider")
 	}
 	s.close = append(s.close, provider.Close)
-	private, e := binarySecret(c.Broker.SigningPrivateKeyEnv, ed25519.PrivateKeySize)
+	signingSeed, e := binarySecret(c.Broker.SigningPrivateKeyEnv, mldsa65.SeedSize)
 	if e != nil {
 		return fail("access signing key")
 	}
+	_, private := mldsa65.NewKeyFromSeed((*[mldsa65.SeedSize]byte)(signingSeed))
+	clear(signingSeed)
 	renewal, e := keyBindings(source.RenewalKeys)
 	if e != nil {
 		return fail("renewal keys")
@@ -209,7 +212,7 @@ func open(parent context.Context, c Config, cursorEpoch [32]byte) (*Server, erro
 			rpcSeen[network.Credential.FromEnv] = true
 		}
 	}
-	broker, e := b.NewMulti(b.MultiConfig{Snapshot: brokerSnapshot, Clock: time.Now, Store: app, PublicProofStore: proof, AzureProvider: provider, AccessSigningBinding: b.AccessSigningBinding{IssuerID: source.IssuerID, KeyID: source.AccessKeyID, PrivateKey: ed25519.PrivateKey(private)}, RenewalKeyBindings: renewal, EncryptionKeyBindings: encryption, ServiceBinding: binding, ExpectedState: scope.State, PrivadoRPCSecretBindings: rpcSecrets})
+	broker, e := b.NewMulti(b.MultiConfig{Snapshot: brokerSnapshot, Clock: time.Now, Store: app, PublicProofStore: proof, AzureProvider: provider, AccessSigningBinding: b.AccessSigningBinding{IssuerID: source.IssuerID, KeyID: source.AccessKeyID, PrivateKey: private}, RenewalKeyBindings: renewal, EncryptionKeyBindings: encryption, ServiceBinding: binding, ExpectedState: scope.State, PrivadoRPCSecretBindings: rpcSecrets})
 	if e != nil {
 		return fail("broker")
 	}

@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     mkdir /out && go build -p=1 -tags production,prover_disabled \
     -ldflags "-X privacy-proxy/internal/version.Version=${VERSION} -X privacy-proxy/internal/version.Commit=${GIT_COMMIT} -X privacy-proxy/internal/version.BuildTime=${BUILD_TIME}" \
     -o /out/ ./cmd/ops-v2 ./cmd/ops-v2-serve \
-    ./cmd/ops-v2-identity-migrate ./cmd/ops-v2-wallet-migrate \
+    ./cmd/ops-v2-access-key ./cmd/ops-v2-identity-migrate ./cmd/ops-v2-wallet-migrate \
     ./cmd/ops-v2-admission-migrate ./cmd/ops-v2-disclosure-migrate \
     ./cmd/ops-v2-namespace ./cmd/ops-v2-sso-migrate \
     ./cmd/ops-activity-admin ./cmd/ops-creation-observer

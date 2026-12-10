@@ -2,7 +2,6 @@ package v2demo
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,7 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/ethereum/go-ethereum/crypto"
+
 	"privacy-proxy/internal/brokerpolicy"
 	"privacy-proxy/internal/compliancepolicy"
 	dp "privacy-proxy/internal/disclosurepolicy"
@@ -95,11 +96,12 @@ func identitySource(s State, m WalletMetadata) (identity.SourceCatalog, error) {
 
 func baseIdentitySource(s State, m WalletMetadata) (identity.SourceCatalog, error) {
 	raw, e := base64.RawURLEncoding.DecodeString(s.Secrets["DEMO_ACCESS_PRIVATE"])
-	if e != nil || len(raw) != 64 {
+	if e != nil || len(raw) != mldsa65.SeedSize {
 		return identity.SourceCatalog{}, ErrInvalid
 	}
-	private := ed25519.PrivateKey(raw)
-	source := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "demo-ops", Issuer: s.OPSOrigin(), Audience: "core", Keys: []identity.PublicKey{{Kid: "demo-access", Alg: "EdDSA", Kty: "OKP", Crv: "Ed25519", X: base64.RawURLEncoding.EncodeToString(private.Public().(ed25519.PublicKey))}}, AllowedProfiles: []string{}}}, Profiles: []identity.Profile{}, Mappings: []identity.Mapping{}}
+	public, _ := mldsa65.NewKeyFromSeed((*[mldsa65.SeedSize]byte)(raw))
+	clear(raw)
+	source := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "demo-ops", Issuer: s.OPSOrigin(), Audience: "core", Keys: []identity.PublicKey{{Kid: "demo-access", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(public.Bytes())}}, AllowedProfiles: []string{}}}, Profiles: []identity.Profile{}, Mappings: []identity.Mapping{}}
 	// Every holder receives the same request template. Optional proofs grant
 	// only their independently verified positive facts. Omitting all role proofs
 	// still requires holder authentication and grants no mapped group.

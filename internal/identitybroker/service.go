@@ -3,13 +3,13 @@ package identitybroker
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"math"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+
 	"privacy-proxy/internal/brokerpolicy"
 	"privacy-proxy/internal/identity"
 	"privacy-proxy/internal/identitybroker/azure"
@@ -19,7 +19,7 @@ import (
 
 type AccessSigningBinding struct {
 	IssuerID, KeyID string
-	PrivateKey      ed25519.PrivateKey
+	PrivateKey      *mldsa65.PrivateKey
 }
 type Config struct {
 	Snapshot                                  *policybundle.CatalogSnapshot
@@ -53,14 +53,14 @@ type Service struct {
 	metadata   Metadata
 	issuer     identity.Issuer
 	keyID      string
-	private    ed25519.PrivateKey
+	private    *mldsa65.PrivateKey
 	mac, aes   *keyring
 	verifier   *identity.Verifier
 }
 
 func New(c Config) (*Service, error) { return newService(c, false) }
 func newService(c Config, multi bool) (*Service, error) {
-	if c.Snapshot == nil || c.Clock == nil || c.Store == nil || !multi && c.AzureProvider == nil || !c.ExpectedState.Valid() || len(c.AccessSigningBinding.PrivateKey) != ed25519.PrivateKeySize {
+	if c.Snapshot == nil || c.Clock == nil || c.Store == nil || !multi && c.AzureProvider == nil || !c.ExpectedState.Valid() || c.AccessSigningBinding.PrivateKey == nil || len(c.AccessSigningBinding.PrivateKey.Seed()) != mldsa65.SeedSize {
 		return nil, ErrInvalid
 	}
 	broker, ok := c.Snapshot.AuthBroker()
@@ -85,15 +85,17 @@ func newService(c Config, multi bool) (*Service, error) {
 	if !providerValid {
 		return nil, ErrInvalid
 	}
-	public := c.AccessSigningBinding.PrivateKey.Public().(ed25519.PublicKey)
-	if !bytes.Equal(ed25519.NewKeyFromSeed(c.AccessSigningBinding.PrivateKey.Seed()), c.AccessSigningBinding.PrivateKey) {
+	seed := c.AccessSigningBinding.PrivateKey.Seed()
+	if bytes.Equal(seed, make([]byte, mldsa65.SeedSize)) {
 		return nil, ErrInvalid
 	}
+	_, private := mldsa65.NewKeyFromSeed((*[mldsa65.SeedSize]byte)(seed))
+	public := private.Public().(*mldsa65.PublicKey).Bytes()
 	matched := false
 	for _, key := range issuer.Keys {
 		if key.Kid == source.AccessKeyID {
-			raw, err := base64.RawURLEncoding.Strict().DecodeString(key.X)
-			matched = err == nil && public.Equal(ed25519.PublicKey(raw))
+			raw, err := base64.RawURLEncoding.Strict().DecodeString(key.Pub)
+			matched = err == nil && bytes.Equal(public, raw)
 		}
 	}
 	if !matched {
@@ -111,7 +113,7 @@ func newService(c Config, multi bool) (*Service, error) {
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	return &Service{snapshot: c.Snapshot, identity: identities, broker: broker, clock: c.Clock, store: c.Store, provider: c.AzureProvider, multi: multi, scope: Scope{namespace, c.ExpectedState}, metadata: Metadata{string(meta.ManifestDigest), identities.Digest(), broker.Digest(), namespace.String(), c.ServiceBinding, c.ExpectedState.RecoveryEpoch}, issuer: issuer, keyID: source.AccessKeyID, private: append(ed25519.PrivateKey{}, c.AccessSigningBinding.PrivateKey...), mac: mac, aes: aes, verifier: verifier}, nil
+	return &Service{snapshot: c.Snapshot, identity: identities, broker: broker, clock: c.Clock, store: c.Store, provider: c.AzureProvider, multi: multi, scope: Scope{namespace, c.ExpectedState}, metadata: Metadata{string(meta.ManifestDigest), identities.Digest(), broker.Digest(), namespace.String(), c.ServiceBinding, c.ExpectedState.RecoveryEpoch}, issuer: issuer, keyID: source.AccessKeyID, private: private, mac: mac, aes: aes, verifier: verifier}, nil
 }
 func (s *Service) Metadata() Metadata { return s.metadata }
 func brokerOperation(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -309,7 +311,7 @@ func (s *Service) buildAccess(evidence azure.Evidence, grantStart time.Time) (*A
 // signAccessClaims is private to the two actual, qualified provider adapters.
 // No public constructor accepts facts or a restored verifier flag.
 func (s *Service) signAccessClaims(claims identity.AccessClaims, grantStart time.Time) (*AccessResult, error) {
-	header, err := json.Marshal(identity.AccessHeader{Typ: "ops-access+jwt", Alg: "EdDSA", Kid: s.keyID})
+	header, err := json.Marshal(identity.AccessHeader{Typ: "ops-access+jwt", Alg: identity.AccessAlgorithm, Kid: s.keyID})
 	if err != nil {
 		return nil, ErrUnavailable
 	}
@@ -318,11 +320,11 @@ func (s *Service) signAccessClaims(claims identity.AccessClaims, grantStart time
 		return nil, ErrUnavailable
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
-	signature, err := jwt.SigningMethodEdDSA.Sign(encoded, s.private)
-	if err != nil {
+	var signature [mldsa65.SignatureSize]byte
+	if err := mldsa65.SignTo(s.private, []byte(encoded), nil, true, signature[:]); err != nil {
 		return nil, ErrUnavailable
 	}
-	token := encoded + "." + base64.RawURLEncoding.EncodeToString(signature)
+	token := encoded + "." + base64.RawURLEncoding.EncodeToString(signature[:])
 	principal, err := s.verifier.VerifyAccess(token)
 	if err != nil || principal.ActorID() != claims.Subject || principal.Kind() != claims.PrincipalKind {
 		return nil, ErrUnauthorized

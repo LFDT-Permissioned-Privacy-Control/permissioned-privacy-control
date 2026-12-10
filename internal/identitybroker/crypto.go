@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,7 +13,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
+
 	"privacy-proxy/internal/brokerpolicy"
 	"privacy-proxy/internal/identity"
 	"privacy-proxy/internal/strictjson"
@@ -32,11 +33,11 @@ type keyring struct {
 	fingerprints map[string][32]byte
 }
 
-func newKeyrings(source brokerpolicy.Source, renewal, encryption []SecretBinding, signing ed25519.PrivateKey) (*keyring, *keyring, error) {
+func newKeyrings(source brokerpolicy.Source, renewal, encryption []SecretBinding, signing *mldsa65.PrivateKey) (*keyring, *keyring, error) {
 	return newCommonKeyrings(brokerpolicy.CommonSettings{RenewalKeys: source.RenewalKeys, EncryptionKeys: source.EncryptionKeys}, renewal, encryption, signing)
 }
-func newCommonKeyrings(source brokerpolicy.CommonSettings, renewal, encryption []SecretBinding, signing ed25519.PrivateKey) (*keyring, *keyring, error) {
-	if len(signing) != ed25519.PrivateKeySize {
+func newCommonKeyrings(source brokerpolicy.CommonSettings, renewal, encryption []SecretBinding, signing *mldsa65.PrivateKey) (*keyring, *keyring, error) {
+	if signing == nil || len(signing.Seed()) != mldsa65.SeedSize {
 		return nil, nil, ErrInvalid
 	}
 	macKeys, err := bindKeys(source.RenewalKeys, renewal, false)
@@ -56,7 +57,7 @@ func newCommonKeyrings(source brokerpolicy.CommonSettings, renewal, encryption [
 	}
 	for _, keys := range []map[string][]byte{macKeys, aesKeys} {
 		for _, key := range keys {
-			if bytes.Equal(key, signing) || bytes.Equal(key, signing.Seed()) {
+			if bytes.Equal(key, signing.Seed()) {
 				return nil, nil, ErrInvalid
 			}
 		}

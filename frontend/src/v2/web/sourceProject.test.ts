@@ -30,7 +30,7 @@ describe('read-only public source observations', () => {
   })
   it.each(['catalog', 'envelope', 'policy'])('preserves unsupported %s versions as source instead of claiming supported permissions', async kind => {
     const files = fixtureFiles(), index = kind === 'catalog' ? 4 : 3, raw = await files[index].read()
-    files[index] = sourceFile(files[index].path, kind === 'catalog' ? raw.replace('ops.identity-catalog/v1alpha1', 'ops.identity-catalog/v999') : kind === 'envelope' ? raw.replace('ops.policy-document/v1alpha1', 'ops.policy-document/v999') : raw.replace('privacy.gateway.fm/v1alpha4', 'privacy.gateway.fm/v999'))
+    files[index] = sourceFile(files[index].path, kind === 'catalog' ? raw.replace('ops.identity-catalog/v1alpha2', 'ops.identity-catalog/v999') : kind === 'envelope' ? raw.replace('ops.policy-document/v1alpha1', 'ops.policy-document/v999') : raw.replace('privacy.gateway.fm/v1alpha4', 'privacy.gateway.fm/v999'))
     const project = await loadSourceProject(files); expect(sourceDisplayIssue(project, 'source')).toContain('raw source'); expect(documentText(project, 'source', files[index].path)).toContain('v999')
   })
   it('rejects incomplete references, duplicate JSON, traversal, invalid UTF8 and changed byte counts', async () => {

@@ -27,9 +27,11 @@ type Limits struct {
 	MaxPredicateDecimalBytes int
 }
 
+const MaxAccessTokenBytes = 20 << 10
+
 func DefaultLimits() Limits {
 	return Limits{
-		MaxCompactAccessBytes: 16384, MaxDecodedHeaderBytes: 2048, MaxDecodedPayloadBytes: 12288,
+		MaxCompactAccessBytes: MaxAccessTokenBytes, MaxDecodedHeaderBytes: 2048, MaxDecodedPayloadBytes: 12288,
 		MaxTokenJSONDepth: 16, MaxFacts: 256, MaxFactValueBytes: 256, MaxSourceSubjectBytes: 1024,
 		MaxProfileIDBytes: 128, MaxKidBytes: 128, MaxIdentityDocumentBytes: 1 << 20, MaxCatalogJSONDepth: 32,
 		MaxIssuers: 16, MaxKeysPerIssuer: 16, MaxTotalKeys: 64, MaxProfiles: 256, MaxMappings: 8192,

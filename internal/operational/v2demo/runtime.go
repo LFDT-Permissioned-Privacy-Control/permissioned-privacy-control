@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"privacy-proxy/internal/identity"
 	"privacy-proxy/internal/operational/ssohttp"
 	vs "privacy-proxy/internal/operational/v2server"
 	"privacy-proxy/internal/policybundle"
@@ -100,7 +101,7 @@ func runtimeFiles(ctx context.Context, s State, core, broker *policybundle.Catal
 		return e
 	}
 	pub := source.Issuers[0].Keys[0]
-	explorer := map[string]any{"apiVersion": "ops.explorer-sso/v2", "kind": "ExplorerSSO", "appOrigin": s.ExplorerOrigin(), "opsOrigin": s.OPSOrigin(), "callbackURI": s.ExplorerOrigin() + "/api/auth/callback", "clientId": "explorer", "clientSecret": map[string]string{"fromEnv": "DEMO_EXPLORER_SECRET"}, "issuer": s.OPSOrigin(), "audience": "core", "keys": []map[string]string{{"id": pub.Kid, "x": pub.X}}, "profiles": appProfiles, "stateKey": map[string]string{"id": "demo-state", "fromEnv": "E2B_STATE"}, "tokenKey": map[string]string{"id": "demo-token", "fromEnv": "E2B_TOKEN"}, "recoveryEpoch": s.Epochs["sso"], "limits": map[string]any{"maxContexts": 200000, "maxCipherBytes": 1 << 30, "maxMetadataBytes": 512 << 20}, "network": map[string]string{"chainId": ChainID, "genesisHash": s.GenesisHash}, "retention": map[string]any{"enabled": true, "batchSize": 100, "intervalMillis": 1000}}
+	explorer := map[string]any{"apiVersion": "ops.explorer-sso/v3", "kind": "ExplorerSSO", "appOrigin": s.ExplorerOrigin(), "opsOrigin": s.OPSOrigin(), "callbackURI": s.ExplorerOrigin() + "/api/auth/callback", "clientId": "explorer", "clientSecret": map[string]string{"fromEnv": "DEMO_EXPLORER_SECRET"}, "issuer": s.OPSOrigin(), "audience": "core", "keys": []identity.PublicKey{pub}, "profiles": appProfiles, "stateKey": map[string]string{"id": "demo-state", "fromEnv": "E2B_STATE"}, "tokenKey": map[string]string{"id": "demo-token", "fromEnv": "E2B_TOKEN"}, "recoveryEpoch": s.Epochs["sso"], "limits": map[string]any{"maxContexts": 200000, "maxCipherBytes": 1 << 30, "maxMetadataBytes": 512 << 20}, "network": map[string]string{"chainId": ChainID, "genesisHash": s.GenesisHash}, "retention": map[string]any{"enabled": true, "batchSize": 100, "intervalMillis": 1000}}
 	ef, e := writeJSON(s.file("explorer/source.json"), explorer)
 	if e != nil {
 		return e

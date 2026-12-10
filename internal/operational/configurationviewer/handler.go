@@ -260,7 +260,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scheme, token, ok := strings.Cut(values[0], " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || len(token) == 0 || len(token) > 16384 || strings.ContainsAny(token, " \t\r\n,") {
+	if !ok || !strings.EqualFold(scheme, "Bearer") || len(token) == 0 || len(token) > identity.MaxAccessTokenBytes || strings.ContainsAny(token, " \t\r\n,") {
 		fail(w, 401, "invalid_access")
 		return
 	}

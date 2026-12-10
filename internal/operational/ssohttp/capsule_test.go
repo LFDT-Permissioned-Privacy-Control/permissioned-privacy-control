@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
-	m "privacy-proxy/internal/ssotransaction"
 	"reflect"
 	"strings"
 	"testing"
+
+	"privacy-proxy/internal/identity"
+	m "privacy-proxy/internal/ssotransaction"
 )
 
 // These are public codec/protocol fixtures, not verified grants or families.
@@ -127,8 +129,8 @@ func TestMaximumCapsulesAndPreparedBodies(t *testing.T) {
 	h, p, v := codecFixture(t)
 	client := strings.Repeat("a", 128)
 	redirect := "https://app.test/" + strings.Repeat("a", 2048-len("https://app.test/"))
-	token := strings.Repeat("A", 8190) + "." + strings.Repeat("B", 8191) + ".C"
-	if len(token) != 16384 {
+	token := "A." + strings.Repeat("B", identity.MaxAccessTokenBytes-4) + ".C"
+	if len(token) != identity.MaxAccessTokenBytes {
 		t.Fatal(len(token))
 	}
 	handle := strings.Repeat("A", 3500)

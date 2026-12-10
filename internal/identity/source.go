@@ -4,8 +4,10 @@
 package identity
 
 const (
-	APIVersion      = "ops.identity-catalog/v1alpha1"
+	APIVersion      = "ops.identity-catalog/v1alpha2"
 	CatalogKind     = "IdentityCatalog"
+	AccessAlgorithm = "ML-DSA-65"
+	AccessKeyType   = "AKP"
 	AzureHuman      = "azure-human/v1"
 	AzureService    = "azure-service/v1"
 	PrivadoIdentity = "privado-identity/v1"
@@ -38,8 +40,7 @@ type PublicKey struct {
 	Kid string `json:"kid"`
 	Alg string `json:"alg"`
 	Kty string `json:"kty"`
-	Crv string `json:"crv"`
-	X   string `json:"x"`
+	Pub string `json:"pub"`
 }
 
 // Profile is a flat discriminated source object. Field order is part of the

@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"strings"
+	"testing"
+
 	d "privacy-proxy/internal/disclosuretest"
 	b "privacy-proxy/internal/identitybroker"
 	"privacy-proxy/internal/identityhttp"
 	"privacy-proxy/internal/operational/ssohttp"
-	"strings"
-	"testing"
 )
 
 func TestE1ActualPrivadoSSOHandoff(t *testing.T) {
@@ -40,8 +41,8 @@ func TestE1ActualPrivadoSSOHandoff(t *testing.T) {
 	if rpc.hits.Load() != before {
 		t.Fatal("current live-token SSO checked IdP/state per request")
 	}
-	// Existing renewal requires a genuine fresh proof; the renewal cookie alone
-	// must not mint another access JWT for a new central document.
+	// Renewal may reuse current evidence within its original expiry.
+	// Once the evidence expires, the same browser session needs a fresh proof.
 	oldCode, oldPKCE, _ := s.ready(t, dto)
 	origin, _ := url.Parse(x.origin)
 	var oldHandle, recipient string
@@ -54,20 +55,11 @@ func TestE1ActualPrivadoSSOHandoff(t *testing.T) {
 		}
 	}
 	status, _, raw = x.request(t, x.client, "POST", identityhttp.Prefix+"renew", renewal(dto), nil)
-	var pending b.ProofRequired
-	if status != 200 || json.Unmarshal(raw, &pending) != nil || pending.Status != "proof_required" || pending.RequestID == "" || strings.Contains(string(raw), "accessToken") {
-		t.Fatal("cookie reconstructed fresh JWT", status, string(raw))
+	var renewed identityhttp.AccessDTO
+	if status != 200 || json.Unmarshal(raw, &renewed) != nil || renewed.AccessToken == "" ||
+		renewed.ActorID != dto.ActorID || renewed.BrowserSessionID != dto.BrowserSessionID || renewed.ExpiresAt != dto.ExpiresAt {
+		t.Fatal("renewal changed the verified identity or evidence expiry", status)
 	}
-	freshProof := x.walletProof(t, wallet, privadoStartDTO{RequestID: pending.RequestID}, "a", "")
-	if freshProof.Diagnostics.RoleGenerations != 1 || freshProof.Diagnostics.OuterGenerations != 1 || !freshProof.Diagnostics.BypassProofsCache {
-		t.Fatal("real fresh witness missing")
-	}
-	status, _, raw = x.postWalletProof(t, pending.RequestID, freshProof)
-	if status != 200 {
-		t.Fatal("fresh proof callback", status, string(raw))
-	}
-	sessionID := dto.BrowserSessionID
-	fresh := x.confirm(t, x.candidate(t, pending.RequestID), &sessionID)
 	binding, e := identityhttp.CentralRecipientBinding(recipient)
 	if e != nil {
 		t.Fatal(e)
@@ -79,6 +71,23 @@ func TestE1ActualPrivadoSSOHandoff(t *testing.T) {
 	if status < 400 || strings.Contains(string(raw), dto.AccessToken) {
 		t.Fatal("pre-rotation grant accepted")
 	}
+
+	x.db.wallOffset.Add(301)
+	status, _, raw = x.request(t, x.client, "POST", identityhttp.Prefix+"renew", renewal(renewed), nil)
+	var pending b.ProofRequired
+	if status != 200 || json.Unmarshal(raw, &pending) != nil || pending.Status != "proof_required" || pending.RequestID == "" || strings.Contains(string(raw), "accessToken") {
+		t.Fatal("renewal after evidence expiry must require a new proof", status)
+	}
+	freshProof := x.walletProof(t, wallet, privadoStartDTO{RequestID: pending.RequestID}, "a", "")
+	if freshProof.Diagnostics.RoleGenerations != 1 || freshProof.Diagnostics.OuterGenerations != 1 || !freshProof.Diagnostics.BypassProofsCache {
+		t.Fatal("real fresh witness missing")
+	}
+	status, _, raw = x.postWalletProof(t, pending.RequestID, freshProof)
+	if status != 200 {
+		t.Fatal("fresh proof callback", status)
+	}
+	sessionID := dto.BrowserSessionID
+	fresh := x.confirm(t, x.candidate(t, pending.RequestID), &sessionID)
 	freshCode, freshPKCE, _ := s.ready(t, fresh)
 	status, raw = s.exchange(t, "app-a", freshCode, freshPKCE, nil)
 	if status != 200 {

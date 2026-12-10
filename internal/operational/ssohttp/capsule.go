@@ -7,10 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"time"
+
 	"github.com/google/uuid"
+
+	"privacy-proxy/internal/identity"
 	b "privacy-proxy/internal/identitybroker"
 	m "privacy-proxy/internal/ssotransaction"
-	"time"
 )
 
 type contextPayload struct {
@@ -123,7 +126,7 @@ func (h *Handler) openGrant(r m.Record) (grantPayload, error) {
 	if e := open(h.grantCipher, r.Ready.GrantCiphertext, h.grantAAD(r.Pending, *r.Ready), &out, m.MaxGrantCipherBytes); e != nil {
 		return out, e
 	}
-	if out.V != 1 || !ascii(out.AccessToken, 1, 16384, false) || !ascii(out.RenewalHandle, 1, 3500, false) || hashed("ops-sso-access/v1", out.AccessToken) != r.Ready.AccessDigest {
+	if out.V != 1 || !ascii(out.AccessToken, 1, identity.MaxAccessTokenBytes, false) || !ascii(out.RenewalHandle, 1, 3500, false) || hashed("ops-sso-access/v1", out.AccessToken) != r.Ready.AccessDigest {
 		return out, b.ErrUnauthorized
 	}
 	return out, nil

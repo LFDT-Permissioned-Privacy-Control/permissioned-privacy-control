@@ -118,7 +118,7 @@ func TestPrepareIdentityUsesTheSameGlobalFileCompiler(t *testing.T) {
 	f.manifest.Profile = policybundle.IdentityProfileID
 	f.options.Profile = policybundle.IdentityProfile(f.options.Methods.Version)
 	f.options.IdentityLimits = identity.DefaultLimits()
-	f.docs["identity.json"] = []byte(`{"apiVersion":"ops.identity-catalog/v1alpha1","kind":"IdentityCatalog","issuers":[],"profiles":[],"mappings":[]}`)
+	f.docs["identity.json"] = []byte(`{"apiVersion":"ops.identity-catalog/v1alpha2","kind":"IdentityCatalog","issuers":[],"profiles":[],"mappings":[]}`)
 	f.manifest.IdentityCatalog = &policybundle.IdentityCatalogRef{Path: "identity.json"}
 	a, err := policybundle.PrepareDirectory(t.Context(), writeDraft(t, f, draftFor(f)), f.options)
 	if err != nil {

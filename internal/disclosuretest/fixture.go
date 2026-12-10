@@ -3,9 +3,7 @@
 package disclosuretest
 
 import (
-	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -14,10 +12,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
+
 	"privacy-proxy/internal/compliancepolicy"
 	p "privacy-proxy/internal/disclosurepolicy"
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 	"privacy-proxy/internal/policybundle"
 	"privacy-proxy/internal/policycore"
 	"privacy-proxy/internal/policyprofiles"
@@ -37,7 +38,7 @@ const (
 	Now           = int64(1800000000)
 )
 
-func key() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{4}, 32)) }
+func key() *mldsa65.PrivateKey { return identitytest.Key(4) }
 func Actor(subject string) string {
 	h := sha256.New()
 	for _, s := range []string{"azure-v2", "https://login.microsoftonline.com/" + Tenant + "/v2.0", Tenant, subject, "human"} {
@@ -83,7 +84,7 @@ func selectedSnapshot(t testing.TB, rules []p.RuleSource, environment, chain str
 		rules = []p.RuleSource{DefaultRule()}
 	}
 	profiles := []identity.Profile{{ID: "azure", Kind: identity.AzureHuman, TenantID: Tenant, Issuer: "https://login.microsoftonline.com/" + Tenant + "/v2.0", APIAudience: Subject, ClientID: AuditorGroup, DelegatedScope: "api://bank/access", FactSource: "appRoles"}}
-	identitySource := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "core", Keys: []identity.PublicKey{{Kid: "test", Alg: "EdDSA", Kty: "OKP", Crv: "Ed25519", X: base64.RawURLEncoding.EncodeToString(key().Public().(ed25519.PublicKey))}}, AllowedProfiles: []string{"azure"}}}, Profiles: profiles, Mappings: []identity.Mapping{}}
+	identitySource := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "ops", Issuer: "https://ops.test", Audience: "core", Keys: []identity.PublicKey{{Kid: "test", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(key().Public().(*mldsa65.PublicKey).Bytes())}}, AllowedProfiles: []string{"azure"}}}, Profiles: profiles, Mappings: []identity.Mapping{}}
 	groups := map[string][]policybundle.Group{Org: {}, OtherOrg: {}}
 	for _, item := range []struct {
 		id, name, org   string
@@ -162,9 +163,7 @@ func Token(t testing.TB, snapshot *policybundle.CatalogSnapshot, subject string,
 		facts = append(facts, identity.Fact{Kind: "azure.role", Value: role})
 	}
 	claims := jwt.MapClaims{"iss": "https://ops.test", "aud": "core", "sub": Actor(subject), "jti": "test-request", "iat": Now, "nbf": Now, "exp": Now + 300, "principal_kind": "human", "source_profile": "azure", "source_profile_digest": profile, "identity_authority": "https://login.microsoftonline.com/" + Tenant + "/v2.0", "source_subject": subject, "source_tenant": Tenant, "source_verified_at": Now, "claims_as_of": Now, "source_not_after": Now + 3600, "facts": facts}
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	token.Header["typ"], token.Header["kid"] = "ops-access+jwt", "test"
-	raw, err := token.SignedString(key())
+	raw, err := identitytest.Token(claims, "test", key())
 	if err != nil {
 		t.Fatal(err)
 	}

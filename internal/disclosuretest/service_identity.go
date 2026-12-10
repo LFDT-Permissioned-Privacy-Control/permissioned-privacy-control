@@ -4,7 +4,9 @@ import (
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
+
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/identitytest"
 	"privacy-proxy/internal/policybundle"
 )
 
@@ -30,9 +32,7 @@ func ServiceToken(t testing.TB, snapshot *policybundle.CatalogSnapshot, subject 
 	}
 	profile, _ := catalog.ProfileDigest("service")
 	claims := jwt.MapClaims{"iss": "https://ops.test", "aud": "core", "sub": actor, "jti": "test-service-request", "iat": Now, "nbf": Now, "exp": Now + 300, "principal_kind": "service", "source_profile": "service", "source_profile_digest": profile, "identity_authority": "https://login.microsoftonline.com/" + Tenant + "/v2.0", "source_subject": subject, "source_tenant": Tenant, "source_verified_at": Now, "claims_as_of": Now, "source_not_after": Now + 3600, "facts": []identity.Fact{{Kind: "azure.role", Value: "Workload"}}}
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	token.Header["typ"], token.Header["kid"] = "ops-access+jwt", "test"
-	raw, err := token.SignedString(key())
+	raw, err := identitytest.Token(claims, "test", key())
 	if err != nil {
 		t.Fatal(err)
 	}

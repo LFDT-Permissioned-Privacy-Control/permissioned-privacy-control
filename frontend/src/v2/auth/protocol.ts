@@ -15,6 +15,8 @@ export interface Providers {
   profiles: { id: string; provider: 'azure'; principalKind: 'human' }[]
   completionPath: string
 }
+export const MAX_ACCESS_TOKEN_BYTES = 20 * 1024
+
 export type AuthErrorCode = 'unsupported_browser' | 'invalid_response' | 'invalid_callback' |
   'login_required' | 'session_changed' | 'provider_rejected' | 'authentication_unavailable'
 export class AuthError extends Error {
@@ -54,7 +56,7 @@ export function liveExpiry(value: unknown): value is number {
 export function access(value: unknown): AccessResult {
   const v = object(value, ['accessToken', 'tokenType', 'actorId', 'principalKind', 'provider',
     'sourceProfile', 'expiresAt', 'browserSessionId'])
-  if (!text(v.accessToken, 16384) || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.accessToken) ||
+  if (!text(v.accessToken, MAX_ACCESS_TOKEN_BYTES) || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.accessToken) ||
     v.tokenType !== 'Bearer' || v.principalKind !== 'human' || v.provider !== 'azure' ||
     !text(v.sourceProfile, 128) || !actor(v.actorId) || !session(v.browserSessionId) || !liveExpiry(v.expiresAt)) return invalid()
   // No token decoding, provider-fact extraction, group guessing or V1 DID prefix.

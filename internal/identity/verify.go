@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 
 	"privacy-proxy/internal/strictjson"
 )
@@ -51,7 +51,7 @@ func (v *Verifier) VerifyAccess(compact string) (*RequestPrincipal, error) {
 	}
 	headerPart, rest, _ := strings.Cut(compact, ".")
 	payloadPart, signaturePart, _ := strings.Cut(rest, ".")
-	if len(signaturePart) != base64.RawURLEncoding.EncodedLen(64) {
+	if len(signaturePart) != base64.RawURLEncoding.EncodedLen(mldsa65.SignatureSize) {
 		return nil, invalid("signature", "token")
 	}
 	headerRaw, err := decodeSegment(headerPart, l.MaxDecodedHeaderBytes)
@@ -62,8 +62,8 @@ func (v *Verifier) VerifyAccess(compact string) (*RequestPrincipal, error) {
 	if err != nil {
 		return nil, err
 	}
-	signature, err := decodeSegment(signaturePart, 64)
-	if err != nil || len(signature) != 64 {
+	signature, err := decodeSegment(signaturePart, mldsa65.SignatureSize)
+	if err != nil || len(signature) != mldsa65.SignatureSize {
 		return nil, invalid("signature", "token")
 	}
 	headerValue, err := jsonValue(headerRaw, l.MaxTokenJSONDepth)
@@ -71,7 +71,7 @@ func (v *Verifier) VerifyAccess(compact string) (*RequestPrincipal, error) {
 		return nil, err
 	}
 	var header accessHeader
-	if err := strictjson.ExactDecode(headerValue, &header); err != nil || header.Alg != "EdDSA" || header.Typ != "ops-access+jwt" || !ascii(header.Kid, l.MaxKidBytes) {
+	if err := strictjson.ExactDecode(headerValue, &header); err != nil || header.Alg != AccessAlgorithm || header.Typ != "ops-access+jwt" || !ascii(header.Kid, l.MaxKidBytes) {
 		return nil, invalid("header", "token")
 	}
 	payloadValue, err := jsonValue(payloadRaw, l.MaxTokenJSONDepth)
@@ -121,7 +121,7 @@ func (v *Verifier) VerifyAccess(compact string) (*RequestPrincipal, error) {
 	if err := claimTimes(claims, v.clock().Unix()); err != nil {
 		return nil, err
 	}
-	if err := jwt.SigningMethodEdDSA.Verify(headerPart+"."+payloadPart, signature, key); err != nil {
+	if !mldsa65.Verify(key, []byte(headerPart+"."+payloadPart), nil, signature) {
 		return nil, invalid("signature", "token")
 	}
 	return &RequestPrincipal{actor: actor, kind: claims.PrincipalKind, expires: time.Unix(claims.Expires, 0), facts: claims.Facts, profile: claims.SourceProfile, catalog: v.catalog}, nil

@@ -78,7 +78,7 @@ Forwarded headers never select an origin, host, provider or callback.
 Unknown/duplicate fields, unsupported grants, `client_secret_post`, malformed
 encodings and client/callback mixups fail closed. Private flow JSON is at most
 2 KiB; authorize query and token form are each at most 8 KiB. Bearer tokens are
-at most 16 KiB; renewal cookies at most 3,500 bytes; total cookies at most 16 KiB.
+at most 20 KiB; renewal cookies at most 3,500 bytes; total cookies at most 16 KiB.
 There is no credentialed CORS or browser consent/disclosure-approval step.
 Provider login and supported-wallet proof confirmation remain authentication.
 

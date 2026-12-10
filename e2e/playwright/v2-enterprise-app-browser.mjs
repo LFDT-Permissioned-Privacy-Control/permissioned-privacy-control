@@ -37,6 +37,24 @@ const offerProof = async () => {
   assert.equal(await page.locator('[data-field=actorId]').count(), 0)
   await page.getByRole('button', { name: 'Use this identity', exact: true }).click()
 }
+async function selectAccountAction(page, name) {
+  await page.getByRole('button', { name: 'Account menu', exact: true }).click()
+  await page.getByRole('button', { name, exact: true }).click()
+}
+async function selectProvider(page, provider) {
+  const name = provider === 'azure' ? 'Microsoft' : 'Privado ID'
+  const tab = page.getByRole('tab', { name, exact: true })
+  const button = page.getByRole('button', { name: 'Continue with ' + name, exact: true })
+  if (provider === 'privado') {
+    const pending = page.getByLabel('Pending authentication')
+    await tab.or(button).or(pending).first().waitFor()
+    if (await pending.isVisible()) return
+  } else {
+    await tab.or(button).first().waitFor()
+  }
+  if (await tab.isVisible()) await tab.click()
+  await button.click()
+}
 try {
   process.stdout.write(`Owned actual OPS/E1 + Explorer/BFF built Chrome ${browser.version()} / ${kind}; history DTOs not qualified by fixture echo\n`)
   if (kind === 'azure') await context.route('https://login.microsoftonline.com/**', async route => {
@@ -51,7 +69,7 @@ try {
   assert.equal(setup.protocol, 'ops-v2'); assert.equal(typeof setup.chainIdDecimal, 'string'); assert.equal(Object.keys(setup).length, 6)
   assert.equal(await page.getByText('Node is fully synced', { exact: true }).count(), 0); note('public approved setup has no invented live status')
   stage = 'initial-login'; await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  stage = 'initial-provider-choice'; await page.getByRole('button', { name: new RegExp('Sign in with ' + (kind === 'azure' ? 'Azure' : 'Privado')) }).click()
+  stage = 'initial-provider-choice'; await selectProvider(page, kind)
   if (kind === 'privado') { wallet = await context.newPage(); await wallet.goto(ops.replace('ops.test', 'wallet.test') + '/__test/wallet'); await offerProof() }
   stage = 'initial-explicit-handoff'; await page.getByRole('button', { name: 'Continue to application', exact: true }).click()
   stage = 'initial-app-callback'
@@ -63,7 +81,15 @@ try {
   assert.equal(await page.evaluate(() => document.cookie), ''); note('actual signed provider/E1 callback stores only opaque browser cookies')
   stage = 'owned-renewal'
   if (kind === 'azure') { await advance(295); await page.clock.fastForward(295000) }
-  else { await page.getByRole('button', { name: 'Refresh identity', exact: true }).click(); await offerProof(); await page.getByRole('button', { name: 'Continue to application', exact: true }).click() }
+  else {
+    // Current Privado evidence may renew until its original expiry.
+    await page.clock.install({ time: Date.now() })
+    await advance(301)
+    await page.clock.fastForward(301000)
+    await page.getByTestId('entry-sign-in').click()
+    await offerProof()
+    await page.getByRole('button', { name: 'Continue to application', exact: true }).click()
+  }
   await page.waitForURL(url => url.origin === app && url.pathname === '/')
   await page.waitForFunction(previous => !!document.querySelector('[data-field=app-actor]') && !document.body.textContent.includes('Checking your session'), original.session_id)
   // Wait for a genuinely new server activation, not merely a reload of A.
@@ -71,15 +97,16 @@ try {
   const renewed = await status(page); assert.equal(renewed.did, a); assert.equal(renewed.source_profile, original.source_profile); assert.notEqual(renewed.session_id, original.session_id); assert.ok(renewed.expires_at > original.expires_at)
   note(kind === 'azure' ? 'owned same Azure pair genuinely refreshes and returns without another human Continue' : 'owned Privado renewal requires another genuine fresh proof and explicit holder confirmation')
   if (kind === 'azure') {
-  stage = 'account-switch'; const other = await context.newPage(); await other.clock.install({ time: Date.parse(instant) + 295000 }); await other.goto(ops + '/login')
+  stage = 'account-switch'; const other = await context.newPage(); await other.clock.install({ time: Date.parse(instant) + 295000 }); await other.goto(ops + '/account')
+  await other.getByRole('button', { name: 'Switch account', exact: true }).click()
   subject = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
-  await other.getByRole('button', { name: /Sign in with Azure/ }).click(); await other.locator('[data-field=actorId]').waitFor()
-  await other.goto(app); await other.getByRole('button', { name: 'Switch account', exact: true }).click(); await other.getByRole('button', { name: 'Continue to application', exact: true }).click(); await other.waitForURL(app + '/')
+  await selectProvider(other, 'azure'); await other.locator('[data-field=actorId]').waitFor()
+  await other.goto(app); await selectAccountAction(other, 'Switch account'); await other.getByRole('button', { name: 'Continue to application', exact: true }).click(); await other.waitForURL(app + '/')
   const b = await currentActor(other), switched = await status(other); assert.notEqual(b, a)
-  await page.bringToFront(); await page.getByRole('button', { name: 'Use the current app session', exact: true }).waitFor(); assert.equal(await page.locator('[data-field=app-actor]').count(), 0)
+  await page.bringToFront(); await page.getByRole('button', { name: 'Use current session', exact: true }).waitFor(); assert.equal(await page.locator('[data-field=app-actor]').count(), 0)
   const stale = await page.evaluate(async old => { const r = await fetch('/__test/private', { headers: { 'X-OPS-App-Session': old }, credentials: 'include' }); return { status: r.status, body: await r.text() } }, renewed.session_id)
   assert.equal(stale.status, 409); assert.ok(!stale.body.includes(a) && !stale.body.includes(b)); note('cross-tab activation changes clear private DOM and refuse stale caller scope')
-  await page.getByRole('button', { name: 'Use the current app session', exact: true }).click(); assert.equal(await currentActor(page), b)
+  await page.getByRole('button', { name: 'Use current session', exact: true }).click(); assert.equal(await currentActor(page), b)
   const privateEcho = await page.evaluate(async activation => { const r = await fetch('/__test/private', { headers: { 'X-OPS-App-Session': activation }, credentials: 'include' }); return r.json() }, switched.session_id)
   assert.equal(privateEcho.actor, b); assert.match(privateEcho.tokenDigest, /^[0-9a-f]{64}$/); note('only explicit adoption publishes the new verified app context')
   stage = 'stale-logout'; const staleLogout = await page.evaluate(async activation => { const r = await fetch('/api/auth/logout', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-OPS-App-Session': activation }, body: '{}' }); return r.status }, renewed.session_id)
@@ -98,12 +125,12 @@ try {
   note('actual Chrome away/back clears private DOM before suspension and refuses the original expired token')
   process.stdout.write(`Observed actual pageshow.persisted=${JSON.stringify(observed.filter(event => event.type === 'pageshow').map(event => event.persisted))}; no synthetic BFCache claim\n`)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click(); await page.waitForURL(app + '/'); assert.equal(await currentActor(page), b)
-  stage = 'local-logout'; await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor(); assert.equal((await status(page)).authenticated, false)
+  stage = 'local-logout'; await selectAccountAction(page, 'Sign out'); await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor(); assert.equal((await status(page)).authenticated, false)
   await other.goto(ops + '/login'); await other.locator('[data-field=actorId]').waitFor(); note('app logout clears app state without revoking the genuine OPS family')
   } else {
     const staleLogout = await page.evaluate(async activation => (await fetch('/api/auth/logout', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-OPS-App-Session': activation }, body: '{}' })).status, original.session_id)
     assert.equal(staleLogout, 409); assert.equal((await status(page)).session_id, renewed.session_id); note('stale pre-proof activation cannot clear its renewed successor')
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor(); assert.equal((await status(page)).authenticated, false); note('Privado app logout clears operational app authority')
+    await selectAccountAction(page, 'Sign out'); await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor(); assert.equal((await status(page)).authenticated, false); note('Privado app logout clears operational app authority')
   }
   assert.ok(!paths.some(p => p.startsWith('/oauth/') || p.includes('/impersonation') || p.includes('/users')))
   process.stdout.write(`PASS ${cases} actual cross-origin enterprise app cases; no history delivery claim\n`)

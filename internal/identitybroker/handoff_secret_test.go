@@ -2,16 +2,17 @@ package identitybroker
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	f "privacy-proxy/internal/brokertest"
 	"testing"
+
+	f "privacy-proxy/internal/brokertest"
+	"privacy-proxy/internal/identitytest"
 )
 
 // Public known keys exercise key-role separation only, not provider authority.
 func TestHandoffSecretRoleSeparation(t *testing.T) {
 	snapshot := f.Snapshot(t, nil)
 	auth, _ := snapshot.AuthBroker()
-	signing := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{'C'}, 32))
+	signing := identitytest.Key('C')
 	mac, aes, e := newCommonKeyrings(auth.CommonSettings(), []SecretBinding{{"OPS_BROKER_REFRESH_TEST", bytes.Repeat([]byte{'A'}, 32)}}, []SecretBinding{{"OPS_BROKER_ENCRYPTION_TEST", bytes.Repeat([]byte{'B'}, 32)}}, signing)
 	if e != nil {
 		t.Fatal(e)
@@ -23,7 +24,7 @@ func TestHandoffSecretRoleSeparation(t *testing.T) {
 	if e = s.CheckHandoffSecrets(ck, gk, []SecretBinding{client}); e != nil {
 		t.Fatal("distinct roles rejected", e)
 	}
-	for name, key := range map[string][]byte{"context": ck.Value, "grant": gk.Value, "broker MAC": bytes.Repeat([]byte{'A'}, 32), "broker AES": bytes.Repeat([]byte{'B'}, 32), "signing seed": signing.Seed(), "signing private": signing} {
+	for name, key := range map[string][]byte{"context": ck.Value, "grant": gk.Value, "broker MAC": bytes.Repeat([]byte{'A'}, 32), "broker AES": bytes.Repeat([]byte{'B'}, 32), "signing seed": signing.Seed(), "signing private": signing.Bytes()} {
 		t.Run(name, func(t *testing.T) {
 			bad := client
 			bad.Value = bytes.Clone(key)
