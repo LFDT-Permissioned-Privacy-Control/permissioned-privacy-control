@@ -4,6 +4,9 @@ import (
 	"context"
 	"log/slog"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	indexerv1 "privacy-proxy/gen/go/chain_indexer/v1"
 	"privacy-proxy/internal/explorer"
 )
@@ -105,7 +108,12 @@ func (b *Backend) GetChainStatsFiltered(ctx context.Context, filter *explorer.Vi
 		return nil, ctxErr
 	}
 	if err != nil || stats == nil {
-		slog.Debug("explorer stats: indexer chain stats unavailable", "error", err)
+		level := explorer.ChainStatsFailureLogLevel(err)
+		switch status.Code(err) {
+		case codes.Canceled, codes.DeadlineExceeded:
+			level = slog.LevelDebug
+		}
+		slog.Log(ctx, level, "explorer stats: indexer chain stats unavailable", "error", err)
 		stats = explorer.UnavailableChainStats()
 	}
 	var count explorer.TransactionCounter

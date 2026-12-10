@@ -56,6 +56,49 @@ func TestExplorerChainStatsViewAsUsesOnlyPublicFacts(t *testing.T) {
 	require.ElementsMatch(t, []string{"totalTransactions", "totalAddresses", "totalTokens"}, stats.Unavailable)
 }
 
+func TestExplorerChainStatsDeadlineReturnsUnavailable(t *testing.T) {
+	s := &Server{explorerStore: chainStatsBackend{stats: func(ctx context.Context, _ *explorer.VisibilityFilter) (*explorer.ChainStats, error) {
+		_, hasDeadline := ctx.Deadline()
+		require.True(t, hasDeadline)
+		<-ctx.Done()
+		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+		return nil, ctx.Err()
+	}}}
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/explorer/stats", nil)
+	setImpersonationContext(c, "did:example:target", "did:example:actor", "org-a")
+
+	s.getExplorerStats(c)
+
+	require.Equal(t, http.StatusOK, response.Code)
+	var stats explorer.ChainStats
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &stats))
+	require.Equal(t, explorer.ChainStats{
+		PrivacyEnabled: true,
+		Unavailable:    []string{"totalBlocks", "totalTransactions", "totalAddresses", "totalTokens", "avgBlockTime"},
+	}, stats)
+}
+
+func TestExplorerChainStatsCallerCancellationReturnsNoData(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	s := &Server{explorerStore: chainStatsBackend{stats: func(context.Context, *explorer.VisibilityFilter) (*explorer.ChainStats, error) {
+		cancel()
+		return &explorer.ChainStats{TotalBlocks: 11, AvgBlockTime: 2, PrivacyEnabled: true}, nil
+	}}}
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/explorer/stats", nil).WithContext(ctx)
+	setImpersonationContext(c, "did:example:target", "did:example:actor", "org-a")
+
+	s.getExplorerStats(c)
+
+	require.False(t, c.Writer.Written())
+	require.Empty(t, response.Body.Bytes())
+}
+
 // The scope lookup, the source read and the strict transaction count run one
 // after the other inside the request deadline, so all three must fit with room
 // left to encode the response.

@@ -3,6 +3,7 @@ package explorer
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -33,7 +34,8 @@ func (s *Store) GetChainStats(ctx context.Context) (*ChainStats, error) {
 }
 
 // GetChainStatsFiltered returns public block statistics and the totals the
-// viewer's filter allows. A scoped viewer's totals are never counted in SQL.
+// viewer's filter allows. For scoped viewers, the only private total counted
+// in SQL is the strict-profile transaction total.
 func (s *Store) GetChainStatsFiltered(ctx context.Context, filter *VisibilityFilter) (*ChainStats, error) {
 	stats, err := s.readChainStats(ctx, !isFilterActive(filter))
 	if err != nil {
@@ -48,6 +50,22 @@ func (s *Store) readChainStats(ctx context.Context, includePrivate bool) (*Chain
 	stats := &ChainStats{PrivacyEnabled: true}
 	sourceCtx, stop := context.WithTimeout(ctx, ChainStatsSourceTimeout)
 	defer stop()
+
+	// Read the indexed newest-100 sample before a full count can exhaust the
+	// source budget. Use the same span-per-interval formula as the indexer.
+	var average sql.NullFloat64
+	err := s.db.QueryRowContext(sourceCtx, `
+		SELECT (MAX(timestamp) - MIN(timestamp))::float8 / NULLIF(COUNT(*) - 1, 0)
+		FROM (SELECT timestamp FROM blocks ORDER BY number DESC LIMIT 100) recent
+	`).Scan(&average)
+	switch {
+	case err != nil:
+		stats.recordUnavailable(sourceCtx, "avgBlockTime", err)
+	case average.Valid && average.Float64 > 0:
+		stats.AvgBlockTime = average.Float64
+	default:
+		stats.recordUnavailable(sourceCtx, "avgBlockTime", nil)
+	}
 
 	counters := []struct {
 		field string
@@ -65,24 +83,8 @@ func (s *Store) readChainStats(ctx context.Context, includePrivate bool) (*Chain
 	for _, counter := range counters {
 		if err := s.db.QueryRowContext(sourceCtx, counter.query).Scan(counter.dst); err != nil {
 			*counter.dst = 0
-			stats.recordUnavailable(counter.field, err)
+			stats.recordUnavailable(sourceCtx, counter.field, err)
 		}
-	}
-
-	// Same formula as the indexer's GetChainStats: the span of the newest 100
-	// blocks divided by the intervals between them.
-	var average sql.NullFloat64
-	err := s.db.QueryRowContext(sourceCtx, `
-		SELECT (MAX(timestamp) - MIN(timestamp))::float8 / NULLIF(COUNT(*) - 1, 0)
-		FROM (SELECT timestamp FROM blocks ORDER BY number DESC LIMIT 100) recent
-	`).Scan(&average)
-	switch {
-	case err != nil:
-		stats.recordUnavailable("avgBlockTime", err)
-	case average.Valid && average.Float64 > 0:
-		stats.AvgBlockTime = average.Float64
-	default:
-		stats.recordUnavailable("avgBlockTime", nil)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -109,12 +111,12 @@ func ApplyChainStatsVisibility(ctx context.Context, count TransactionCounter, st
 	stats.TotalTransactions = 0
 	stats.TotalAddresses = 0
 	stats.TotalTokens = 0
-	stats.recordUnavailable("totalTokens", nil)
-	stats.recordUnavailable("totalTransactions", nil)
+	stats.recordUnavailable(ctx, "totalTokens", nil)
+	stats.recordUnavailable(ctx, "totalTransactions", nil)
 
 	// Only a resolved allowlist names every address the viewer can see.
 	if !filter.ChainStatsVisibilityKnown || !filter.AllPrivate {
-		stats.recordUnavailable("totalAddresses", nil)
+		stats.recordUnavailable(ctx, "totalAddresses", nil)
 		return &stats, nil
 	}
 	visible := make(map[string]struct{}, len(filter.VisibleAddresses))
@@ -133,7 +135,7 @@ func ApplyChainStatsVisibility(ctx context.Context, count TransactionCounter, st
 			total, err := count(countCtx, filter)
 			stop()
 			if err != nil {
-				slog.Debug("explorer stats unavailable", "field", "totalTransactions", "error", err)
+				slog.Log(ctx, ChainStatsFailureLogLevel(err), "explorer stats unavailable", "field", "totalTransactions", "error", err)
 			} else {
 				stats.TotalTransactions = total
 				stats.markAvailable("totalTransactions")
@@ -150,12 +152,21 @@ func (stats *ChainStats) markAvailable(field string) {
 	stats.Unavailable = slices.DeleteFunc(stats.Unavailable, func(listed string) bool { return listed == field })
 }
 
-func (stats *ChainStats) recordUnavailable(field string, err error) {
+func (stats *ChainStats) recordUnavailable(ctx context.Context, field string, err error) {
 	if slices.Contains(stats.Unavailable, field) {
 		return
 	}
 	if err != nil {
-		slog.Debug("explorer stats unavailable", "field", field, "error", err)
+		slog.Log(ctx, ChainStatsFailureLogLevel(err), "explorer stats unavailable", "field", field, "error", err)
 	}
 	stats.Unavailable = append(stats.Unavailable, field)
+}
+
+// ChainStatsFailureLogLevel keeps cancellations and budget expiry at Debug
+// while making operational failures visible at the normal log level.
+func ChainStatsFailureLogLevel(err error) slog.Level {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }

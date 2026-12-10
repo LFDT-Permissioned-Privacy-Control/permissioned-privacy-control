@@ -380,7 +380,7 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 		filter, scopeErr = s.buildChainStatsVisibility(scopeCtx, viewerDID)
 		stopScope()
 		if scopeErr != nil {
-			slog.Debug("explorer stats visibility unavailable", "error", scopeErr)
+			slog.Log(ctx, explorer.ChainStatsFailureLogLevel(scopeErr), "explorer stats visibility unavailable", "error", scopeErr)
 		}
 	}
 	stats, err := s.explorerStore.GetChainStatsFiltered(statsCtx, filter)

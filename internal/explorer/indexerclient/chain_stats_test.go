@@ -174,6 +174,20 @@ func TestChainStatsLegacySQLStore(t *testing.T) {
 			AvgBlockTime: 2, PrivacyEnabled: true,
 		}, stats)
 	})
+	t.Run("block average stays available when a full count times out", func(t *testing.T) {
+		lock, err := conn.BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		defer lock.Rollback()
+		_, err = lock.ExecContext(t.Context(), "LOCK TABLE transactions IN ACCESS EXCLUSIVE MODE")
+		require.NoError(t, err)
+
+		stats, err := store.GetChainStats(t.Context())
+		require.NoError(t, err)
+		require.EqualValues(t, 105, stats.TotalBlocks)
+		require.EqualValues(t, 2, stats.AvgBlockTime)
+		require.Contains(t, stats.Unavailable, "totalTransactions")
+		require.NotContains(t, stats.Unavailable, "avgBlockTime")
+	})
 	t.Run("standard-profile viewer issues no query against transactions", func(t *testing.T) {
 		lock, err := conn.BeginTx(t.Context(), nil)
 		require.NoError(t, err)

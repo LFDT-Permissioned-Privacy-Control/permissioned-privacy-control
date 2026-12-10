@@ -16,8 +16,7 @@
 //
 // This calculates viewer-scoped history buckets, which the indexer cannot
 // calculate without scanning its raw transaction results. See
-// docs/rd-855-behavioral-shifts.md §9 / §10 for the product decision
-// still pending.
+// docs/rd-855-behavioral-shifts.md §10 for the pending history decision.
 
 package indexerclient
 

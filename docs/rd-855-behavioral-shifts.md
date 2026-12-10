@@ -34,9 +34,9 @@ or degrades it acceptably; **"Open"** items still need attention.
 ### 1a. Transactions paginated total — RESTORED to a DB-wide COUNT (RD-1061)
 
 - **What**: `GET /api/v1/explorer/transactions/paginated` previously returned a **page-local** `total` under the gRPC backend (`len(filtered rows after skip)`), so the value grew as the client paginated — e.g. 47 on page 1, 70 on page 2 — inflating the computed page count and producing a phantom extra page.
-- **Fix**: `GetTransactionsPaginatedFiltered` now sources `total` from the embedded SQL `*Store.CountTransactionsFiltered` — the same visibility-aware `SELECT COUNT(*) FROM transactions WHERE <visClause>` that `GetChainStatsFiltered` already uses through this backend. The page **rows** still come from the indexer over gRPC; only the **total** is sourced from SQL. The total respects the viewer's visibility allowlist + `VisibleTxHashes`, so it never leaks counts the viewer cannot see.
+- **Fix** — `GetTransactionsPaginatedFiltered` sources `total` from the embedded SQL `*Store.CountTransactionsFiltered`. The count applies the viewer's visibility allowlist and `VisibleTxHashes`. The page rows still come from the indexer over gRPC. Scoped chain statistics use this count only under the strict read profile (see §9).
 - **Why this one and not §1**: the transactions table is queryable via the embedded `*Store` (`EXPLORER_DATABASE_URL`); logs/transfers/internal-tx in §1 would each need their own visibility-aware COUNT and are left page-local for now.
-- **Residual**: the SQL COUNT does not subtract post-query "G10" redaction drops, so the total can still very slightly overcount vs the rendered rows (pre-existing; documented at `explorer_api.go` `getExplorerTransactionsPaginated`). Stable across pages, which was the user-visible bug.
+- **Residual** — In the standard read profile, post-query G10 redaction can drop rows included in the SQL total. The paginated total may therefore exceed the number of visible rows, as before, and remains stable across pages.
 
 ### 2. `GetTransactionHistory` interval quantizes to enum
 
@@ -80,6 +80,12 @@ or degrades it acceptably; **"Open"** items still need attention.
 - **User impact**: If the admin UI renders backfill gap details from `GetIndexerProgress`, that shows stale / nothing in privacy mode.
 - **Suggestion**: replace the admin UI's detail view with `GetSyncStatus`, which already carries `latest_indexed_block`, `latest_chain_block`, `gap_count`. Drop `GetIndexerProgress` from the privacy-mode admin surface.
 
+### 9. Scoped chain statistics (RD-1708)
+
+- **Why** — The gRPC indexer has no visibility context.
+- **Resolution** — Both backends read public block facts from their source for scoped viewers. View-as exposes only those public facts. The address total is available when the viewer's allowlist is known. The token total is unavailable in every scoped view.
+- **Transaction total** — Under the strict read profile, an exact allowlist gives the viewer's transaction total through `Store.CountTransactionsFiltered`. The gRPC backend calls this through its embedded SQL store. Under the standard profile, post-query redaction can drop rows admitted by the SQL filter, so the scoped transaction total is unavailable.
+
 ---
 
 ## Open (stage 2b territory)
@@ -91,19 +97,11 @@ or degrades it acceptably; **"Open"** items still need attention.
 - **User impact**: Pagination in the UI can look jumpy — "page 1 has 18 rows, page 2 has 22, page 3 has 25 and a 'next' button". Cursor progression remains correct; pages are just variably-sized.
 - **Suggestion**: in the gRPC client, over-fetch (e.g., `limit * 2`, up to a cap) and return up to `limit` filtered rows; emit a next cursor pointing at the last *fetched* (not filtered) row. For high-filter-rate cases, a fetch-and-filter loop that keeps pulling until it has `limit` visible rows is the "exactly match SQL" option — accept the cost.
 
-### 9. `GetChainStatsFiltered` cannot subtract filtered counts over gRPC
-
-- **What**: `GetChainStatsFiltered` reduces `TotalTransactions` / `TotalAddresses` by the count of filtered-out transactions. The gRPC indexer can't answer "how many transactions would your filter exclude?" without a full scan.
-- **Why**: Indexer has no visibility concept; a Go-layer loop over all transactions is infeasible on big chains.
-- **User impact**: Dashboard "Total txs" in privacy mode shows the real totals, not per-viewer adjusted totals. This is arguably **correct** product behavior — totals should not leak per-viewer deltas.
-- **Suggestion**: return unfiltered `ChainStats` and document that dashboard counts are network-wide, not viewer-specific. If we ever want viewer-specific counts, that's a new indexer RPC (`GetFilteredChainStats(hidden_addresses[], visible_addresses[])`) — expensive to implement and may itself leak via timing. Recommend keeping the network-wide semantic.
-- **Resolution (RD-1708)**: network-wide totals are not shown to scoped viewers either. Both backends read only public block facts from their source. Under the strict read profile the viewer's `totalTransactions` is the existing `Store.CountTransactionsFiltered` allowlist count — the gRPC backend reaches it through its embedded `*Store`, as the paginated list totals do (§1) — because there it equals the list. Under the standard profile it is unavailable, and `totalTokens` is unavailable in every scoped view. Moving the strict count off SQL needs an indexer count RPC.
-
 ### 10. `GetTransactionHistoryFiltered` cannot subtract filtered buckets over gRPC
 
-- **What**: Same shape as #9 but for the time-bucket histogram.
-- **Why**: Same reason.
-- **Suggestion**: same — return unfiltered buckets and document. Most deployments don't need viewer-specific history charts.
+- **What** — The gRPC indexer returns network-wide time buckets. Viewer-scoped history still uses the embedded SQL store.
+- **Why** — The gRPC indexer has no visibility context, so computing viewer-scoped buckets from it would require scanning raw transactions.
+- **Suggestion** — Return unfiltered buckets and document the scope. Most deployments don't need viewer-specific history charts.
 
 ---
 
