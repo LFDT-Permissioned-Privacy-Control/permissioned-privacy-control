@@ -97,7 +97,7 @@ or degrades it acceptably; **"Open"** items still need attention.
 - **Why**: Indexer has no visibility concept; a Go-layer loop over all transactions is infeasible on big chains.
 - **User impact**: Dashboard "Total txs" in privacy mode shows the real totals, not per-viewer adjusted totals. This is arguably **correct** product behavior — totals should not leak per-viewer deltas.
 - **Suggestion**: return unfiltered `ChainStats` and document that dashboard counts are network-wide, not viewer-specific. If we ever want viewer-specific counts, that's a new indexer RPC (`GetFilteredChainStats(hidden_addresses[], visible_addresses[])`) — expensive to implement and may itself leak via timing. Recommend keeping the network-wide semantic.
-- **Resolution (RD-1708)**: network-wide totals are not shown to scoped viewers either. Both backends read only public block facts for them and report `totalTransactions` and `totalTokens` as unavailable; neither runs a per-viewer SQL count. A per-viewer transaction count needs an indexer RPC.
+- **Resolution (RD-1708)**: network-wide totals are not shown to scoped viewers either. Both backends read only public block facts from their source. Under the strict read profile the viewer's `totalTransactions` is the existing `Store.CountTransactionsFiltered` allowlist count — the gRPC backend reaches it through its embedded `*Store`, as the paginated list totals do (§1) — because there it equals the list. Under the standard profile it is unavailable, and `totalTokens` is unavailable in every scoped view. Moving the strict count off SQL needs an indexer count RPC.
 
 ### 10. `GetTransactionHistoryFiltered` cannot subtract filtered buckets over gRPC
 

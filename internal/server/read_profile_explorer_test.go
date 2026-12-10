@@ -66,6 +66,16 @@ func TestReadProfile_ExplorerTx_Matrix(t *testing.T) {
 					assert.ElementsMatch(t, wantHashes, explorerTxHashes(t, f, router, v, "/api/v1/explorer/addresses/"+rpC+"/transactions", "transactions"), "/addresses/:C/transactions")
 				}
 
+				// Chain stats: under strict the transaction total is exact and
+				// equals the viewer's transaction list.
+				listed := explorerTxHashes(t, f, router, v, "/api/v1/explorer/transactions?limit=50", "")
+				code, body = f.explorerGet(t, router, v, "/api/v1/explorer/stats")
+				require.Equal(t, http.StatusOK, code, string(body))
+				var stats explorer.ChainStats
+				require.NoError(t, json.Unmarshal(body, &stats))
+				assert.NotContains(t, stats.Unavailable, "totalTransactions", "strict: exact transaction total: %s", body)
+				assert.EqualValues(t, len(listed), stats.TotalTransactions, "strict: stats total equals the list: %s", body)
+
 				// Counts (block transaction count, stats) use the same SQL
 				// visibility filter: it admits only the participant's rows.
 				filter := f.srv.buildVisibilityFilter(context.Background(), v.did, f.srv.isViewerAdmin(context.Background(), v.did))
@@ -184,6 +194,17 @@ func TestReadProfile_ExplorerTx_Matrix(t *testing.T) {
 	assert.Nil(t, redacted.Nonce)
 	code, body = f.explorerGet(t, router, f.viewers["ordinary"], "/api/v1/explorer/transactions/"+rpTx1)
 	assert.Equal(t, http.StatusNotFound, code, string(body))
+
+	// Standard redaction can drop rows the SQL allowlist admits, so a SQL
+	// count would reveal how many hidden rows exist: the total is unavailable.
+	for _, name := range rpViewerNames {
+		code, body = f.explorerGet(t, router, f.viewers[name], "/api/v1/explorer/stats")
+		require.Equal(t, http.StatusOK, code, string(body))
+		var stats explorer.ChainStats
+		require.NoError(t, json.Unmarshal(body, &stats))
+		assert.Contains(t, stats.Unavailable, "totalTransactions", "standard/%s: %s", name, body)
+		assert.Zero(t, stats.TotalTransactions, "standard/%s: %s", name, body)
+	}
 }
 
 func TestReadProfile_ParticipantFields_RPCExplorerParity(t *testing.T) {

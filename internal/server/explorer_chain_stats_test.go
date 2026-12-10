@@ -27,11 +27,12 @@ func TestExplorerChainStatsViewAsUsesOnlyPublicFacts(t *testing.T) {
 	s := &Server{explorerStore: chainStatsBackend{stats: func(ctx context.Context, filter *explorer.VisibilityFilter) (*explorer.ChainStats, error) {
 		require.True(t, filter.AllPrivate)
 		require.False(t, filter.ChainStatsVisibilityKnown)
+		require.False(t, filter.ChainStatsTransactionsExact)
 		require.Empty(t, filter.VisibleAddresses)
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
 		require.LessOrEqual(t, time.Until(deadline), explorerStatsTimeout)
-		return explorer.ApplyChainStatsVisibility(ctx, explorer.ChainStats{
+		return explorer.ApplyChainStatsVisibility(ctx, nil, explorer.ChainStats{
 			TotalBlocks: 11, AvgBlockTime: 2, PrivacyEnabled: true,
 			TotalTransactions: 42, TotalAddresses: 23, TotalTokens: 32,
 		}, filter)
@@ -55,8 +56,9 @@ func TestExplorerChainStatsViewAsUsesOnlyPublicFacts(t *testing.T) {
 	require.ElementsMatch(t, []string{"totalTransactions", "totalAddresses", "totalTokens"}, stats.Unavailable)
 }
 
-// The scope lookup and the source read run one after the other inside the
-// request deadline, so both must fit with room left to encode the response.
+// The scope lookup, the source read and the strict transaction count run one
+// after the other inside the request deadline, so all three must fit with room
+// left to encode the response.
 func TestExplorerChainStatsTimeoutBudget(t *testing.T) {
-	require.Less(t, explorerStatsScopeTimeout+explorer.ChainStatsSourceTimeout, explorerStatsTimeout)
+	require.Less(t, explorerStatsScopeTimeout+explorer.ChainStatsSourceTimeout+explorer.ChainStatsCountTimeout, explorerStatsTimeout)
 }

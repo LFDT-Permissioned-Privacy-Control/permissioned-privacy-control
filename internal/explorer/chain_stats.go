@@ -13,6 +13,12 @@ import (
 // indexer's gRPC API or from the legacy SQL store.
 const ChainStatsSourceTimeout = 125 * time.Millisecond
 
+// ChainStatsCountTimeout bounds a strict-profile viewer's transaction count.
+const ChainStatsCountTimeout = 225 * time.Millisecond
+
+// TransactionCounter counts the transactions a visibility filter admits.
+type TransactionCounter func(ctx context.Context, filter *VisibilityFilter) (int64, error)
+
 // chainStatsFields lists every metric of ChainStats by its JSON name.
 var chainStatsFields = []string{"totalBlocks", "totalTransactions", "totalAddresses", "totalTokens", "avgBlockTime"}
 
@@ -33,7 +39,7 @@ func (s *Store) GetChainStatsFiltered(ctx context.Context, filter *VisibilityFil
 	if err != nil {
 		return nil, err
 	}
-	return ApplyChainStatsVisibility(ctx, *stats, filter)
+	return ApplyChainStatsVisibility(ctx, s.CountTransactionsFiltered, *stats, filter)
 }
 
 // readChainStats serves deployments without the indexer gRPC API. It keeps
@@ -86,10 +92,12 @@ func (s *Store) readChainStats(ctx context.Context, includePrivate bool) (*Chain
 }
 
 // ApplyChainStatsVisibility reduces public chain statistics to what the
-// viewer's filter allows. It reads no data: a scoped viewer gets the public
-// block facts, the number of visible addresses, and no transaction or token
-// totals, because the source totals include rows the viewer cannot see.
-func ApplyChainStatsVisibility(ctx context.Context, stats ChainStats, filter *VisibilityFilter) (*ChainStats, error) {
+// viewer's filter allows. A scoped viewer gets the public block facts, the
+// number of visible addresses and no token total, because the source totals
+// include rows the viewer cannot see. The transaction total is counted with
+// count only when the filter is exact (strict read profile) and is otherwise
+// unavailable. The count does not depend on the source of the public facts.
+func ApplyChainStatsVisibility(ctx context.Context, count TransactionCounter, stats ChainStats, filter *VisibilityFilter) (*ChainStats, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -113,9 +121,33 @@ func ApplyChainStatsVisibility(ctx context.Context, stats ChainStats, filter *Vi
 	for _, address := range filter.VisibleAddresses {
 		visible[strings.ToLower(address)] = struct{}{}
 	}
-	stats.Unavailable = slices.DeleteFunc(stats.Unavailable, func(field string) bool { return field == "totalAddresses" })
+	stats.markAvailable("totalAddresses")
 	stats.TotalAddresses = int64(len(visible))
+
+	if filter.ChainStatsTransactionsExact && len(filter.VisibleTxHashes) == 0 {
+		switch {
+		case len(visible) == 0:
+			stats.markAvailable("totalTransactions")
+		case count != nil:
+			countCtx, stop := context.WithTimeout(ctx, ChainStatsCountTimeout)
+			total, err := count(countCtx, filter)
+			stop()
+			if err != nil {
+				slog.Debug("explorer stats unavailable", "field", "totalTransactions", "error", err)
+			} else {
+				stats.TotalTransactions = total
+				stats.markAvailable("totalTransactions")
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return &stats, nil
+}
+
+func (stats *ChainStats) markAvailable(field string) {
+	stats.Unavailable = slices.DeleteFunc(stats.Unavailable, func(listed string) bool { return listed == field })
 }
 
 func (stats *ChainStats) recordUnavailable(field string, err error) {

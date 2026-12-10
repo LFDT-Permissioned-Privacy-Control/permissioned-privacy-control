@@ -108,7 +108,11 @@ func (b *Backend) GetChainStatsFiltered(ctx context.Context, filter *explorer.Vi
 		slog.Debug("explorer stats: indexer chain stats unavailable", "error", err)
 		stats = explorer.UnavailableChainStats()
 	}
-	return explorer.ApplyChainStatsVisibility(ctx, *stats, filter)
+	var count explorer.TransactionCounter
+	if b.Store != nil {
+		count = b.Store.CountTransactionsFiltered
+	}
+	return explorer.ApplyChainStatsVisibility(ctx, count, *stats, filter)
 }
 
 func (b *Backend) GetSyncStatus(ctx context.Context) (*explorer.SyncStatus, error) {

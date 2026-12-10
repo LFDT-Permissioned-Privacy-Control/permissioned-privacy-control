@@ -75,10 +75,18 @@ The `unavailable` array names fields whose zero values are placeholders. An
 unlisted zero is a measured zero. Block times without valid samples are marked
 unavailable, and so are Indexer totals while the Indexer backfills history.
 
-Raw chain totals include transactions the viewer cannot see, so every
-privacy-scoped view marks `totalTransactions` and `totalTokens` unavailable.
-`totalAddresses` in such a view is the number of known addresses visible to the
-viewer. Organization-pinned View-as shows public block statistics only.
+Raw chain totals include transactions the viewer cannot see, so a
+privacy-scoped view never shows them:
+
+- With `PRIVACY_READ_PROFILE=strict`, `totalTransactions` is the number of
+  transactions in the viewer's own transaction list.
+- With the standard profile, `totalTransactions` is unavailable, because the
+  list hides some transactions only after they are read and a count would
+  reveal how many.
+- `totalTokens` is always unavailable, and `totalAddresses` is the number of
+  known addresses visible to the viewer.
+
+Organization-pinned View-as shows public block statistics only.
 
 ## Identity Forwarding
 

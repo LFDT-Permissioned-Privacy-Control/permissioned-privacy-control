@@ -342,17 +342,19 @@ func (s *Server) getExplorerChainID(c *gin.Context) {
 }
 
 // Timeouts of GET /api/v1/explorer/stats. The viewer's scope is resolved
-// first, then public statistics are read within explorer.ChainStatsSourceTimeout;
-// the request deadline leaves room for both plus encoding the response.
+// first, then public statistics are read (explorer.ChainStatsSourceTimeout)
+// and a strict-profile viewer's transactions are counted
+// (explorer.ChainStatsCountTimeout). The request deadline leaves room for all
+// three plus encoding the response.
 const (
-	explorerStatsTimeout      = 400 * time.Millisecond
+	explorerStatsTimeout      = 600 * time.Millisecond
 	explorerStatsScopeTimeout = 150 * time.Millisecond
 )
 
 // getExplorerStats returns chain-wide aggregate statistics.
 //
 // @Summary      Chain statistics
-// @Description  Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or misses the time limit, while the indexer backfills history, and, for any privacy-scoped viewer, for transaction and token totals (raw chain totals would include rows the viewer cannot see). totalAddresses for a scoped viewer is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.
+// @Description  Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or misses the time limit, while the indexer backfills history, and, for any privacy-scoped viewer, for the token total (raw chain totals would include rows the viewer cannot see). totalTransactions for a scoped viewer is their exact visible count under the strict read profile and unavailable under the standard profile; totalAddresses is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.
 // @Tags         Explorer
 // @Produce      json
 // @Success      200 {object} explorer.ChainStats
@@ -398,9 +400,11 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 	c.JSON(http.StatusOK, stats)
 }
 
-// buildChainStatsVisibility resolves the viewer's allowlist for stats. Only
-// the number of visible addresses is derived from it, so a failed lookup
-// leaves ChainStatsVisibilityKnown unset and that total unavailable.
+// buildChainStatsVisibility resolves the viewer's allowlist for stats. A failed
+// lookup leaves ChainStatsVisibilityKnown unset, so the scoped totals are
+// unavailable. Only the strict read profile marks the allowlist exact for the
+// transaction count: there the list keeps exactly the rows of the viewer's own
+// addresses, while standard redaction can drop rows the allowlist admits.
 func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string) (*explorer.VisibilityFilter, error) {
 	filter := &explorer.VisibilityFilter{AllPrivate: true}
 	contracts, err := s.db.GetAllRegisteredAddresses(ctx)
@@ -435,6 +439,7 @@ func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string
 		return filter, err
 	}
 	filter.ChainStatsVisibilityKnown = true
+	filter.ChainStatsTransactionsExact = s.readProfile().Strict()
 	return filter, nil
 }
 

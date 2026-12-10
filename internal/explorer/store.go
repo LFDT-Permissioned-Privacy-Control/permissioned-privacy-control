@@ -557,6 +557,10 @@ type VisibilityFilter struct {
 	// ChainStatsVisibilityKnown is set once the stats request has resolved the
 	// viewer's complete allowlist.
 	ChainStatsVisibilityKnown bool
+	// ChainStatsTransactionsExact is set when the allowlist count equals the
+	// viewer's transaction list (the strict read profile). In the standard
+	// profile redaction can drop rows the allowlist admits.
+	ChainStatsTransactionsExact bool
 }
 
 // isFilterActive returns true if the filter has any effect.
