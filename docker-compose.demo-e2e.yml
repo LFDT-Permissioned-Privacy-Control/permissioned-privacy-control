@@ -13,7 +13,7 @@ services:
     # drops the dev manifest's `build:` mapping so `up --build` doesn't try
     # to rebuild from a sibling checkout the demo environment doesn't have.
     build: !reset null
-    image: ghcr.io/gateway-fm/chain-indexer:${INDEXER_VERSION:-0.3.0}
+    image: ghcr.io/gateway-fm/chain-indexer:${INDEXER_VERSION:-0.4.0}
 
   proxy-backend:
     environment:
@@ -56,7 +56,7 @@ services:
       - ADMIN_API_TOKEN=${ADMIN_API_TOKEN}
       - PROXY_GIT_COMMIT=${GIT_COMMIT:-unknown}
       - EXPLORER_GIT_COMMIT=${BLOCK_EXPLORER_GIT_COMMIT:-unknown}
-      - INDEXER_VERSION=${INDEXER_VERSION:-0.3.0}
+      - INDEXER_VERSION=${INDEXER_VERSION:-0.4.0}
       - DEMO_E2E=1
       # The manifest contains synthetic session tokens used between projects;
       # keep it ephemeral rather than copying it into CI artifacts.

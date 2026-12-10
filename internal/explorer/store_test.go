@@ -350,6 +350,7 @@ func TestCountTransactionsFiltered(t *testing.T) {
 		}{
 			{"one sender", []string{"0xsender1"}, 1},
 			{"two senders", []string{"0xsender1", "0xsender2"}, 2},
+			{"mixed-case input", []string{"0xSENDER1"}, 1},
 			{"none visible (fail closed)", []string{}, 0},
 		}
 		for _, tc := range cases {
@@ -441,4 +442,54 @@ func assertCategories(t *testing.T, label string, got, want []string) {
 			t.Errorf("%s categories[%d] = %q, want %q", label, i, got[i], want[i])
 		}
 	}
+}
+
+// TestGetChainStats guards the explorer home-page stats: the average block
+// time reads only the latest blocks.
+func TestGetChainStats(t *testing.T) {
+	dbURL, cleanup := setupTestContainer(t)
+	defer cleanup()
+
+	sqlDB, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		t.Fatalf("open sql db: %v", err)
+	}
+	defer sqlDB.Close()
+
+	setupExplorerSchema(t, sqlDB)
+	insertTestFixtures(t, sqlDB) // block 1 (timestamp 1000), 3 txs
+	ctx := context.Background()
+	if _, err := sqlDB.ExecContext(ctx, `CREATE TABLE address_stats (address TEXT PRIMARY KEY)`); err != nil {
+		t.Fatalf("create address_stats: %v", err)
+	}
+	// Blocks 2..50 are 100s apart, blocks 51..151 are 2s apart: only the
+	// latest 101 blocks (100 intervals) may count, so the average must be 2.
+	if _, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO blocks (number, hash, parent_hash, timestamp, gas_used, gas_limit, transaction_count)
+		SELECT n, '0xb' || n, '0xb' || (n - 1),
+			CASE WHEN n <= 50 THEN 1000 + (n - 1) * 100 ELSE 5900 + (n - 50) * 2 END,
+			0, 30000000, 0
+		FROM generate_series(2, 151) AS n`); err != nil {
+		t.Fatalf("insert blocks: %v", err)
+	}
+
+	store, err := NewStore(dbURL)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer store.Close()
+
+	t.Run("exact counts and recent block time", func(t *testing.T) {
+		stats, err := store.GetChainStats(ctx)
+		if err != nil {
+			t.Fatalf("GetChainStats: %v", err)
+		}
+		if stats.TotalBlocks != 151 || stats.TotalTransactions != 3 {
+			t.Errorf("totals = (%d blocks, %d txs), want (151, 3)", stats.TotalBlocks, stats.TotalTransactions)
+		}
+		if stats.AvgBlockTime != 2 {
+			t.Errorf("AvgBlockTime = %v, want 2", stats.AvgBlockTime)
+		}
+	})
+
 }
