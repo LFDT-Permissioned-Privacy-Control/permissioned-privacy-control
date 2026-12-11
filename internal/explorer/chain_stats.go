@@ -7,15 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"time"
 )
-
-// ChainStatsSourceTimeout bounds the read of public chain statistics, from the
-// indexer's gRPC API or from the legacy SQL store.
-const ChainStatsSourceTimeout = 125 * time.Millisecond
-
-// ChainStatsCountTimeout bounds a strict-profile viewer's transaction count.
-const ChainStatsCountTimeout = 225 * time.Millisecond
 
 // TransactionCounter counts the transactions a visibility filter admits.
 type TransactionCounter func(ctx context.Context, filter *VisibilityFilter) (int64, error)
@@ -48,23 +40,21 @@ func (s *Store) GetChainStatsFiltered(ctx context.Context, filter *VisibilityFil
 // the store's existing row counts; a scoped request reads only the blocks.
 func (s *Store) readChainStats(ctx context.Context, includePrivate bool) (*ChainStats, error) {
 	stats := &ChainStats{PrivacyEnabled: true}
-	sourceCtx, stop := context.WithTimeout(ctx, ChainStatsSourceTimeout)
-	defer stop()
 
-	// Read the indexed newest-100 sample before a full count can exhaust the
-	// source budget. Use the same span-per-interval formula as the indexer.
+	// The newest-100 sample uses the same span-per-interval formula as the
+	// indexer. Every query runs under the caller's deadline only.
 	var average sql.NullFloat64
-	err := s.db.QueryRowContext(sourceCtx, `
+	err := s.db.QueryRowContext(ctx, `
 		SELECT (MAX(timestamp) - MIN(timestamp))::float8 / NULLIF(COUNT(*) - 1, 0)
 		FROM (SELECT timestamp FROM blocks ORDER BY number DESC LIMIT 100) recent
 	`).Scan(&average)
 	switch {
 	case err != nil:
-		stats.recordUnavailable(sourceCtx, "avgBlockTime", err)
+		stats.recordUnavailable(ctx, "avgBlockTime", err)
 	case average.Valid && average.Float64 > 0:
 		stats.AvgBlockTime = average.Float64
 	default:
-		stats.recordUnavailable(sourceCtx, "avgBlockTime", nil)
+		stats.recordUnavailable(ctx, "avgBlockTime", nil)
 	}
 
 	counters := []struct {
@@ -81,9 +71,9 @@ func (s *Store) readChainStats(ctx context.Context, includePrivate bool) (*Chain
 		counters = counters[:1]
 	}
 	for _, counter := range counters {
-		if err := s.db.QueryRowContext(sourceCtx, counter.query).Scan(counter.dst); err != nil {
+		if err := s.db.QueryRowContext(ctx, counter.query).Scan(counter.dst); err != nil {
 			*counter.dst = 0
-			stats.recordUnavailable(sourceCtx, counter.field, err)
+			stats.recordUnavailable(ctx, counter.field, err)
 		}
 	}
 
@@ -130,9 +120,7 @@ func ApplyChainStatsVisibility(ctx context.Context, count TransactionCounter, st
 	case len(visible) == 0 && len(filter.VisibleTxHashes) == 0:
 		stats.markAvailable("totalTransactions")
 	case count != nil:
-		countCtx, stop := context.WithTimeout(ctx, ChainStatsCountTimeout)
-		total, err := count(countCtx, filter)
-		stop()
+		total, err := count(ctx, filter)
 		if err != nil {
 			slog.Log(ctx, ChainStatsFailureLogLevel(err), "explorer stats unavailable", "field", "totalTransactions", "error", err)
 		} else {

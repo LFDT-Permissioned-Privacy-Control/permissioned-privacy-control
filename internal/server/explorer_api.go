@@ -352,20 +352,19 @@ func (s *Server) getExplorerChainID(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"chain_id": 1})
 }
 
-// Timeouts of GET /api/v1/explorer/stats. The viewer's scope is resolved
-// first (the transaction list's filter, including its visibleTo and transfer
-// lookups), then public statistics are read (explorer.ChainStatsSourceTimeout)
-// and the viewer's transactions are counted (explorer.ChainStatsCountTimeout).
-// The request deadline leaves room for all three plus encoding the response.
-const (
-	explorerStatsTimeout      = 700 * time.Millisecond
-	explorerStatsScopeTimeout = 250 * time.Millisecond
-)
+// explorerStatsTimeout caps GET /api/v1/explorer/stats. It is a safety net,
+// not a performance target: a hung query must not hold database connections
+// or pile up with every poll. Below it, slow but working steps are waited
+// for and never replaced by "unavailable", so large chains on modest hardware
+// still get their numbers. The stats card loads on its own, so nothing else
+// on the page waits for it. The explorer's stats proxy timeout must be longer.
+// A variable only so tests can shorten it.
+var explorerStatsTimeout = 5 * time.Second
 
 // getExplorerStats returns chain-wide aggregate statistics.
 //
 // @Summary      Chain statistics
-// @Description  Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or misses the time limit, while the indexer backfills history, and, for any privacy-scoped viewer, for the token total (raw chain totals would include rows the viewer cannot see). totalTransactions for a scoped viewer equals the total of their paginated transaction list (exact under the strict read profile; under the standard profile both may slightly overcount the rows shown); totalAddresses is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.
+// @Description  Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or the request exceeds its safety limit of a few seconds (slow answers are otherwise waited for), while the indexer backfills history, and, for any privacy-scoped viewer, for the token total (raw chain totals would include rows the viewer cannot see). totalTransactions for a scoped viewer equals the total of their paginated transaction list (exact under the strict read profile; under the standard profile both may slightly overcount the rows shown); totalAddresses is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.
 // @Tags         Explorer
 // @Produce      json
 // @Success      200 {object} explorer.ChainStats
@@ -386,10 +385,8 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 	// are not part of that view; only public chain statistics can be used.
 	filter := &explorer.VisibilityFilter{AllPrivate: true}
 	if !isImpersonating(c) {
-		scopeCtx, stopScope := context.WithTimeout(statsCtx, explorerStatsScopeTimeout)
 		var scopeErr error
-		filter, scopeErr = s.buildChainStatsVisibility(scopeCtx, viewerDID)
-		stopScope()
+		filter, scopeErr = s.buildChainStatsVisibility(statsCtx, viewerDID)
 		if scopeErr != nil {
 			slog.Log(ctx, explorer.ChainStatsFailureLogLevel(scopeErr), "explorer stats visibility unavailable", "error", scopeErr)
 		}

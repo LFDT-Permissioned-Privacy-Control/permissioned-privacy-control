@@ -56,6 +56,9 @@ func TestExplorerChainStatsViewAsUsesOnlyPublicFacts(t *testing.T) {
 }
 
 func TestExplorerChainStatsDeadlineReturnsUnavailable(t *testing.T) {
+	saved := explorerStatsTimeout
+	explorerStatsTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { explorerStatsTimeout = saved })
 	s := &Server{explorerStore: chainStatsBackend{stats: func(ctx context.Context, _ *explorer.VisibilityFilter) (*explorer.ChainStats, error) {
 		_, hasDeadline := ctx.Deadline()
 		require.True(t, hasDeadline)
@@ -98,9 +101,9 @@ func TestExplorerChainStatsCallerCancellationReturnsNoData(t *testing.T) {
 	require.Empty(t, response.Body.Bytes())
 }
 
-// The scope lookup, the source read and the strict transaction count run one
-// after the other inside the request deadline, so all three must fit with room
-// left to encode the response.
-func TestExplorerChainStatsTimeoutBudget(t *testing.T) {
-	require.Less(t, explorerStatsScopeTimeout+explorer.ChainStatsSourceTimeout+explorer.ChainStatsCountTimeout, explorerStatsTimeout)
+// The request cap is a safety net against a hung query, not a performance
+// target: slow but working sources are waited for, so it must leave seconds,
+// not milliseconds, for large chains on modest hardware.
+func TestExplorerChainStatsTimeoutIsASafetyNet(t *testing.T) {
+	require.GreaterOrEqual(t, explorerStatsTimeout, 5*time.Second)
 }
