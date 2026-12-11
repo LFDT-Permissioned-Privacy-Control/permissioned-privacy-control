@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -307,25 +308,35 @@ func (s *Server) auditAdminUserTxView(c *gin.Context, viewerDID, endpoint, targe
 // A viewer is considered admin if they have 'admin' in group_access.claims
 // (HasAdminClaim) OR are a member of an is_org_admin group (IsOrgAdmin).
 func (s *Server) isViewerAdmin(ctx context.Context, viewerDID string) bool {
+	isAdmin, _ := s.viewerAdminStatus(ctx, viewerDID)
+	return isAdmin
+}
+
+// viewerAdminStatus is isViewerAdmin that also reports a failed lookup. An
+// error always comes with false, so a caller that ignores it fails closed.
+func (s *Server) viewerAdminStatus(ctx context.Context, viewerDID string) (bool, error) {
 	if viewerDID == "" {
-		return false
+		return false, nil
 	}
 	user, err := s.db.GetUserByExternalID(ctx, viewerDID)
-	if err != nil || user == nil {
-		return false
+	if err != nil {
+		return false, fmt.Errorf("viewer: %w", err)
+	}
+	if user == nil {
+		return false, nil
 	}
 	isAdmin, err := s.db.HasAdminClaim(ctx, user.ID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("admin claim: %w", err)
 	}
 	if isAdmin {
-		return true
+		return true, nil
 	}
 	isOrgAdmin, _, err := s.db.IsOrgAdmin(ctx, user.ID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("org admin: %w", err)
 	}
-	return isOrgAdmin
+	return isOrgAdmin, nil
 }
 
 // getExplorerChainID returns the chain ID reported to the explorer backend.
@@ -341,20 +352,19 @@ func (s *Server) getExplorerChainID(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"chain_id": 1})
 }
 
-// Timeouts of GET /api/v1/explorer/stats. The viewer's scope is resolved
-// first, then public statistics are read (explorer.ChainStatsSourceTimeout)
-// and a strict-profile viewer's transactions are counted
-// (explorer.ChainStatsCountTimeout). The request deadline leaves room for all
-// three plus encoding the response.
-const (
-	explorerStatsTimeout      = 600 * time.Millisecond
-	explorerStatsScopeTimeout = 150 * time.Millisecond
-)
+// explorerStatsTimeout caps GET /api/v1/explorer/stats. It is a safety net,
+// not a performance target: a hung query must not hold database connections
+// or pile up with every poll. Below it, slow but working steps are waited
+// for and never replaced by "unavailable", so large chains on modest hardware
+// still get their numbers. The stats card loads on its own, so nothing else
+// on the page waits for it. The explorer's stats proxy timeout must be longer.
+// A variable only so tests can shorten it.
+var explorerStatsTimeout = 5 * time.Second
 
 // getExplorerStats returns chain-wide aggregate statistics.
 //
 // @Summary      Chain statistics
-// @Description  Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or misses the time limit, while the indexer backfills history, and, for any privacy-scoped viewer, for the token total (raw chain totals would include rows the viewer cannot see). totalTransactions for a scoped viewer is their exact visible count under the strict read profile and unavailable under the standard profile; totalAddresses is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.
+// @Description  Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or the request exceeds its safety limit of a few seconds (slow answers are otherwise waited for), while the indexer backfills history, and, for any privacy-scoped viewer, for the token total (raw chain totals would include rows the viewer cannot see). totalTransactions for a scoped viewer equals the total of their paginated transaction list (exact under the strict read profile; under the standard profile both may slightly overcount the rows shown); totalAddresses is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.
 // @Tags         Explorer
 // @Produce      json
 // @Success      200 {object} explorer.ChainStats
@@ -375,10 +385,8 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 	// are not part of that view; only public chain statistics can be used.
 	filter := &explorer.VisibilityFilter{AllPrivate: true}
 	if !isImpersonating(c) {
-		scopeCtx, stopScope := context.WithTimeout(statsCtx, explorerStatsScopeTimeout)
 		var scopeErr error
-		filter, scopeErr = s.buildChainStatsVisibility(scopeCtx, viewerDID)
-		stopScope()
+		filter, scopeErr = s.buildChainStatsVisibility(statsCtx, viewerDID)
 		if scopeErr != nil {
 			slog.Log(ctx, explorer.ChainStatsFailureLogLevel(scopeErr), "explorer stats visibility unavailable", "error", scopeErr)
 		}
@@ -400,46 +408,23 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 	c.JSON(http.StatusOK, stats)
 }
 
-// buildChainStatsVisibility resolves the viewer's allowlist for stats. A failed
-// lookup leaves ChainStatsVisibilityKnown unset, so the scoped totals are
-// unavailable. Only the strict read profile marks the allowlist exact for the
-// transaction count: there the list keeps exactly the rows of the viewer's own
-// addresses, while standard redaction can drop rows the allowlist admits.
+// buildChainStatsVisibility resolves the filter of the viewer's transaction
+// list, so the stats total is the same count as that list's total. A failed
+// lookup or a missed deadline leaves ChainStatsVisibilityKnown unset and the
+// scoped totals unavailable, instead of counting a narrower filter.
 func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string) (*explorer.VisibilityFilter, error) {
+	viewerIsAdmin, err := s.viewerAdminStatus(ctx, viewerDID)
 	filter := &explorer.VisibilityFilter{AllPrivate: true}
-	contracts, err := s.db.GetAllRegisteredAddresses(ctx)
+	if err == nil {
+		filter, err = s.resolveVisibilityFilter(ctx, viewerDID, viewerIsAdmin)
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
-		return filter, err
-	}
-	wallets, err := s.db.GetAllLinkedEOAAddresses(ctx)
-	if err != nil {
-		return filter, err
-	}
-	addresses := append(contracts, wallets...)
-	if len(addresses) > 0 {
-		if s.readProfile().Strict() {
-			detailed, err := s.db.GetBatchVisibilityDetailed(ctx, viewerDID, addresses)
-			if err != nil {
-				return filter, err
-			}
-			strictVisibilityFilter(filter, detailed)
-		} else {
-			visibility, err := s.db.GetBatchVisibility(ctx, viewerDID, addresses)
-			if err != nil {
-				return filter, err
-			}
-			for address, level := range visibility {
-				if level == explorer.VisibilityFull {
-					filter.VisibleAddresses = append(filter.VisibleAddresses, address)
-				}
-			}
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return filter, err
+		return &explorer.VisibilityFilter{AllPrivate: true}, err
 	}
 	filter.ChainStatsVisibilityKnown = true
-	filter.ChainStatsTransactionsExact = s.readProfile().Strict()
 	return filter, nil
 }
 
@@ -650,18 +635,29 @@ func (s *Server) getViewerDIDFromRequest(c *gin.Context) string {
 // computes it once and reuses it for RedactOpts.ViewerIsAdmin; here it selects
 // which addresses drive the transfer-participant union.
 func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, viewerIsAdmin bool) *explorer.VisibilityFilter {
+	filter, _ := s.resolveVisibilityFilter(ctx, viewerDID, viewerIsAdmin)
+	return filter
+}
+
+// resolveVisibilityFilter builds the filter of buildVisibilityFilter and also
+// reports every lookup that failed. A failure never widens the filter: the
+// list uses it as built (fewer rows), while chain stats treat it as unknown.
+func (s *Server) resolveVisibilityFilter(ctx context.Context, viewerDID string, viewerIsAdmin bool) (*explorer.VisibilityFilter, error) {
+	var lookupErrs []error
 	// All contracts are private by default — use allowlist mode.
 	// Only addresses the viewer has VisibilityFull on are shown.
 
 	// 1. Get all registered org contracts
 	orgAddrs, err := s.db.GetAllRegisteredAddresses(ctx)
 	if err != nil {
+		lookupErrs = append(lookupErrs, fmt.Errorf("registered addresses: %w", err))
 		orgAddrs = []string{}
 	}
 
 	// 2. Get all linked user EOAs
 	userAddrs, err := s.db.GetAllLinkedEOAAddresses(ctx)
 	if err != nil {
+		lookupErrs = append(lookupErrs, fmt.Errorf("linked addresses: %w", err))
 		userAddrs = []string{}
 	}
 
@@ -675,23 +671,26 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 	}
 
 	if len(allAddrs) == 0 {
-		return filter
+		return filter, errors.Join(lookupErrs...)
 	}
 
 	visMap, err := s.db.GetBatchVisibility(ctx, viewerDID, allAddrs)
 	if err != nil {
-		return filter
+		return filter, errors.Join(append(lookupErrs, fmt.Errorf("visibility: %w", err))...)
 	}
 
 	// Detailed reasons distinguish ownership from contract/admin visibility.
-	visMapDetailed, _ := s.db.GetBatchVisibilityDetailed(ctx, viewerDID, allAddrs)
+	visMapDetailed, err := s.db.GetBatchVisibilityDetailed(ctx, viewerDID, allAddrs)
+	if err != nil {
+		lookupErrs = append(lookupErrs, fmt.Errorf("detailed visibility: %w", err))
+	}
 
 	// RD-1299 strict read profile: rows survive only for the viewer's own
 	// linked addresses (a transaction participant) — no contract/admin visibility, no visibleTo shares, no RD-1009
 	// transfer-participant union — so lists, counts and stats match the
 	// participant rule the redactor and the RPC apply.
 	if s.readProfile().Strict() {
-		return strictVisibilityFilter(filter, visMapDetailed)
+		return strictVisibilityFilter(filter, visMapDetailed), errors.Join(lookupErrs...)
 	}
 
 	visibleSet := make(map[string]bool, len(visMap))
@@ -713,7 +712,9 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 	// should appear in regular explorer views.
 	if viewerDID != "" {
 		visibleTxHashes, err := s.db.GetVisibleTxHashesForDID(ctx, viewerDID)
-		if err == nil && len(visibleTxHashes) > 0 {
+		if err != nil {
+			lookupErrs = append(lookupErrs, fmt.Errorf("visibleTo hashes: %w", err))
+		} else if len(visibleTxHashes) > 0 {
 			filter.VisibleTxHashes = visibleTxHashes
 			// The genuine listings, kept apart from the transfer union below:
 			// only these may count as "the sender listed this viewer on this
@@ -768,12 +769,16 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 		if transferTxs, err := s.explorerStore.FindTransferParticipantTxs(
 			ctx, unionDrivers, nil /* beforeBlock */, transferParticipantUnionLimit); err == nil {
 			addUnion(transferTxs)
+		} else {
+			lookupErrs = append(lookupErrs, fmt.Errorf("transfer participants: %w", err))
 		}
 	}
 	if remaining := transferParticipantUnionLimit - unionAdded; remaining > 0 && len(fullVisible) > 0 && !viewerIsAdmin {
 		// Event access needs a contract grant, and a grant makes the contract
 		// Full, so the viewer's event-access tokens are among fullVisible.
-		if access, err := s.db.GetBatchEventAccess(ctx, viewerDID, fullVisible); err == nil {
+		if access, err := s.db.GetBatchEventAccess(ctx, viewerDID, fullVisible); err != nil {
+			lookupErrs = append(lookupErrs, fmt.Errorf("event access: %w", err))
+		} else {
 			tokens := make([]string, 0, len(access))
 			for addr, ok := range access {
 				if ok {
@@ -790,12 +795,14 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 				if between, err := s.explorerStore.FindTransferTxsBetween(
 					ctx, sides, tokens, nil /* beforeBlock */, remaining); err == nil {
 					addUnion(between)
+				} else {
+					lookupErrs = append(lookupErrs, fmt.Errorf("transfers between visible parties: %w", err))
 				}
 			}
 		}
 	}
 
-	return filter
+	return filter, errors.Join(lookupErrs...)
 }
 
 // strictVisibilityFilter completes the SQL allowlist for the strict read

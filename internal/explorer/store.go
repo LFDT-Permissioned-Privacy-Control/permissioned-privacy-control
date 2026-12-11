@@ -557,10 +557,6 @@ type VisibilityFilter struct {
 	// ChainStatsVisibilityKnown is set once the stats request has resolved the
 	// viewer's complete allowlist.
 	ChainStatsVisibilityKnown bool
-	// ChainStatsTransactionsExact is set when the allowlist count equals the
-	// viewer's transaction list (the strict read profile). In the standard
-	// profile redaction can drop rows the allowlist admits.
-	ChainStatsTransactionsExact bool
 }
 
 // isFilterActive returns true if the filter has any effect.
@@ -1009,24 +1005,7 @@ func (s *Store) FindTransferParticipantTxs(ctx context.Context, visibleAddrs []s
 		return out, nil
 	}
 
-	// Window the scan to the same pagination cursor the surrounding tx feed
-	// uses; without this, an admin view on a chain with millions of transfers
-	// would do a full table scan on every /transactions hit.
-	query := `SELECT DISTINCT tx_hash FROM token_transfers
-		WHERE (LOWER(from_address) = ANY($1) OR LOWER(to_address) = ANY($1))`
-	args := []any{norm}
-	if beforeBlock != nil {
-		query += ` AND block_number < $2`
-		args = append(args, *beforeBlock)
-	}
-	// ORDER BY ensures the LIMIT picks the most recent matches — same shape
-	// the surrounding tx feed renders, so the visibility-union mirrors what
-	// the user will scroll through.
-	query += ` ORDER BY tx_hash`
-	if limit > 0 {
-		query += fmt.Sprintf(` LIMIT %d`, limit)
-	}
-
+	query, args := transferParticipantQuery(norm, beforeBlock, limit)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("FindTransferParticipantTxs: %w", err)
@@ -1067,20 +1046,7 @@ func (s *Store) FindTransferTxsBetween(ctx context.Context, sideAddrs, tokenAddr
 		return out, nil
 	}
 
-	query := `SELECT DISTINCT tx_hash FROM token_transfers
-		WHERE LOWER(token_address) = ANY($2)
-		  AND LOWER(from_address) = ANY($1)
-		  AND LOWER(to_address) = ANY($1)`
-	args := []any{sides, tokens}
-	if beforeBlock != nil {
-		query += ` AND block_number < $3`
-		args = append(args, *beforeBlock)
-	}
-	query += ` ORDER BY tx_hash`
-	if limit > 0 {
-		query += fmt.Sprintf(` LIMIT %d`, limit)
-	}
-
+	query, args := transferBetweenQuery(sides, tokens, beforeBlock, limit)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("FindTransferTxsBetween: %w", err)
@@ -1097,6 +1063,47 @@ func (s *Store) FindTransferTxsBetween(ctx context.Context, sideAddrs, tokenAddr
 		return nil, fmt.Errorf("FindTransferTxsBetween rows.Err: %w", err)
 	}
 	return out, nil
+}
+
+// transferParticipantQuery builds FindTransferParticipantTxs' query for
+// lowercase addresses. The scan is windowed to the caller's pagination cursor
+// and capped at limit (0 = no cap); ORDER BY makes the capped set stable.
+// The columns are compared without LOWER() so idx_transfer_from and
+// idx_transfer_to apply: the indexer stores addresses lowercase (ops-indexer
+// migration 005) and callers lowercase the input.
+func transferParticipantQuery(addrs []string, beforeBlock *uint64, limit int) (string, []any) {
+	query := `SELECT DISTINCT tx_hash FROM token_transfers
+		WHERE (from_address = ANY($1) OR to_address = ANY($1))`
+	args := []any{addrs}
+	if beforeBlock != nil {
+		query += ` AND block_number < $2`
+		args = append(args, *beforeBlock)
+	}
+	query += ` ORDER BY tx_hash`
+	if limit > 0 {
+		query += fmt.Sprintf(` LIMIT %d`, limit)
+	}
+	return query, args
+}
+
+// transferBetweenQuery builds FindTransferTxsBetween's query for lowercase
+// side and token addresses, windowed and capped like transferParticipantQuery,
+// with the columns compared without LOWER() for the same reason.
+func transferBetweenQuery(sides, tokens []string, beforeBlock *uint64, limit int) (string, []any) {
+	query := `SELECT DISTINCT tx_hash FROM token_transfers
+		WHERE token_address = ANY($2)
+		  AND from_address = ANY($1)
+		  AND to_address = ANY($1)`
+	args := []any{sides, tokens}
+	if beforeBlock != nil {
+		query += ` AND block_number < $3`
+		args = append(args, *beforeBlock)
+	}
+	query += ` ORDER BY tx_hash`
+	if limit > 0 {
+		query += fmt.Sprintf(` LIMIT %d`, limit)
+	}
+	return query, args
 }
 
 // normalizeAddrs lowercases and trims addresses, dropping empty entries.

@@ -75,6 +75,7 @@ func TestReadProfile_ExplorerTx_Matrix(t *testing.T) {
 				require.NoError(t, json.Unmarshal(body, &stats))
 				assert.NotContains(t, stats.Unavailable, "totalTransactions", "strict: exact transaction total: %s", body)
 				assert.EqualValues(t, len(listed), stats.TotalTransactions, "strict: stats total equals the list: %s", body)
+				assert.Equal(t, explorerListTotal(t, f, router, v), stats.TotalTransactions, "strict: stats total equals the transaction page total: %s", body)
 
 				// Counts (block transaction count, stats) use the same SQL
 				// visibility filter: it admits only the participant's rows.
@@ -195,16 +196,29 @@ func TestReadProfile_ExplorerTx_Matrix(t *testing.T) {
 	code, body = f.explorerGet(t, router, f.viewers["ordinary"], "/api/v1/explorer/transactions/"+rpTx1)
 	assert.Equal(t, http.StatusNotFound, code, string(body))
 
-	// Standard redaction can drop rows the SQL allowlist admits, so a SQL
-	// count would reveal how many hidden rows exist: the total is unavailable.
+	// The stats total is the total of the viewer's transaction page: the same
+	// filter and the same count, so the two pages always agree.
 	for _, name := range rpViewerNames {
 		code, body = f.explorerGet(t, router, f.viewers[name], "/api/v1/explorer/stats")
 		require.Equal(t, http.StatusOK, code, string(body))
 		var stats explorer.ChainStats
 		require.NoError(t, json.Unmarshal(body, &stats))
-		assert.Contains(t, stats.Unavailable, "totalTransactions", "standard/%s: %s", name, body)
-		assert.Zero(t, stats.TotalTransactions, "standard/%s: %s", name, body)
+		assert.NotContains(t, stats.Unavailable, "totalTransactions", "standard/%s: %s", name, body)
+		assert.Equal(t, explorerListTotal(t, f, router, f.viewers[name]), stats.TotalTransactions, "standard/%s: %s", name, body)
 	}
+}
+
+// explorerListTotal returns the total of the viewer's paginated transaction
+// list, the number the explorer's Transactions page shows.
+func explorerListTotal(t *testing.T, f *rpFixture, router *gin.Engine, v rpViewer) int64 {
+	t.Helper()
+	code, body := f.explorerGet(t, router, v, "/api/v1/explorer/transactions/paginated?page=1&pageSize=25")
+	require.Equal(t, http.StatusOK, code, string(body))
+	var page struct {
+		Total int64 `json:"total"`
+	}
+	require.NoError(t, json.Unmarshal(body, &page))
+	return page.Total
 }
 
 func TestReadProfile_ParticipantFields_RPCExplorerParity(t *testing.T) {
@@ -373,4 +387,96 @@ func TestReadProfile_Strict_DisclosureGrantIgnored(t *testing.T) {
 	raw := rpEnvelope(t, rpTxObject(rpTx1, rpE, rpData))
 	out := f.call(t, p, auditor, "eth_getTransactionByHash", []any{rpTx1}, raw)
 	assert.Equal(t, "null", string(rpResult(t, out)), "RPC has no disclosure-grant path")
+}
+
+// A transaction the viewer reaches only through a visibleTo share counts in the
+// stats total exactly as in the transaction page total. A builder that used the
+// address allowlist alone would report 2 here instead of 3.
+func TestExplorerChainStats_StandardTotalIncludesSharedTransactions(t *testing.T) {
+	f := setupRPFixture(t)
+	router := f.explorerRouter()
+	f.srv.config.OrgAdminViewUserTxs = false
+	f.wireExplorer(rbac.ReadProfileStandard)
+
+	// Q → R: both third-party private EOAs, no registered contract involved.
+	const rpTx3 = "0x1299000000000000000000000000000000000000000000000000000000000a03"
+	_, err := f.conn.ExecContext(context.Background(),
+		`INSERT INTO transactions (hash, block_number, tx_index, from_address, to_address, value, gas_used, gas_price, nonce, status, input_data)
+		 VALUES ($1, $2, 1, $3, $4, 1, 21000, 1000000000, 8, 1, '0x')`, rpTx3, f.block, rpQ, rpR)
+	require.NoError(t, err)
+	require.NoError(t, f.db.SaveTxVisibility(context.Background(), rpTx3,
+		[]string{f.viewers["visibleto"].did}, "did:test:rp:q", f.orgID))
+
+	want := map[string]int64{"participant": 2, "visibleto": 3, "anonymous": 0}
+	for name, total := range want {
+		v := f.viewers[name]
+		code, body := f.explorerGet(t, router, v, "/api/v1/explorer/stats")
+		require.Equal(t, http.StatusOK, code, string(body))
+		var stats explorer.ChainStats
+		require.NoError(t, json.Unmarshal(body, &stats))
+		assert.NotContains(t, stats.Unavailable, "totalTransactions", "%s: %s", name, body)
+		assert.Equal(t, total, stats.TotalTransactions, "%s stats: %s", name, body)
+		assert.Equal(t, total, explorerListTotal(t, f, router, v), "%s transaction page", name)
+	}
+}
+
+// A visibility lookup that fails narrows the transaction list (fewer rows), but
+// the stats total is reported unavailable rather than counted from the
+// narrower filter.
+func TestExplorerChainStats_FailedLookupIsUnavailable(t *testing.T) {
+	f := setupRPFixture(t)
+	router := f.explorerRouter()
+	f.srv.config.OrgAdminViewUserTxs = false
+	f.wireExplorer(rbac.ReadProfileStandard)
+
+	_, err := f.conn.ExecContext(context.Background(), `ALTER TABLE tx_visible_to RENAME TO tx_visible_to_off`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = f.conn.ExecContext(context.Background(), `ALTER TABLE tx_visible_to_off RENAME TO tx_visible_to`)
+	})
+
+	v := f.viewers["visibleto"]
+	code, body := f.explorerGet(t, router, v, "/api/v1/explorer/transactions/paginated?page=1&pageSize=25")
+	require.Equal(t, http.StatusOK, code, string(body))
+
+	code, body = f.explorerGet(t, router, v, "/api/v1/explorer/stats")
+	require.Equal(t, http.StatusOK, code, string(body))
+	var stats explorer.ChainStats
+	require.NoError(t, json.Unmarshal(body, &stats))
+	assert.Contains(t, stats.Unavailable, "totalTransactions", string(body))
+	assert.Zero(t, stats.TotalTransactions, string(body))
+}
+
+// A failed admin check must not be read as "not an admin": the list would use
+// the admin's transfer union while stats counted the narrower non-admin one.
+func TestExplorerChainStats_FailedAdminCheckIsUnavailable(t *testing.T) {
+	f := setupRPFixture(t)
+	f.srv.config.OrgAdminViewUserTxs = false
+	f.wireExplorer(rbac.ReadProfileStandard)
+	admin := f.viewers["org_admin"]
+
+	_, err := f.conn.ExecContext(context.Background(), `ALTER TABLE users RENAME TO users_off`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = f.conn.ExecContext(context.Background(), `ALTER TABLE users_off RENAME TO users`)
+	})
+
+	isAdmin, err := f.srv.viewerAdminStatus(context.Background(), admin.did)
+	require.Error(t, err)
+	require.False(t, isAdmin)
+	require.False(t, f.srv.isViewerAdmin(context.Background(), admin.did))
+
+	// The HTTP path stops earlier at the ban check (which also reads users), so
+	// the stats scope is checked directly: an unknown scope, never a count.
+	filter, err := f.srv.buildChainStatsVisibility(context.Background(), admin.did)
+	require.Error(t, err)
+	require.False(t, filter.ChainStatsVisibilityKnown)
+	stats, err := explorer.ApplyChainStatsVisibility(context.Background(),
+		func(context.Context, *explorer.VisibilityFilter) (int64, error) {
+			t.Fatal("an unknown scope must not be counted")
+			return 0, nil
+		}, explorer.ChainStats{TotalTransactions: 99, PrivacyEnabled: true}, filter)
+	require.NoError(t, err)
+	assert.Contains(t, stats.Unavailable, "totalTransactions")
+	assert.Zero(t, stats.TotalTransactions)
 }

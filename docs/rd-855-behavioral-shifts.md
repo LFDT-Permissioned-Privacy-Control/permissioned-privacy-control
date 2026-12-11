@@ -34,7 +34,7 @@ or degrades it acceptably; **"Open"** items still need attention.
 ### 1a. Transactions paginated total — RESTORED to a DB-wide COUNT (RD-1061)
 
 - **What**: `GET /api/v1/explorer/transactions/paginated` previously returned a **page-local** `total` under the gRPC backend (`len(filtered rows after skip)`), so the value grew as the client paginated — e.g. 47 on page 1, 70 on page 2 — inflating the computed page count and producing a phantom extra page.
-- **Fix** — `GetTransactionsPaginatedFiltered` sources `total` from the embedded SQL `*Store.CountTransactionsFiltered`. The count applies the viewer's visibility allowlist and `VisibleTxHashes`. The page rows still come from the indexer over gRPC. Scoped chain statistics use this count only under the strict read profile (see §9).
+- **Fix** — `GetTransactionsPaginatedFiltered` sources `total` from the embedded SQL `*Store.CountTransactionsFiltered`. The count applies the viewer's visibility allowlist and `VisibleTxHashes`. The page rows still come from the indexer over gRPC. Scoped chain statistics use the same count (see §9).
 - **Why this one and not §1**: the transactions table is queryable via the embedded `*Store` (`EXPLORER_DATABASE_URL`); logs/transfers/internal-tx in §1 would each need their own visibility-aware COUNT and are left page-local for now.
 - **Residual** — In the standard read profile, post-query G10 redaction can drop rows included in the SQL total. The paginated total may therefore exceed the number of visible rows, as before, and remains stable across pages.
 
@@ -84,7 +84,7 @@ or degrades it acceptably; **"Open"** items still need attention.
 
 - **Why** — The gRPC indexer has no visibility context.
 - **Resolution** — Both backends read public block facts from their source for scoped viewers. View-as exposes only those public facts. The address total is available when the viewer's allowlist is known. The token total is unavailable in every scoped view.
-- **Transaction total** — Under the strict read profile, an exact allowlist gives the viewer's transaction total through `Store.CountTransactionsFiltered`. The gRPC backend calls this through its embedded SQL store. Under the standard profile, post-query redaction can drop rows admitted by the SQL filter, so the scoped transaction total is unavailable.
+- **Transaction total** — The scoped transaction total is the paginated list's total: the list's own visibility filter (`buildVisibilityFilter`, including `visibleTo` and transfer-union hashes) counted by `Store.CountTransactionsFiltered`. The gRPC backend calls this through its embedded SQL store. It is exact under the strict read profile. Under the standard profile, post-query redaction can drop rows the SQL filter admits, so both totals may slightly overcount. No count over the SQL filter can be exact there, because redaction also treats a viewer as a participant through calldata and event logs. A failed lookup or count makes the total unavailable.
 
 ---
 

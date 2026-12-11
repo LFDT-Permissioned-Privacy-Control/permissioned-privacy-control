@@ -3,6 +3,7 @@ package indexerclient
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -36,14 +37,6 @@ func scopedFilter() *explorer.VisibilityFilter {
 	}
 }
 
-// strictFilter is a strict-profile scope: the SQL allowlist count equals the
-// viewer's list, so the transaction total may be served.
-func strictFilter() *explorer.VisibilityFilter {
-	filter := scopedFilter()
-	filter.ChainStatsTransactionsExact = true
-	return filter
-}
-
 // grpcOnlyBackend has no SQL store. Any fallback to the indexer database
 // dereferences the nil *Store and fails the test.
 func grpcOnlyBackend(source func(context.Context) (*indexerv1.ChainStats, error)) *Backend {
@@ -64,7 +57,7 @@ func TestChainStatsFromIndexerGRPC(t *testing.T) {
 			PrivacyEnabled: true, Unavailable: []string{"totalTokens"},
 		}, stats)
 	})
-	t.Run("standard-profile viewer gets public block facts and no transaction total", func(t *testing.T) {
+	t.Run("scoped viewer without a transaction counter gets public block facts and no transaction total", func(t *testing.T) {
 		stats, err := healthy.GetChainStatsFiltered(t.Context(), scopedFilter())
 		require.NoError(t, err)
 		require.Equal(t, &explorer.ChainStats{
@@ -96,16 +89,30 @@ func TestChainStatsFromIndexerGRPC(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, &explorer.ChainStats{PrivacyEnabled: true, Unavailable: allChainStatsFields}, unfiltered)
 	})
-	t.Run("indexer deadline marks every metric unavailable without touching SQL", func(t *testing.T) {
-		late := grpcOnlyBackend(func(ctx context.Context) (*indexerv1.ChainStats, error) {
+	t.Run("a slow indexer is waited for, not cut short", func(t *testing.T) {
+		slow := grpcOnlyBackend(func(ctx context.Context) (*indexerv1.ChainStats, error) {
+			select {
+			case <-time.After(400 * time.Millisecond):
+				return raw, nil
+			case <-ctx.Done():
+				return nil, status.FromContextError(ctx.Err()).Err()
+			}
+		})
+		stats, err := slow.GetChainStatsFiltered(t.Context(), nil)
+		require.NoError(t, err)
+		require.EqualValues(t, 123, stats.TotalBlocks)
+		require.Equal(t, []string{"totalTokens"}, stats.Unavailable)
+	})
+	t.Run("a hung indexer stops at the caller deadline without touching SQL", func(t *testing.T) {
+		hung := grpcOnlyBackend(func(ctx context.Context) (*indexerv1.ChainStats, error) {
 			<-ctx.Done()
 			return nil, status.FromContextError(ctx.Err()).Err()
 		})
-		started := time.Now()
-		stats, err := late.GetChainStatsFiltered(t.Context(), nil)
-		require.NoError(t, err)
-		require.Less(t, time.Since(started), 2*explorer.ChainStatsSourceTimeout)
-		require.Equal(t, &explorer.ChainStats{PrivacyEnabled: true, Unavailable: allChainStatsFields}, stats)
+		ctx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer stop()
+		stats, err := hung.GetChainStatsFiltered(ctx, scopedFilter())
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Nil(t, stats)
 	})
 	t.Run("caller cancellation never returns partial data", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -174,71 +181,89 @@ func TestChainStatsLegacySQLStore(t *testing.T) {
 			AvgBlockTime: 2, PrivacyEnabled: true,
 		}, stats)
 	})
-	t.Run("block average stays available when a full count times out", func(t *testing.T) {
+	t.Run("a slow full count is waited for, not cut short", func(t *testing.T) {
 		lock, err := conn.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
-		defer lock.Rollback()
 		_, err = lock.ExecContext(t.Context(), "LOCK TABLE transactions IN ACCESS EXCLUSIVE MODE")
 		require.NoError(t, err)
+		release := time.AfterFunc(400*time.Millisecond, func() { _ = lock.Rollback() })
+		defer release.Stop()
 
 		stats, err := store.GetChainStats(t.Context())
 		require.NoError(t, err)
 		require.EqualValues(t, 105, stats.TotalBlocks)
+		require.EqualValues(t, 3, stats.TotalTransactions)
 		require.EqualValues(t, 2, stats.AvgBlockTime)
-		require.Contains(t, stats.Unavailable, "totalTransactions")
-		require.NotContains(t, stats.Unavailable, "avgBlockTime")
+		require.Empty(t, stats.Unavailable)
 	})
-	t.Run("standard-profile viewer issues no query against transactions", func(t *testing.T) {
+	t.Run("scoped viewer reads no raw address or token totals", func(t *testing.T) {
 		lock, err := conn.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
 		defer lock.Rollback()
-		_, err = lock.ExecContext(t.Context(), "LOCK TABLE transactions, address_stats, token_transfers IN ACCESS EXCLUSIVE MODE")
+		_, err = lock.ExecContext(t.Context(), "LOCK TABLE address_stats, token_transfers IN ACCESS EXCLUSIVE MODE")
 		require.NoError(t, err)
 
 		stats, err := store.GetChainStatsFiltered(t.Context(), scopedFilter())
-		require.NoError(t, err)
-		require.Equal(t, &explorer.ChainStats{
-			TotalBlocks: 105, TotalAddresses: 1, AvgBlockTime: 2,
-			PrivacyEnabled: true, Unavailable: []string{"totalTokens", "totalTransactions"},
-		}, stats)
-	})
-	t.Run("strict viewer gets the exact transaction count on both backends", func(t *testing.T) {
-		raw := &indexerv1.ChainStats{TotalBlocks: 123, TotalTransactions: 987, TotalAddresses: 654, AvgBlockTimeSeconds: 4}
-		withIndexer := &Backend{Store: store, client: statsIndexerClient{stats: func(context.Context) (*indexerv1.ChainStats, error) {
-			return raw, nil
-		}}}
-		stats, err := withIndexer.GetChainStatsFiltered(t.Context(), strictFilter())
-		require.NoError(t, err)
-		require.Equal(t, &explorer.ChainStats{
-			TotalBlocks: 123, TotalTransactions: 2, TotalAddresses: 1, AvgBlockTime: 4,
-			PrivacyEnabled: true, Unavailable: []string{"totalTokens"},
-		}, stats)
-
-		stats, err = store.GetChainStatsFiltered(t.Context(), strictFilter())
 		require.NoError(t, err)
 		require.Equal(t, &explorer.ChainStats{
 			TotalBlocks: 105, TotalTransactions: 2, TotalAddresses: 1, AvgBlockTime: 2,
 			PrivacyEnabled: true, Unavailable: []string{"totalTokens"},
 		}, stats)
 	})
-	t.Run("strict count does not depend on the indexer answering", func(t *testing.T) {
+	t.Run("transactions shared by hash are counted like the transaction page", func(t *testing.T) {
+		filter := scopedFilter()
+		filter.VisibleTxHashes = []string{"hidden"}
+		want, err := store.CountTransactionsFiltered(t.Context(), filter)
+		require.NoError(t, err)
+		require.EqualValues(t, 3, want)
+
+		withIndexer := &Backend{Store: store, client: statsIndexerClient{stats: func(context.Context) (*indexerv1.ChainStats, error) {
+			return &indexerv1.ChainStats{TotalBlocks: 123, AvgBlockTimeSeconds: 4}, nil
+		}}}
+		for name, backend := range map[string]explorer.ExplorerBackend{"store": store, "indexer": withIndexer} {
+			stats, err := backend.GetChainStatsFiltered(t.Context(), filter)
+			require.NoError(t, err, name)
+			require.Equal(t, want, stats.TotalTransactions, name)
+			require.NotContains(t, stats.Unavailable, "totalTransactions", name)
+		}
+	})
+	t.Run("scoped viewer gets the transaction page count on both backends", func(t *testing.T) {
+		raw := &indexerv1.ChainStats{TotalBlocks: 123, TotalTransactions: 987, TotalAddresses: 654, AvgBlockTimeSeconds: 4}
+		withIndexer := &Backend{Store: store, client: statsIndexerClient{stats: func(context.Context) (*indexerv1.ChainStats, error) {
+			return raw, nil
+		}}}
+		stats, err := withIndexer.GetChainStatsFiltered(t.Context(), scopedFilter())
+		require.NoError(t, err)
+		require.Equal(t, &explorer.ChainStats{
+			TotalBlocks: 123, TotalTransactions: 2, TotalAddresses: 1, AvgBlockTime: 4,
+			PrivacyEnabled: true, Unavailable: []string{"totalTokens"},
+		}, stats)
+
+		stats, err = store.GetChainStatsFiltered(t.Context(), scopedFilter())
+		require.NoError(t, err)
+		require.Equal(t, &explorer.ChainStats{
+			TotalBlocks: 105, TotalTransactions: 2, TotalAddresses: 1, AvgBlockTime: 2,
+			PrivacyEnabled: true, Unavailable: []string{"totalTokens"},
+		}, stats)
+	})
+	t.Run("scoped count does not depend on the indexer answering", func(t *testing.T) {
 		outage := &Backend{Store: store, client: statsIndexerClient{stats: func(context.Context) (*indexerv1.ChainStats, error) {
 			return nil, status.Error(codes.Unavailable, "indexer unavailable")
 		}}}
-		stats, err := outage.GetChainStatsFiltered(t.Context(), strictFilter())
+		stats, err := outage.GetChainStatsFiltered(t.Context(), scopedFilter())
 		require.NoError(t, err)
 		require.EqualValues(t, 2, stats.TotalTransactions)
 		require.EqualValues(t, 1, stats.TotalAddresses)
 		require.ElementsMatch(t, []string{"totalBlocks", "totalTokens", "avgBlockTime"}, stats.Unavailable)
 	})
-	t.Run("strict empty scope is an exact zero without a query", func(t *testing.T) {
+	t.Run("empty scope is an exact zero without a query", func(t *testing.T) {
 		lock, err := conn.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
 		defer lock.Rollback()
 		_, err = lock.ExecContext(t.Context(), "LOCK TABLE transactions IN ACCESS EXCLUSIVE MODE")
 		require.NoError(t, err)
 
-		filter := strictFilter()
+		filter := scopedFilter()
 		filter.VisibleAddresses = nil
 		stats, err := store.GetChainStatsFiltered(t.Context(), filter)
 		require.NoError(t, err)
@@ -246,37 +271,31 @@ func TestChainStatsLegacySQLStore(t *testing.T) {
 		require.Zero(t, stats.TotalAddresses)
 		require.Equal(t, []string{"totalTokens"}, stats.Unavailable)
 	})
-	t.Run("strict count error is bounded and reported unavailable", func(t *testing.T) {
-		lock, err := conn.BeginTx(t.Context(), nil)
+	t.Run("scoped count error is reported unavailable and keeps the other figures", func(t *testing.T) {
+		failing := func(context.Context, *explorer.VisibilityFilter) (int64, error) {
+			return 0, errors.New("count failed")
+		}
+		stats, err := explorer.ApplyChainStatsVisibility(t.Context(), failing,
+			explorer.ChainStats{TotalBlocks: 105, AvgBlockTime: 2, PrivacyEnabled: true}, scopedFilter())
 		require.NoError(t, err)
-		defer lock.Rollback()
-		_, err = lock.ExecContext(t.Context(), "LOCK TABLE transactions IN ACCESS EXCLUSIVE MODE")
-		require.NoError(t, err)
-
-		started := time.Now()
-		stats, err := store.GetChainStatsFiltered(t.Context(), strictFilter())
-		require.NoError(t, err)
-		require.Less(t, time.Since(started), 2*(explorer.ChainStatsSourceTimeout+explorer.ChainStatsCountTimeout))
 		require.EqualValues(t, 105, stats.TotalBlocks)
 		require.EqualValues(t, 2, stats.AvgBlockTime)
 		require.EqualValues(t, 1, stats.TotalAddresses)
 		require.Zero(t, stats.TotalTransactions)
 		require.ElementsMatch(t, []string{"totalTokens", "totalTransactions"}, stats.Unavailable)
 	})
-	t.Run("slow count is bounded and reported unavailable", func(t *testing.T) {
+	t.Run("a count blocked past the caller deadline returns the context error", func(t *testing.T) {
 		lock, err := conn.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
 		defer lock.Rollback()
 		_, err = lock.ExecContext(t.Context(), "LOCK TABLE transactions IN ACCESS EXCLUSIVE MODE")
 		require.NoError(t, err)
 
-		started := time.Now()
-		stats, err := store.GetChainStats(t.Context())
-		require.NoError(t, err)
-		require.Less(t, time.Since(started), 4*explorer.ChainStatsSourceTimeout)
-		require.EqualValues(t, 105, stats.TotalBlocks)
-		require.Zero(t, stats.TotalTransactions)
-		require.Contains(t, stats.Unavailable, "totalTransactions")
+		ctx, stop := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer stop()
+		stats, err := store.GetChainStatsFiltered(ctx, scopedFilter())
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Nil(t, stats)
 	})
 	t.Run("blocks without distinct timestamps have no average", func(t *testing.T) {
 		tx, err := conn.BeginTx(t.Context(), nil)

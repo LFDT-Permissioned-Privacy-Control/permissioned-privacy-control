@@ -98,12 +98,11 @@ func (b *Backend) GetChainStats(ctx context.Context) (*explorer.ChainStats, erro
 }
 
 // GetChainStatsFiltered reads public chain facts from the indexer only. When
-// the indexer fails or misses the deadline, every source metric is reported
-// unavailable; there is no fallback to the indexer database.
+// the indexer fails, every source metric is reported unavailable; there is no
+// fallback to the indexer database. A slow indexer is waited for until the
+// caller's deadline.
 func (b *Backend) GetChainStatsFiltered(ctx context.Context, filter *explorer.VisibilityFilter) (*explorer.ChainStats, error) {
-	sourceCtx, stop := context.WithTimeout(ctx, explorer.ChainStatsSourceTimeout)
-	stats, err := b.GetChainStats(sourceCtx)
-	stop()
+	stats, err := b.GetChainStats(ctx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
