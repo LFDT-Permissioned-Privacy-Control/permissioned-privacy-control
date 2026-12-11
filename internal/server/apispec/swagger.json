@@ -17140,7 +17140,7 @@
         },
         "/api/v1/explorer/stats": {
             "get": {
-                "description": "Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or misses the time limit, while the indexer backfills history, and, for any privacy-scoped viewer, for the token total (raw chain totals would include rows the viewer cannot see). totalTransactions for a scoped viewer is their exact visible count under the strict read profile and unavailable under the standard profile; totalAddresses is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.",
+                "description": "Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or misses the time limit, while the indexer backfills history, and, for any privacy-scoped viewer, for the token total (raw chain totals would include rows the viewer cannot see). totalTransactions for a scoped viewer equals the total of their paginated transaction list (exact under the strict read profile; under the standard profile both may slightly overcount the rows shown); totalAddresses is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.",
                 "responses": {
                     "200": {
                         "content": {

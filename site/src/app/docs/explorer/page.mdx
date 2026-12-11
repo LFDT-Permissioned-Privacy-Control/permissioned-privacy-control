@@ -78,11 +78,10 @@ unavailable, and so are Indexer totals while the Indexer backfills history.
 Raw chain totals include transactions the viewer cannot see, so a
 privacy-scoped view never shows them:
 
-- With `PRIVACY_READ_PROFILE=strict`, `totalTransactions` is the number of
-  transactions in the viewer's own transaction list.
-- With the standard profile, `totalTransactions` is unavailable, because the
-  list hides some transactions only after they are read and a count would
-  reveal how many.
+- `totalTransactions` is the same number as the total on the viewer's
+  Transactions page. With `PRIVACY_READ_PROFILE=strict` it is exact. With the
+  standard profile both numbers may slightly overcount the transactions shown,
+  because the list hides some transactions only after they are counted.
 - `totalTokens` is always unavailable, and `totalAddresses` is the number of
   known addresses visible to the viewer.
 

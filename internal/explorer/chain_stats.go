@@ -35,7 +35,7 @@ func (s *Store) GetChainStats(ctx context.Context) (*ChainStats, error) {
 
 // GetChainStatsFiltered returns public block statistics and the totals the
 // viewer's filter allows. For scoped viewers, the only private total counted
-// in SQL is the strict-profile transaction total.
+// in SQL is the transaction total of the viewer's filter.
 func (s *Store) GetChainStatsFiltered(ctx context.Context, filter *VisibilityFilter) (*ChainStats, error) {
 	stats, err := s.readChainStats(ctx, !isFilterActive(filter))
 	if err != nil {
@@ -96,9 +96,9 @@ func (s *Store) readChainStats(ctx context.Context, includePrivate bool) (*Chain
 // ApplyChainStatsVisibility reduces public chain statistics to what the
 // viewer's filter allows. A scoped viewer gets the public block facts, the
 // number of visible addresses and no token total, because the source totals
-// include rows the viewer cannot see. The transaction total is counted with
-// count only when the filter is exact (strict read profile) and is otherwise
-// unavailable. The count does not depend on the source of the public facts.
+// include rows the viewer cannot see. The transaction total is count applied
+// to the viewer's filter: the same count as the total of the viewer's
+// transaction list. It does not depend on the source of the public facts.
 func ApplyChainStatsVisibility(ctx context.Context, count TransactionCounter, stats ChainStats, filter *VisibilityFilter) (*ChainStats, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -126,20 +126,18 @@ func ApplyChainStatsVisibility(ctx context.Context, count TransactionCounter, st
 	stats.markAvailable("totalAddresses")
 	stats.TotalAddresses = int64(len(visible))
 
-	if filter.ChainStatsTransactionsExact && len(filter.VisibleTxHashes) == 0 {
-		switch {
-		case len(visible) == 0:
+	switch {
+	case len(visible) == 0 && len(filter.VisibleTxHashes) == 0:
+		stats.markAvailable("totalTransactions")
+	case count != nil:
+		countCtx, stop := context.WithTimeout(ctx, ChainStatsCountTimeout)
+		total, err := count(countCtx, filter)
+		stop()
+		if err != nil {
+			slog.Log(ctx, ChainStatsFailureLogLevel(err), "explorer stats unavailable", "field", "totalTransactions", "error", err)
+		} else {
+			stats.TotalTransactions = total
 			stats.markAvailable("totalTransactions")
-		case count != nil:
-			countCtx, stop := context.WithTimeout(ctx, ChainStatsCountTimeout)
-			total, err := count(countCtx, filter)
-			stop()
-			if err != nil {
-				slog.Log(ctx, ChainStatsFailureLogLevel(err), "explorer stats unavailable", "field", "totalTransactions", "error", err)
-			} else {
-				stats.TotalTransactions = total
-				stats.markAvailable("totalTransactions")
-			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
