@@ -60,7 +60,33 @@ The Open Privacy Suite exposes a set of internal REST endpoints specifically for
 | `GET /api/v1/explorer/transactions` | List recent transactions |
 | `GET /api/v1/explorer/addresses/:address/stats` | Get address-specific activity stats |
 | *(removed)* | The separate shared-logs endpoint has been replaced by `visibleTo` integration into regular views |
+| `GET /api/v1/explorer/stats` | Get public block statistics and available viewer totals |
 | `GET /api/v1/explorer/sync/status` | Get indexer synchronization levels |
+
+### Chain statistics
+
+When `INDEXER_URL` is set, the OPS API reads public block statistics only from
+the Indexer gRPC service. If the service fails or does not answer in time, the
+affected values are marked unavailable; the OPS API does not fall back to the
+Indexer database. Without `INDEXER_URL`, the OPS API counts rows through
+`EXPLORER_DATABASE_URL` within the same time limit.
+
+The `unavailable` array names fields whose zero values are placeholders. An
+unlisted zero is a measured zero. Block times without valid samples are marked
+unavailable, and so are Indexer totals while the Indexer backfills history.
+
+Raw chain totals include transactions the viewer cannot see, so a
+privacy-scoped view never shows them:
+
+- With `PRIVACY_READ_PROFILE=strict`, `totalTransactions` is the number of
+  transactions in the viewer's own transaction list.
+- With the standard profile, `totalTransactions` is unavailable, because the
+  list hides some transactions only after they are read and a count would
+  reveal how many.
+- `totalTokens` is always unavailable, and `totalAddresses` is the number of
+  known addresses visible to the viewer.
+
+Organization-pinned View-as shows public block statistics only.
 
 ## Identity Forwarding
 

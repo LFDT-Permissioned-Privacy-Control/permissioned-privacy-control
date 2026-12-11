@@ -85,8 +85,10 @@ type ChainStats struct {
 	// Moving average over the last N blocks (N is indexer config).
 	AvgBlockTimeSeconds float32 `protobuf:"fixed32,7,opt,name=avg_block_time_seconds,json=avgBlockTimeSeconds,proto3" json:"avg_block_time_seconds,omitempty"`
 	AvgTxPerBlock       float32 `protobuf:"fixed32,8,opt,name=avg_tx_per_block,json=avgTxPerBlock,proto3" json:"avg_tx_per_block,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Totals are partial while historical stats backfill is running.
+	StatsIncomplete bool `protobuf:"varint,11,opt,name=stats_incomplete,json=statsIncomplete,proto3" json:"stats_incomplete,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ChainStats) Reset() {
@@ -173,6 +175,13 @@ func (x *ChainStats) GetAvgTxPerBlock() float32 {
 		return x.AvgTxPerBlock
 	}
 	return 0
+}
+
+func (x *ChainStats) GetStatsIncomplete() bool {
+	if x != nil {
+		return x.StatsIncomplete
+	}
+	return false
 }
 
 // TransactionHistoryBucket is one bin in a tx-count-over-time histogram.
@@ -725,7 +734,7 @@ var File_chain_indexer_v1_stats_proto protoreflect.FileDescriptor
 
 const file_chain_indexer_v1_stats_proto_rawDesc = "" +
 	"\n" +
-	"\x1cchain_indexer/v1/stats.proto\x12\x10chain_indexer.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dchain_indexer/v1/common.proto\"\x90\x03\n" +
+	"\x1cchain_indexer/v1/stats.proto\x12\x10chain_indexer.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dchain_indexer/v1/common.proto\"\xbb\x03\n" +
 	"\n" +
 	"ChainStats\x12.\n" +
 	"\x13latest_block_number\x18\x01 \x01(\x04R\x11latestBlockNumber\x12P\n" +
@@ -735,7 +744,8 @@ const file_chain_indexer_v1_stats_proto_rawDesc = "" +
 	"\x0ftotal_addresses\x18\x05 \x01(\x04R\x0etotalAddresses\x12'\n" +
 	"\x0ftotal_contracts\x18\x06 \x01(\x04R\x0etotalContracts\x123\n" +
 	"\x16avg_block_time_seconds\x18\a \x01(\x02R\x13avgBlockTimeSeconds\x12'\n" +
-	"\x10avg_tx_per_block\x18\b \x01(\x02R\ravgTxPerBlock\"\xc1\x01\n" +
+	"\x10avg_tx_per_block\x18\b \x01(\x02R\ravgTxPerBlock\x12)\n" +
+	"\x10stats_incomplete\x18\v \x01(\bR\x0fstatsIncomplete\"\xc1\x01\n" +
 	"\x18TransactionHistoryBucket\x12=\n" +
 	"\fbucket_start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\vbucketStart\x129\n" +
 	"\n" +

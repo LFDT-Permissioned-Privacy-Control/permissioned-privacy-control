@@ -31,73 +31,6 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// Chain Stats oeprations
-
-func (s *Store) GetChainStats(ctx context.Context) (*ChainStats, error) {
-	var stats ChainStats
-	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM blocks").Scan(&stats.TotalBlocks)
-	if err != nil {
-		return nil, err
-	}
-	err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM transactions").Scan(&stats.TotalTransactions)
-	if err != nil {
-		return nil, err
-	}
-	err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM address_stats").Scan(&stats.TotalAddresses)
-	if err != nil {
-		return nil, err
-	}
-	// Count distinct token addresses from token_transfers (may be 0 if table doesn't exist)
-	_ = s.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT token_address) FROM token_transfers").Scan(&stats.TotalTokens)
-
-	// Compute average block time from the last 100 consecutive blocks
-	var avgBlockTime sql.NullFloat64
-	_ = s.db.QueryRowContext(ctx, `
-		SELECT AVG(diff) FROM (
-			SELECT timestamp - LAG(timestamp) OVER (ORDER BY number) AS diff
-			FROM (SELECT number, timestamp FROM blocks ORDER BY number DESC LIMIT 101) recent
-		) sub WHERE diff IS NOT NULL AND diff > 0`).Scan(&avgBlockTime)
-	if avgBlockTime.Valid {
-		stats.AvgBlockTime = avgBlockTime.Float64
-	}
-
-	stats.PrivacyEnabled = true
-	return &stats, nil
-}
-
-// GetChainStatsFiltered returns chain stats with visibility filtering.
-// TotalTransactions and TotalAddresses exclude hidden/private data.
-func (s *Store) GetChainStatsFiltered(ctx context.Context, filter *VisibilityFilter) (*ChainStats, error) {
-	stats, err := s.GetChainStats(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !isFilterActive(filter) {
-		return stats, nil
-	}
-
-	// Adjust TotalTransactions: subtract txs that would be filtered
-	visClause, visArgs, _ := visibilityWhereClause(filter, 1)
-	var filteredTxCount int64
-	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM transactions t WHERE 1=1%s", visClause)
-	if err := s.db.QueryRowContext(ctx, countQuery, visArgs...).Scan(&filteredTxCount); err != nil {
-		return nil, err
-	}
-	stats.TotalTransactions = filteredTxCount
-
-	// Adjust TotalAddresses based on filter mode
-	if filter.AllPrivate {
-		stats.TotalAddresses = int64(len(filter.VisibleAddresses))
-	} else {
-		stats.TotalAddresses -= int64(len(filter.HiddenAddresses))
-	}
-	if stats.TotalAddresses < 0 {
-		stats.TotalAddresses = 0
-	}
-
-	return stats, nil
-}
-
 // GetTransactionHistoryFiltered returns tx history with visibility filtering.
 func (s *Store) GetTransactionHistoryFiltered(ctx context.Context, intervalSeconds int, limit int, filter *VisibilityFilter) ([]TxHistoryPoint, error) {
 	if !isFilterActive(filter) {
@@ -620,6 +553,14 @@ type VisibilityFilter struct {
 	// (RD-1316), and the RD-874 log unlock and param-rule fallback (RD-1307).
 	// A subset of VisibleTxHashes.
 	ListedTxHashes []string
+
+	// ChainStatsVisibilityKnown is set once the stats request has resolved the
+	// viewer's complete allowlist.
+	ChainStatsVisibilityKnown bool
+	// ChainStatsTransactionsExact is set when the allowlist count equals the
+	// viewer's transaction list (the strict read profile). In the standard
+	// profile redaction can drop rows the allowlist admits.
+	ChainStatsTransactionsExact bool
 }
 
 // isFilterActive returns true if the filter has any effect.
