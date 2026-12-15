@@ -214,6 +214,11 @@ func TestAuditIntegrity_WriterVerifierSymmetry_RBACAudit(t *testing.T) {
 		}
 	}
 
+	// The retention audit-of-the-audit row must join the same chain.
+	if err := database.LogAuditAction(ctx, "audit.access_logs.prune", map[string]any{"reason": "ttl", "deleted_count": 3}); err != nil {
+		t.Fatalf("LogAuditAction: %v", err)
+	}
+
 	verifier := audit.NewVerifier(database.Conn(), database)
 	res, err := verifier.Verify(ctx, audit.ChainRBACAuditLog)
 	if err != nil {
@@ -331,52 +336,5 @@ func TestAuditIntegrity_NullEntryHash_Flagged(t *testing.T) {
 	}
 	if res.NullHashRows == 0 {
 		t.Fatal("expected NullHashRows > 0")
-	}
-}
-
-// TestAuditIntegrity_RetentionAuditRow_JoinsRBACChain pins that the
-// retention audit-of-the-audit row (LogAuditAction) is hash-chained like
-// any admin action. A chain-less row would surface as null_entry_hash on
-// every verifier pass after the first prune.
-func TestAuditIntegrity_RetentionAuditRow_JoinsRBACChain(t *testing.T) {
-	database := setupIntegrityTestDB(t)
-	ctx := context.Background()
-	database.SetRBACAuditChain(audit.NewHashChain(""))
-
-	admin := func() *rbac.AuditLogEntry {
-		return &rbac.AuditLogEntry{
-			ActorExternalID: "did:admin:alice",
-			Action:          "create",
-			ResourceType:    "group",
-			ResourceName:    "engineering",
-			NewValue:        map[string]any{"name": "engineering"},
-		}
-	}
-	if err := database.CreateAuditLog(ctx, admin()); err != nil {
-		t.Fatalf("CreateAuditLog: %v", err)
-	}
-	if err := database.LogAuditAction(ctx, "audit.access_logs.prune", map[string]any{"reason": "ttl", "deleted_count": 3}); err != nil {
-		t.Fatalf("LogAuditAction: %v", err)
-	}
-	if err := database.CreateAuditLog(ctx, admin()); err != nil {
-		t.Fatalf("CreateAuditLog: %v", err)
-	}
-
-	var nullHashes int
-	if err := database.Conn().QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM rbac_audit_log WHERE action = 'audit.access_logs.prune' AND entry_hash IS NULL`,
-	).Scan(&nullHashes); err != nil {
-		t.Fatalf("count null hashes: %v", err)
-	}
-	if nullHashes != 0 {
-		t.Fatalf("retention audit row written without entry_hash")
-	}
-
-	res, err := audit.NewVerifier(database.Conn(), database).Verify(ctx, audit.ChainRBACAuditLog)
-	if err != nil {
-		t.Fatalf("Verify: %v", err)
-	}
-	if !res.OK {
-		t.Fatalf("expected chain OK, got FAIL reason=%s row_id=%d", res.FirstMismatchReason, res.FirstMismatchID)
 	}
 }

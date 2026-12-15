@@ -93,10 +93,8 @@ type dbExec interface {
 // audit-of-the-audit events (retention prunes, anchor writes, etc.) are
 // themselves recorded. actor_id is left NULL — there is no human actor for a
 // scheduled prune; resource_type pins the affected table for grep/RBAC
-// reviews. The row goes through CreateAuditLog so it carries an entry_hash
-// and advances the rbac_audit_log chain; a chain-less INSERT here would trip
-// the integrity verifier (null_entry_hash) on every prune. Any error is
-// wrapped; the caller decides whether to fail the surrounding operation or
+// reviews. The row goes through CreateAuditLog so it joins the rbac_audit_log
+// hash chain. The caller decides whether to fail the surrounding operation or
 // just log.
 func (d *DB) LogAuditAction(ctx context.Context, action string, details map[string]any) error {
 	entry := &rbac.AuditLogEntry{
@@ -107,10 +105,7 @@ func (d *DB) LogAuditAction(ctx context.Context, action string, details map[stri
 	if len(details) > 0 {
 		entry.NewValue = details
 	}
-	if err := d.CreateAuditLog(ctx, entry); err != nil {
-		return fmt.Errorf("insert rbac_audit_log: %w", err)
-	}
-	return nil
+	return d.CreateAuditLog(ctx, entry)
 }
 
 func upsertAuditChainAnchorTx(ctx context.Context, exec dbExec, chainName string, lastPrunedID int64, lastPrunedEntryHash string) error {
