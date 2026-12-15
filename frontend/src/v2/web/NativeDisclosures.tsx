@@ -219,7 +219,7 @@ function DisclosureView({ scope, logsOnly, role, org, setRole, setOrg, filters, 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-neutral-500">Page {pageNumber}{!scanComplete ? ' · Continue scanning for more cases' : ' · End of the available cases'}</p><div className="flex gap-2"><Button variant="outline" disabled={task.busy || !visited.some(value => value.number === pageNumber - 1)} onClick={() => { const previous = visited.find(value => value.number === pageNumber - 1); if (previous) void task.run(() => list(previous.cursor, previous.number)) }}>Previous page</Button><Button variant="outline" disabled={task.busy || !cursor} onClick={() => void task.run(() => list(cursor, pageNumber + 1))}>Next page</Button></div>{visited[0]?.number > 1 && <p className="w-full text-xs text-neutral-500">Up to 10 visited page positions are kept in this tab. Refresh starts again at page 1.</p>}</div>
       </Panel>
       <Dialog open={!!selected} onOpenChange={(open) => { if (!open) setSelected(undefined) }}>
-        <DialogContent className="max-w-4xl" onOpenAutoFocus={(event) => {
+        <DialogContent className="max-w-6xl" onOpenAutoFocus={(event) => {
           event.preventDefault()
           detailTitle.current?.focus()
         }} onCloseAutoFocus={(event) => {
@@ -752,14 +752,14 @@ function CaseDetail({
           <DataTable
             items={audit}
             columns={[
-              { key: 'time', label: 'Time', render: (r) => instant(r.time) },
-              { key: 'action', label: 'Action' },
+              { key: 'time', label: 'Time', render: (r) => <span className="whitespace-nowrap">{instant(r.time)}</span> },
+              { key: 'action', label: 'Action', render: r => <span className="whitespace-nowrap">{optionalText(r.action) || '—'}</span> },
               { key: 'resource', label: 'Resource', render: r => resourceOptions.find(option => option.value === r.resource)?.label ?? 'Not recorded' },
               { key: 'view', label: 'View', render: r => auditViewLabels[optionalText(r.view)] ?? 'Not recorded' },
-              { key: 'outcome', label: 'Outcome' },
+              { key: 'outcome', label: 'Outcome', render: r => <span className="whitespace-nowrap">{optionalText(r.outcome) || '—'}</span> },
               { key: 'count', label: 'Count', render: (r) => String(r.count) },
-              { key: 'actor', label: 'Actor' },
-              { key: 'ruleDigest', label: 'Rule digest' },
+              { key: 'actor', label: 'Actor', render: r => <ShortID value={optionalText(r.actor)} label="Copy actor ID" /> },
+              { key: 'ruleDigest', label: 'Rule digest', render: r => <ShortID value={optionalText(r.ruleDigest)} label="Copy rule digest" /> },
             ]}
           />
           <More
@@ -929,4 +929,8 @@ function Sanctions({ data }: { data: ObjectValue }) {
       />
     </div>
   )
+}
+function ShortID({ value, label }: { value: string; label: string }) {
+  if (!value) return <>—</>
+  return <div className="flex items-center gap-1"><code className="max-w-40 truncate text-xs" title={value}>{value}</code><CopyValue value={value} label={label} /></div>
 }
