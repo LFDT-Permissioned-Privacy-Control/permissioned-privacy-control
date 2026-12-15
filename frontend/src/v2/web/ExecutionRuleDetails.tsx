@@ -17,7 +17,7 @@ export function assertRuleDisplay(rule: JSONObject): void {
   }
 }
 export function ruleFunctionLabel(rule: JSONObject, contracts: JSONObject[]): string {
-  const code = contracts.find(c => c.address === (rule.codeAddress || rule.storageAddress))
+  const target = String(rule.codeAddress || rule.storageAddress).toLowerCase(), code = contracts.find(c => String(c.address).toLowerCase() === target)
   if (rule.selector === '*') return 'Any input'
   if (rule.selector === '0x') return 'Empty input only'
   try { return abiChoices(code?.abi).functions.find(f => f.selector === rule.selector)?.signature ?? 'Unresolved ABI function' } catch { return 'Unresolved ABI function' }

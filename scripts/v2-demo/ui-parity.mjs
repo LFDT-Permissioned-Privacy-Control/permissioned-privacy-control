@@ -219,9 +219,9 @@ async function checkReadOnlySourceParity({ user, runtime, outputDirectory, passe
       assert.equal(await dialog.getByText(viewFunction.name + '()', { exact: true }).isVisible(), true);
       assert.equal(await dialog.getByText('Advanced public ABI JSON', { exact: true }).locator('..').evaluate(element => element.open), false);
       await capture('contracts-structured-abi', width); await closeDialog();
-      await row.getByRole('button', { name: 'Read grants', exact: true }).click();
+      await row.getByRole('button', { name: 'Group access', exact: true }).click();
       dialog = page.getByRole('dialog').last();
-      await dialog.getByRole('heading', { name: 'Groups with read access', exact: true }).waitFor();
+      await dialog.getByRole('heading', { name: 'Group access', exact: true }).waitFor();
       assert.equal(await dialog.getByLabel('Visible to unlock', { exact: true }).isChecked(), contract.allowVisibleToUnlock === true);
       const grant = contract.readGrants.find(grant => grant.eventRules.mode === 'allowlist') ?? contract.readGrants[0]; assert.ok(grant);
       await dialog.getByRole('button', { name: groups.find(group => group.id === grant.groupId).name, exact: true }).click();

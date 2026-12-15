@@ -35,8 +35,11 @@ function contractRows(value: unknown): JSONObject[] {
     return contract
   })
 }
-export function SourcePolicyLink({ page, organization, children }: { page: SourcePageId; organization: string; children: ReactNode }) {
-  const inside = useInRouterContext(), path = sourcePagePath(page) + (organization ? '?org=' + encodeURIComponent(organization) : '')
+export function SourcePolicyLink({ page, organization, group, children }: { page: SourcePageId; organization: string; group?: string; children: ReactNode }) {
+  const inside = useInRouterContext(), query = new URLSearchParams()
+  if (organization) query.set('org', organization)
+  if (group) query.set('group', group)
+  const search = query.toString(), path = sourcePagePath(page) + (search ? '?' + search : '')
   return inside ? <Link to={path} className="text-primary hover:underline">{children}</Link> : <a href={path} className="text-primary hover:underline">{children}</a>
 }
 export function SourceContracts(props: Props) {
@@ -63,7 +66,7 @@ function ContractsContent({ project, root, organization, path }: Props & { path:
     if (bindings.some(binding => typeof binding.group !== 'string' || !Array.isArray(binding.allow))) throw Error('Execution bindings need a group and an allow array. Inspect the source file.')
     for (const binding of bindings) (binding.allow as unknown[]).map(object).forEach(assertRuleDisplay)
   }
-  const executionCount = (contract: JSONObject) => bindings.flatMap(b => (b.allow as unknown[]).map(object)).filter(r => r.storageAddress === contract.address || r.codeAddress === contract.address).length
+  const executionCount = (contract: JSONObject) => bindings.flatMap(b => (b.allow as unknown[]).map(object)).filter(r => [r.storageAddress, r.codeAddress].some(value => typeof value === 'string' && value.toLowerCase() === String(contract.address).toLowerCase())).length
   const inspect = (contract: JSONObject, kind: Modal['kind']) => setModal({ kind, id: String(contract.id) })
   return <section className="space-y-5">
     <div><h3 className="flex items-center gap-2 text-lg font-semibold text-neutral-900"><FileCode2 className="h-5 w-5 text-primary" />Contracts</h3><p className="mt-1 max-w-3xl text-sm text-neutral-500">Registered addresses, public ABI, read grants and event visibility in this configuration. <SourcePolicyLink page="execution-policy" organization={organization}>Execution Policy</SourcePolicyLink> shows execution permissions.</p></div>
@@ -71,13 +74,13 @@ function ContractsContent({ project, root, organization, path }: Props & { path:
     {!contracts.length ? <ContractEmpty title="No contracts registered" description="This configuration declares no contract addresses. Registration does not establish deployed code or grant execution access." /> : <>
       <div className="overflow-hidden rounded-xl border border-neutral-200"><Table><TableHeader><TableRow><TableHead>Address</TableHead><TableHead>Name</TableHead><TableHead className="text-center">ABI</TableHead><TableHead className="text-center">Read groups</TableHead><TableHead className="text-center">Execution rules</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{page.map(contract => {
         const grants = (contract.readGrants as unknown[]).map(object), summary = abiSummary(contract.abi), count = executionCount(contract)
-        return <TableRow key={String(contract.id)}><TableCell><ContractAddress address={String(contract.address)} compact /></TableCell><TableCell><button type="button" className="text-left text-sm font-medium text-primary hover:underline" onClick={() => inspect(contract, 'inspect')}>{String(contract.name)}</button>{contract.allowVisibleToUnlock === true && <Eye className="ml-2 inline h-4 w-4 text-amber-500" aria-label="Visible to unlock enabled in source" />}</TableCell><TableCell className="text-center"><SourceContractABI contract={contract} /><span className="sr-only">{summary.entries ? 'ABI loaded' : 'No ABI loaded'}</span></TableCell><TableCell className="text-center"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${grants.length ? 'bg-primary-50 text-primary' : 'bg-neutral-100 text-neutral-400'}`} title={grants.map(g => groups.find(group => group.id === g.groupId)?.name ?? String(g.groupId)).join(', ') || 'No read groups assigned'}>{grants.length}</span></TableCell><TableCell className="text-center"><SourcePolicyLink page="execution-policy" organization={organization}>{count} source rules</SourcePolicyLink></TableCell><TableCell><div className="flex items-center justify-end gap-1"><Button variant="ghost" size="sm" title="View read permissions" onClick={() => inspect(contract, 'grants')}><Shield className="mr-1 h-4 w-4 text-primary" />Read grants</Button></div></TableCell></TableRow>
+        return <TableRow key={String(contract.id)}><TableCell><ContractAddress address={String(contract.address)} compact /></TableCell><TableCell><button type="button" className="text-left text-sm font-medium text-primary hover:underline" onClick={() => inspect(contract, 'inspect')}>{String(contract.name)}</button>{contract.allowVisibleToUnlock === true && <Eye className="ml-2 inline h-4 w-4 text-amber-500" aria-label="Visible to unlock enabled in source" />}</TableCell><TableCell className="text-center"><SourceContractABI contract={contract} /><span className="sr-only">{summary.entries ? 'ABI loaded' : 'No ABI loaded'}</span></TableCell><TableCell className="text-center"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${grants.length ? 'bg-primary-50 text-primary' : 'bg-neutral-100 text-neutral-400'}`} title={grants.map(g => groups.find(group => group.id === g.groupId)?.name ?? String(g.groupId)).join(', ') || 'No read groups assigned'}>{grants.length}</span></TableCell><TableCell className="text-center"><SourcePolicyLink page="execution-policy" organization={organization}>{count} source rules</SourcePolicyLink></TableCell><TableCell><div className="flex items-center justify-end gap-1"><Button variant="ghost" size="sm" title="View read permissions" onClick={() => inspect(contract, 'grants')}><Shield className="mr-1 h-4 w-4 text-primary" />Group access</Button></div></TableCell></TableRow>
       })}{!filtered.length && <TableRow><TableCell colSpan={6}><ContractEmpty title="No matching contracts" description="Try a different contract name or address." action={<Button variant="outline" onClick={() => setSearch('')}>Clear search</Button>} /></TableCell></TableRow>}</TableBody></Table></div><Pagination total={filtered.length} limit={25} offset={pageOffset} onPageChange={setOffset} />
     </>}
     <p className="flex items-start gap-2 text-xs text-neutral-500"><Info className="mt-0.5 h-4 w-4 shrink-0" />These counts describe the displayed configuration. Opening it does not change running permissions.</p>
-    <Dialog open={!!modal && !!current} onOpenChange={open => { if (!open) setModal(null) }}><DialogContent className="max-w-5xl max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>{String(current?.name ?? '')} — {modal?.kind === 'grants' ? 'read grants' : 'contract'}</DialogTitle></DialogHeader>
-      {current && <div className="space-y-5"><ContractHeader name={String(current.name)} address={String(current.address)}>{modal?.kind === 'grants' && <p className="rounded-lg border border-primary-100 bg-primary-50 p-3 text-sm text-primary">Read grants control history eligibility and event visibility. They do not permit execution. <SourcePolicyLink page="execution-policy" organization={organization}>Review execution rules</SourcePolicyLink>.</p>}</ContractHeader><SourceContractFlags value={current} /><SourceContractABI contract={current} />
-        {orgAdminGroups.length > 0 && (
+    <Dialog open={!!modal && !!current} onOpenChange={open => { if (!open) setModal(null) }}><DialogContent className="max-w-5xl max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>{String(current?.name ?? '')} — {modal?.kind === 'grants' ? 'group access' : 'contract'}</DialogTitle></DialogHeader>
+      {current && <div className="space-y-5"><ContractHeader name={String(current.name)} address={String(current.address)}>{modal?.kind === 'grants' && <p className="rounded-lg border border-primary-100 bg-primary-50 p-3 text-sm text-primary">Each group's functions and events for this contract. <SourcePolicyLink page="execution-policy" organization={organization}>Review execution rules</SourcePolicyLink>.</p>}</ContractHeader><SourceContractFlags value={current} /><SourceContractABI contract={current} />
+        {modal?.kind === 'inspect' && orgAdminGroups.length > 0 && (
           <section aria-label="Org-admin groups" className="space-y-2 rounded-lg border border-neutral-200 p-4">
             <h4 className="text-sm font-medium">Org-admin groups</h4>
             <ul className="space-y-1 text-sm text-neutral-700">
@@ -90,8 +93,8 @@ function ContractsContent({ project, root, organization, path }: Props & { path:
             </p>
           </section>
         )}
-        {modal?.kind === 'grants' ? <SourceViewScope id={'read-grants:' + String(current.id)}><SourceReadGrants contract={current} groups={groups} /></SourceViewScope> : <details><summary className="cursor-pointer text-sm font-medium">Advanced contract source</summary><pre className="mt-2 whitespace-pre-wrap break-all text-xs">{JSON.stringify(current, null, 2)}</pre></details>}
-        <div className="flex justify-end"><Button variant="outline" onClick={() => setModal(null)}>Close {modal?.kind === 'grants' ? 'read grants' : 'contract'}</Button></div>
+        {modal?.kind === 'grants' ? <SourceViewScope id={'read-grants:' + String(current.id)}><SourceReadGrants contract={current} groups={groups} bindings={bindings} contracts={contracts} organization={organization} /></SourceViewScope> : <details><summary className="cursor-pointer text-sm font-medium">Advanced contract source</summary><pre className="mt-2 whitespace-pre-wrap break-all text-xs">{JSON.stringify(current, null, 2)}</pre></details>}
+        <div className="flex justify-end"><Button variant="outline" onClick={() => setModal(null)}>Close {modal?.kind === 'grants' ? 'group access' : 'contract'}</Button></div>
       </div>}
     </DialogContent></Dialog>
   </section>

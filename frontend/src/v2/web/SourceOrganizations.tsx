@@ -19,10 +19,15 @@ export function SourceOrganizations(props: Props) {
 function OrganizationsContent({ project, root, organization, groupsPage, onOrganization, catalog }: Props) {
   const selected = rootOf(project, root), org = selected.draft.organizations.find(o => o.id === organization)
   const [search, setSearch] = useSourceViewState('search', ''), [pageOffset, setPageOffset] = useSourceViewState('page-offset', 0)
-  const [inspectedID, setInspectedID] = useState<string | null>(null)
+  const [inspectedID, setInspectedID] = useState<string | null>(() => groupsPage ? new URLSearchParams(window.location.search).get('group') : null)
   const allGroups = org ? groupsOf(project, root, org.id) : []
   const inspected = allGroups.find(group => group.id === inspectedID)
-  useEffect(() => { if (inspectedID !== null && !inspected) setInspectedID(null) }, [inspectedID, inspected])
+  const closeInspection = () => {
+    setInspectedID(null)
+    const url = new URL(window.location.href)
+    if (url.searchParams.has('group')) { url.searchParams.delete('group'); window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash) }
+  }
+  useEffect(() => { if (inspectedID !== null && !inspected) closeInspection() }, [inspectedID, inspected])
   const groups = allGroups.filter(g => !search || `${g.name} ${g.slug}`.toLowerCase().includes(search.toLowerCase()))
   const pageSize = groupsPage ? 50 : 25, total = groupsPage ? groups.length : selected.draft.organizations.length
   const offset = Math.min(pageOffset, Math.max(0, Math.floor((total - 1) / pageSize) * pageSize))
@@ -35,11 +40,11 @@ function OrganizationsContent({ project, root, organization, groupsPage, onOrgan
         {groups.length ? <GroupCards groups={groups.slice(offset, offset + pageSize).map(g => ({ ...g, methodCount: g.allowedMethods.length }))} renderActions={id => <Button variant="ghost" size="sm" title="View declared permissions" aria-label={`View permissions for ${allGroups.find(g => g.id === id)?.name ?? id}`} onClick={() => setInspectedID(id)}><Settings className="w-4 h-4" /></Button>} /> : <p className="py-8 text-center text-neutral-500">No groups match this configuration.</p>}</>
       : <OrganizationTable organizations={selected.draft.organizations.slice(offset, offset + pageSize)} showCreated={false} onSelect={id => onOrganization(id, true)} />}
     <Pagination total={total} limit={pageSize} offset={offset} onPageChange={setPageOffset} />
-    <Dialog open={!!inspected} onOpenChange={open => { if (!open) setInspectedID(null) }}><DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>{inspected?.name} — declared permissions</DialogTitle></DialogHeader>
+    <Dialog open={!!inspected} onOpenChange={open => { if (!open) closeInspection() }}><DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>{inspected?.name} — declared permissions</DialogTitle></DialogHeader>
       {inspected && <div className="space-y-4"><p className="text-sm text-neutral-500">Declared configuration permissions; effective access also depends on verified current claims and contract/execution rules.</p><p>{inspected.description}</p>
         <SourcePermissionChoices catalog={catalog} methods={inspected.allowedMethods} claims={inspected.claims} isAdmin={inspected.isOrgAdmin} />
         <dl className="rounded-lg border border-neutral-200 p-3 text-sm space-y-2"><div><dt className="font-medium">Verbose errors</dt><dd>{inspected.verboseErrors ? 'Enabled' : 'Disabled'}</dd></div>{inspected.rpcCredential?.fromEnv && <div><dt className="font-medium">RPC credential environment reference</dt><dd className="font-mono break-all">{inspected.rpcCredential.fromEnv}</dd></div>}</dl>
-        <div className="flex justify-end"><Button variant="outline" onClick={() => setInspectedID(null)}>Close</Button></div>
+        <div className="flex justify-end"><Button variant="outline" onClick={closeInspection}>Close</Button></div>
       </div>}
     </DialogContent></Dialog>
   </div>
