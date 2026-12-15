@@ -214,6 +214,11 @@ func TestAuditIntegrity_WriterVerifierSymmetry_RBACAudit(t *testing.T) {
 		}
 	}
 
+	// The retention audit-of-the-audit row must join the same chain.
+	if err := database.LogAuditAction(ctx, "audit.access_logs.prune", map[string]any{"reason": "ttl", "deleted_count": 3}); err != nil {
+		t.Fatalf("LogAuditAction: %v", err)
+	}
+
 	verifier := audit.NewVerifier(database.Conn(), database)
 	res, err := verifier.Verify(ctx, audit.ChainRBACAuditLog)
 	if err != nil {
