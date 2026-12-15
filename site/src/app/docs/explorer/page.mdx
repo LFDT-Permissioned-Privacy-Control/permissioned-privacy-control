@@ -91,6 +91,15 @@ privacy-scoped view never shows them:
 
 Organization-pinned View-as shows public block statistics only.
 
+### Transaction lists
+
+A transaction's logs, token transfers and internal transactions are returned
+whole, then privacy-filtered for the viewer. If the Indexer prunes old history
+(`PRUNE_RETAIN_BLOCKS` on the Indexer), these lists are empty for a
+transaction whose block it no longer keeps. When `INDEXER_URL` is set, a
+transaction with more than 20,000 rows of one kind returns an error instead of
+part of the list.
+
 ## Identity Forwarding
 
 When operating in Proxy Mode, the Block Explorer forwards the user's **JWT Identity** to the Open Privacy Suite. This allows the Proxy to:

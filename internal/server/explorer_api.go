@@ -1583,12 +1583,12 @@ func (s *Server) getExplorerTransactionsPaginated(c *gin.Context) {
 // getExplorerTransactionInternal returns the internal transactions of a tx.
 //
 // @Summary      Internal transactions for a transaction
-// @Description  Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant.
+// @Description  Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant. The list holds every frame of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 frames answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
 // @Success      200 {array} explorer.InternalTransaction
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 frames"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/transactions/{hash}/internal [get]
 func (s *Server) getExplorerTransactionInternal(c *gin.Context) {
@@ -1640,12 +1640,12 @@ func (s *Server) getExplorerTransactionInternal(c *gin.Context) {
 // getExplorerTransactionTransfers returns the token transfers of a tx.
 //
 // @Summary      Token transfers for a transaction
-// @Description  Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility.
+// @Description  Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility. The list holds every transfer of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 transfers answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
 // @Success      200 {array} explorer.TokenTransfer
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 transfers"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/transactions/{hash}/transfers [get]
 func (s *Server) getExplorerTransactionTransfers(c *gin.Context) {
@@ -1683,12 +1683,12 @@ func (s *Server) getExplorerTransactionTransfers(c *gin.Context) {
 // getExplorerTransactionLogs returns the event logs of a tx.
 //
 // @Summary      Event logs for a transaction
-// @Description  Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered.
+// @Description  Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered. The list holds every log of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 logs answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
 // @Success      200 {array} explorer.Log
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 logs"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/transactions/{hash}/logs [get]
 func (s *Server) getExplorerTransactionLogs(c *gin.Context) {

@@ -17916,7 +17916,7 @@
         },
         "/api/v1/explorer/transactions/{hash}/internal": {
             "get": {
-                "description": "Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant.",
+                "description": "Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant. The list holds every frame of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 frames answers 500 instead of a partial list.",
                 "parameters": [
                     {
                         "description": "Transaction hash (0x-prefixed)",
@@ -17950,7 +17950,7 @@
                                 }
                             }
                         },
-                        "description": "lookup or redaction failed"
+                        "description": "lookup or redaction failed, or more than 20,000 frames"
                     },
                     "503": {
                         "content": {
@@ -17971,7 +17971,7 @@
         },
         "/api/v1/explorer/transactions/{hash}/logs": {
             "get": {
-                "description": "Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered.",
+                "description": "Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered. The list holds every log of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 logs answers 500 instead of a partial list.",
                 "parameters": [
                     {
                         "description": "Transaction hash (0x-prefixed)",
@@ -18005,7 +18005,7 @@
                                 }
                             }
                         },
-                        "description": "lookup or redaction failed"
+                        "description": "lookup or redaction failed, or more than 20,000 logs"
                     },
                     "503": {
                         "content": {
@@ -18058,7 +18058,7 @@
         },
         "/api/v1/explorer/transactions/{hash}/transfers": {
             "get": {
-                "description": "Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility.",
+                "description": "Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility. The list holds every transfer of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 transfers answers 500 instead of a partial list.",
                 "parameters": [
                     {
                         "description": "Transaction hash (0x-prefixed)",
@@ -18092,7 +18092,7 @@
                                 }
                             }
                         },
-                        "description": "lookup or redaction failed"
+                        "description": "lookup or redaction failed, or more than 20,000 transfers"
                     },
                     "503": {
                         "content": {
