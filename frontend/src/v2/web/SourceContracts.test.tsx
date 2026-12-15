@@ -60,3 +60,16 @@ it('retains contract keyset-free local paging and resets filtered pages without 
  expect(screen.getByText('Showing 1–25 of 28')).toBeInTheDocument();await userEvent.click(screen.getByRole('button',{name:'Next'}));expect(screen.getByText('Showing 26–28 of 28')).toBeInTheDocument();expect(screen.getByRole('button',{name:'Vault 27'})).toBeInTheDocument()
  fireEvent.change(screen.getByLabelText('Search contracts'),{target:{value:'do not search note'}});expect(screen.getByText('No matching contracts')).toBeInTheDocument();await userEvent.click(screen.getByRole('button',{name:'Clear search'}));expect(screen.getByText('Showing 1–25 of 28')).toBeInTheDocument();expect(screen.getByRole('button',{name:'Vault 00'})).toBeInTheDocument()
 })
+it('shows each contract\'s nested-call setting and refuses a contract without one', async () => {
+ const registry=structuredClone(fixtureDocuments()['registry.json']) as { spec: { contracts: Record<string, unknown>[] } }
+ for(const [value,text] of [[true,'Checked'],[false,'Not checked']] as const){
+  registry.spec.contracts[0].checkNestedCalls=value
+  const project=await fixtureProject({'registry.json':registry}); render(<SourceContracts project={project} root="source" organization={org} />)
+  await userEvent.click(screen.getByRole('button',{name:'Vault'}))
+  expect(within(screen.getByRole('dialog')).getByTestId('nested-calls')).toHaveTextContent(new RegExp('^Nested calls'+text))
+  cleanup()
+ }
+ delete registry.spec.contracts[0].checkNestedCalls
+ const project=await fixtureProject({'registry.json':registry}); vi.spyOn(console,'error').mockImplementation(()=>{})
+ expect(()=>render(<SourceContracts project={project} root="source" organization={org} />)).toThrow('checkNestedCalls must be true or false')
+})

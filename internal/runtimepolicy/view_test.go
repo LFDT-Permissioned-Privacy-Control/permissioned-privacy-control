@@ -91,7 +91,7 @@ func (f fixture) load(t *testing.T) *policybundle.CatalogSnapshot {
 				grants = append(grants, policybundle.ReadGrant{ID: []string{"dddddddd-dddd-dddd-dddd-dddddddddddd", "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"}[i], GroupID: id, EventRules: f.groupGrant})
 			}
 		}
-		contract := policybundle.Contract{ID: entry.id, Address: entry.address, Name: entry.prefix, ABI: json.RawMessage(`[{"type":"event","name":"Seen","inputs":[{"name":"who","type":"address","indexed":true}],"anonymous":false}]`), ReadGrants: grants}
+		contract := policybundle.Contract{CheckNestedCalls: new(true), ID: entry.id, Address: entry.address, Name: entry.prefix, ABI: json.RawMessage(`[{"type":"event","name":"Seen","inputs":[{"name":"who","type":"address","indexed":true}],"anonymous":false}]`), ReadGrants: grants}
 		documents[entry.prefix+"-registry.json"] = doc(policybundle.ContractRegistry, entry.org, policybundle.RegistrySpec{Contracts: []policybundle.Contract{contract}})
 		documents[entry.prefix+"-execution.json"] = doc(policybundle.ExecutionRules, entry.org, policybundle.ExecutionSpec{Policy: &policycore.Policy{APIVersion: policycore.APIVersion, Kind: policycore.Kind, Org: entry.org, NestedCalls: policycore.NestedCallsRequireOwnRule, Bindings: []policycore.Binding{}}})
 	}

@@ -31,7 +31,8 @@ Each organization requires explicit `groups`, `contract-registry` and
 `execution-rules` documents, using `ops.policy-document/v1alpha1`, with `kind`,
 `organizationId` and a closed `spec`. Groups retain the existing static source
 fields. Contracts retain ABI, privacy flags and read grants; event predicates
-use `must_be`. Execution spec is exactly `{ "policy": ... }`, using the existing
+use `must_be`. Each contract also requires `checkNestedCalls` (`true` or
+`false`; see [nested calls](policy-authoring.md#nested-calls-and-factory-deployments)). Execution spec is exactly `{ "policy": ... }`, using the existing
 native model. Legacy lifecycle fields, user/membership records, legacy migration
 restrictions and bytecode artifacts are rejected rather than discarded.
 

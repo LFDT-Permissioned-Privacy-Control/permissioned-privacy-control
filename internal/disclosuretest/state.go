@@ -141,5 +141,5 @@ func StateSnapshot(t testing.TB, f StateFixture) *policybundle.CatalogSnapshot {
 
 // ReadContract associates the existing auditor group without operational admin.
 func ReadContract(address string) policybundle.Contract {
-	return policybundle.Contract{ID: "99999999-9999-9999-9999-999999999999", Address: address, Name: "State target", ABI: json.RawMessage(`[]`), ReadGrants: []policybundle.ReadGrant{{ID: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", GroupID: AuditorGroup, EventRules: policybundle.EventRules{Mode: "none", Rules: []policybundle.EventRule{}}}}}
+	return policybundle.Contract{CheckNestedCalls: new(true), ID: "99999999-9999-9999-9999-999999999999", Address: address, Name: "State target", ABI: json.RawMessage(`[]`), ReadGrants: []policybundle.ReadGrant{{ID: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", GroupID: AuditorGroup, EventRules: policybundle.EventRules{Mode: "none", Rules: []policybundle.EventRule{}}}}}
 }

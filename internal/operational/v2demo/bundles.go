@@ -217,7 +217,7 @@ func bundles(ctx context.Context, s State) (*policybundle.CatalogSnapshot, *poli
 	methods := append([]string{}, options.Methods.Assignable...)
 	groups := []policybundle.Group{{ID: Admin, Slug: "admin", Name: "Admin", IsOrgAdmin: true, Claims: []string{}, AllowedMethods: methods}, {ID: Deployer, Slug: "deployer", Name: "Deployer", Claims: []string{"admin", "deploy"}, AllowedMethods: methods}, {ID: Reader, Slug: "reader", Name: "Reader", Claims: []string{}, AllowedMethods: []string{"eth_call", "eth_getCode", "eth_getLogs", "eth_getTransactionByHash", "eth_getTransactionReceipt", "eth_chainId", "eth_blockNumber", "eth_getBalance", "eth_getTransactionCount", "web3_clientVersion"}}}
 	event := policybundle.EventRule{Topic0: crypto.Keccak256Hash([]byte("Changed(address,uint256)")).Hex(), Name: "Changed", ParamRules: []policybundle.ParamRule{}}
-	contract := policybundle.Contract{ID: "55555555-5555-4555-8555-555555555555", Address: s.TargetContract, Name: "Demo Ledger", ABI: json.RawMessage(ContractABI), AllowVisibleToUnlock: true, ReadGrants: []policybundle.ReadGrant{}}
+	contract := policybundle.Contract{CheckNestedCalls: new(true), ID: "55555555-5555-4555-8555-555555555555", Address: s.TargetContract, Name: "Demo Ledger", ABI: json.RawMessage(ContractABI), AllowVisibleToUnlock: true, ReadGrants: []policybundle.ReadGrant{}}
 	for i, group := range []string{Admin, Deployer, Reader} {
 		if group == Reader && !s.ReaderGrant {
 			continue

@@ -115,7 +115,7 @@ func encoded(t *testing.T, v any) []byte {
 }
 func signingKey() *mldsa65.PrivateKey { return identitytest.Key(7) }
 func contract(id, address string) policybundle.Contract {
-	return policybundle.Contract{ID: id, Address: address, Name: "contract", ABI: json.RawMessage(`[]`), ReadGrants: []policybundle.ReadGrant{}}
+	return policybundle.Contract{CheckNestedCalls: new(true), ID: id, Address: address, Name: "contract", ABI: json.RawMessage(`[]`), ReadGrants: []policybundle.ReadGrant{}}
 }
 func newFixture() fixture {
 	return fixture{groups: []policybundle.Group{{ID: reader, Slug: "reader", Name: "Reader", AllowedMethods: []string{"eth_call"}, Claims: []string{}}}, bindings: []policycore.Binding{{Group: reader, Allow: []policycore.FrameRule{{StorageAddress: addressA, Selector: "*"}}}}, contracts: []policybundle.Contract{contract("88888888-8888-8888-8888-888888888888", addressA), contract("99999999-9999-9999-9999-999999999999", addressC)}, runtime: policybundle.RuntimeSource{APIVersion: policybundle.RuntimeAPIVersion, Kind: policybundle.RuntimeKind, ReadProfile: "standard", IntraOrgGrantTracing: true, SharedInfrastructure: []policybundle.SharedInfrastructure{}, AddressScopes: []policybundle.AddressScope{}, NodeEvidenceProfile: policybundle.RuntimeNodeEvidenceProfileID}, capabilities: []string{policybundle.CapabilityNativeValidate, policybundle.CapabilityIdentity, policybundle.CapabilityPrincipal, policybundle.CapabilityRuntimeCall, policybundle.CapabilityFrames, policybundle.CapabilityAnchoredCode, policybundle.CapabilityClassification, policybundle.CapabilityOwnership}, roles: []string{reader}}

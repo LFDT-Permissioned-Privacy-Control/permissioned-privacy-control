@@ -17,7 +17,7 @@ func twoOrganizations(t *testing.T) fixture {
 	f := baseFixture(t)
 	f.manifest.Organizations = append(f.manifest.Organizations, policybundle.Organization{ID: otherOrg, Slug: "other", Name: "Other"})
 	f.docs["other-groups.json"] = envelope(t, policybundle.Groups, otherOrg, policybundle.GroupsSpec{Groups: []policybundle.Group{{ID: otherGroup, Slug: "other", Name: "Other", Claims: []string{}, AllowedMethods: []string{}}}})
-	f.docs["other-registry.json"] = envelope(t, policybundle.ContractRegistry, otherOrg, policybundle.RegistrySpec{Contracts: []policybundle.Contract{{ID: otherContract, Address: otherAddress, Name: "Other", ABI: json.RawMessage(contractABI), ReadGrants: []policybundle.ReadGrant{}}}})
+	f.docs["other-registry.json"] = envelope(t, policybundle.ContractRegistry, otherOrg, policybundle.RegistrySpec{Contracts: []policybundle.Contract{{CheckNestedCalls: new(true), ID: otherContract, Address: otherAddress, Name: "Other", ABI: json.RawMessage(contractABI), ReadGrants: []policybundle.ReadGrant{}}}})
 	f.docs["other-execution.json"] = envelope(t, policybundle.ExecutionRules, otherOrg, policybundle.ExecutionSpec{Policy: &policycore.Policy{APIVersion: policycore.APIVersion, Kind: policycore.Kind, Org: otherOrg, NestedCalls: policycore.NestedCallsRequireOwnRule, Bindings: []policycore.Binding{}}})
 	for kind, path := range map[policybundle.Kind]string{policybundle.Groups: "other-groups.json", policybundle.ContractRegistry: "other-registry.json", policybundle.ExecutionRules: "other-execution.json"} {
 		f.manifest.Documents = append(f.manifest.Documents, policybundle.DocumentRef{Kind: kind, OrganizationID: otherOrg, Path: path})

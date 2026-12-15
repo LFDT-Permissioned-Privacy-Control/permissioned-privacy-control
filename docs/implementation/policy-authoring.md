@@ -116,11 +116,37 @@ in Git; a successful command is not an approval. The runtime loader requires
 
 ## Nested calls and factory deployments
 
-Every execution frame needs a matching rule. To carry over V1's default
-same-org behavior for ordinary nested calls, an organization can use a rule
-with `targetClass: "org"`, `selector: "*"`, `minDepth: 1` and
-`callTypes: ["call", "staticcall"]` for the relevant groups. Groups that
-need less access can use specific target addresses and methods.
+Every contract in `contract-registry` must set `checkNestedCalls`. A missing
+or null value rejects the bundle.
+
+| `checkNestedCalls` | Calls this contract makes to other contracts |
+| --- | --- |
+| `true` | Each one needs its own execution rule, like the top-level call. |
+| `false` | Calls to contracts of the same organization need no rule, as in V1. |
+
+With `false`, calls made by the contract (`call`, `staticcall`, `callcode`
+and `delegatecall`) into registered contracts of its own organization are
+permitted even when an explicit rule for that target would refuse them, for
+example on arguments or value. `false` never covers the top-level call,
+deployments, upgrade operations, shared code run through `delegatecall`, calls
+to precompiles, accounts without code or another organization's contracts,
+or a constructor running at the contract's address; those still need explicit
+rules. It requires a runtime profile, and a `sharedInfrastructure` address
+cannot use it.
+
+The setting belongs on the account that makes the call. Calls made through a
+proxy come from the proxy's address, so set it on the proxy; a setting on the
+implementation has no effect there. Settings do not chain: if A calls B and B
+calls C, the call to C depends on B's setting.
+
+Use `true` for contracts that forward arbitrary calls, such as multisig
+wallets, smart accounts, multicall and routers with `execute(target, data)`.
+With `false`, permission to call such a contract would extend to every
+contract of the organization. Changing the setting changes execution
+authority, so review registry changes like execution-rule changes.
+
+Groups that need a different nested-call scope can still write explicit rules,
+for example `targetClass: "org"`, `selector: "*"`, `minDepth: 1` for one group.
 
 For a proxy's `delegatecall`, name the proxy as the storage address and the
 approved implementation as the code address. A proxy constructor can use a

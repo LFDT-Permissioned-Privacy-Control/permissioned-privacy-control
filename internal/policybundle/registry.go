@@ -22,6 +22,9 @@ func normalizeRegistry(spec *RegistrySpec, org string, limits Limits) ([]eventAd
 		if !canonicalUUID(c.ID) || ids[c.ID] || !common.IsHexAddress(c.Address) || !boundedName(c.Name, 256) {
 			return nil, fail(InvalidSchema, ContractRegistry, org, "contracts", "invalid/duplicate contract identity")
 		}
+		if c.CheckNestedCalls == nil {
+			return nil, fail(InvalidSchema, ContractRegistry, org, "checkNestedCalls", "checkNestedCalls must be true or false")
+		}
 		ids[c.ID] = true
 		c.Address = addressKey(c.Address)
 		if addresses[c.Address] {

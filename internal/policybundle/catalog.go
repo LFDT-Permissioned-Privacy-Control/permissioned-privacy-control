@@ -128,6 +128,10 @@ func cloneGroup(g Group) Group {
 }
 func cloneContract(c Contract) Contract {
 	c.ABI = slices.Clone(c.ABI)
+	if c.CheckNestedCalls != nil {
+		check := *c.CheckNestedCalls
+		c.CheckNestedCalls = &check
+	}
 	c.ReadGrants = slices.Clone(c.ReadGrants)
 	for i := range c.ReadGrants {
 		rules := &c.ReadGrants[i].EventRules
@@ -281,6 +285,9 @@ func (b *catalogBuilder) add(wire wireDocument, spec any, ref DocumentRef, metho
 			if c.EventsAllowDynamicPayload {
 				b.capabilities[CapabilityDynamicPayload] = true
 			}
+			if !*c.CheckNestedCalls && !runtimeProfile(b.profile.id) {
+				return fail(UnsupportedFeature, ContractRegistry, org, "checkNestedCalls", "unchecked nested calls require a runtime profile")
+			}
 			b.snapshot.contracts[org][common.HexToAddress(c.Address)] = c
 		}
 	case *ExecutionSpec:
@@ -356,6 +363,19 @@ func (b *catalogBuilder) finish(ctx context.Context) (*CatalogSnapshot, error) {
 		if err := b.inferNative(v.Policy(), org.ID); err != nil {
 			return nil, err
 		}
+		if callers := b.uncheckedNestedCallers(org.ID); len(callers) > 0 {
+			if b.snapshot.runtime != nil {
+				for _, shared := range b.snapshot.runtime.SharedInfrastructure() {
+					if slices.Contains(callers, common.HexToAddress(shared.Address)) {
+						return nil, fail(UnsupportedFeature, ContractRegistry, org.ID, "checkNestedCalls", "shared infrastructure must check nested calls")
+					}
+				}
+			}
+			b.capabilities[CapabilityFrames] = true
+			b.capabilities[CapabilityDepth] = true
+			b.capabilities[CapabilityCaller] = true
+			v = v.WithUncheckedNestedCalls(callers)
+		}
 		b.snapshot.execution[org.ID] = v
 	}
 	for _, ref := range b.addressRefs {
@@ -402,6 +422,19 @@ func (b *catalogBuilder) finish(ctx context.Context) (*CatalogSnapshot, error) {
 		return nil, err
 	}
 	return b.snapshot, nil
+}
+
+// uncheckedNestedCallers lists the organization's contracts registered with
+// checkNestedCalls false, in a deterministic order.
+func (b *catalogBuilder) uncheckedNestedCallers(org string) []common.Address {
+	var callers []common.Address
+	for address, c := range b.snapshot.contracts[org] {
+		if !*c.CheckNestedCalls {
+			callers = append(callers, address)
+		}
+	}
+	slices.SortFunc(callers, func(a, b common.Address) int { return a.Cmp(b) })
+	return callers
 }
 
 func (b *catalogBuilder) inferNative(p *policycore.Policy, org string) error {

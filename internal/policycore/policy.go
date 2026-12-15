@@ -51,6 +51,8 @@ const Kind = "ContractExecutionPolicy"
 //
 // It means: every frame in an execution, at any depth, must match a rule of its
 // own. Reaching contract B through contract A never borrows A's permission.
+// The only exception is a contract the bundle's registry marks with
+// checkNestedCalls false; see Validated.WithUncheckedNestedCalls.
 const NestedCallsRequireOwnRule = "requireOwnRule"
 
 // CallType names an EVM frame's call opcode.

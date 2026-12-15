@@ -138,7 +138,8 @@ type Decision struct {
 // Evaluate decides whether an execution is permitted.
 //
 // Every frame must match a rule of its own: reaching one contract through
-// another never borrows the outer contract's permission. Any frame that matches
+// another never borrows the outer contract's permission, unless the outer
+// contract's nested calls are unchecked (WithUncheckedNestedCalls). Any frame that matches
 // nothing denies the whole execution, and so does any error encountered on the
 // way, including undecodable calldata.
 func (v *Validated) Evaluate(ctx Context, frames []Frame) Decision {
@@ -224,6 +225,9 @@ func (v *Validated) matchFrame(ctx Context, f Frame) (DenialCode, error) {
 				return "", nil
 			}
 		}
+	}
+	if v.uncheckedNestedCall(ctx, f) {
+		return "", nil
 	}
 	if firstErr != nil {
 		return firstCode, firstErr

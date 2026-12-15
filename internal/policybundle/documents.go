@@ -53,6 +53,11 @@ type Contract struct {
 	AllowVisibleToUnlock      bool            `json:"allowVisibleToUnlock"`
 	EventsAllowDynamicPayload bool            `json:"eventsAllowDynamicPayload"`
 	ReadGrants                []ReadGrant     `json:"readGrants"`
+	// CheckNestedCalls is required. True: every call this contract makes needs
+	// its own execution rule. False: calls it makes to contracts of the same
+	// organization need none, as in V1. A pointer keeps an explicit null or an
+	// unset Go value from reading as false.
+	CheckNestedCalls *bool `json:"checkNestedCalls"`
 }
 
 type ReadGrant struct {

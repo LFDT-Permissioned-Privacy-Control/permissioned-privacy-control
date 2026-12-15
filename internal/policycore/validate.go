@@ -178,9 +178,10 @@ type frameKey struct {
 // argument decoding are done here, at activation time, so that evaluating a
 // frame is a map lookup and a comparison rather than a JSON and ABI parse.
 type Validated struct {
-	policy   *Policy
-	byGroup  map[string]map[frameKey][]*compiledRule
-	perGroup bool
+	policy    *Policy
+	byGroup   map[string]map[frameKey][]*compiledRule
+	perGroup  bool
+	unchecked map[common.Address]struct{}
 }
 
 // Policy returns a copy of the document this was built from.

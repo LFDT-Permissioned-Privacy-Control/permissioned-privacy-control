@@ -29,7 +29,7 @@ func TestPolicyScenarioUsesActualPinnedGoEvaluator(t *testing.T) {
 		return map[string]any{"apiVersion": "ops.policy-document/v1alpha1", "kind": kind, "organizationId": org, "spec": spec}
 	}
 	write("groups.json", document("groups", map[string]any{"groups": []any{map[string]any{"id": group, "slug": "payments", "name": "Payments", "description": "", "isOrgAdmin": false, "isOrgReadonlyAdmin": false, "allowedMethods": []string{}, "claims": []string{}, "verboseErrors": false}}}))
-	write("registry.json", document("contract-registry", map[string]any{"contracts": []any{map[string]any{"id": "33333333-3333-3333-3333-333333333333", "address": address, "name": "Vault", "abi": []any{}, "allowVisibleToUnlock": false, "eventsAllowDynamicPayload": false, "readGrants": []any{}}}}))
+	write("registry.json", document("contract-registry", map[string]any{"contracts": []any{map[string]any{"id": "33333333-3333-3333-3333-333333333333", "address": address, "name": "Vault", "abi": []any{}, "allowVisibleToUnlock": false, "eventsAllowDynamicPayload": false, "checkNestedCalls": true, "readGrants": []any{}}}}))
 	write("execution.json", document("execution-rules", map[string]any{"policy": map[string]any{"apiVersion": "privacy.gateway.fm/v1alpha1", "kind": "ContractExecutionPolicy", "org": org, "nestedCalls": "requireOwnRule", "bindings": []any{map[string]any{"group": group, "allow": []any{map[string]any{"storageAddress": address, "selector": "*", "abiDigest": "", "args": []any{}}}}}}}))
 	bundle := filepath.Join(t.TempDir(), "artifact")
 	code, raw, errs := invoke(t, t.Context(), "policy", "prepare", "--source", draft, "--output", bundle, "--profile", "catalog-foundation/v1")

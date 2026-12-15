@@ -24,6 +24,7 @@ function contractRows(value: unknown): JSONObject[] {
     const contract = object(raw)
     if (typeof contract.id !== 'string' || !contract.id || ids.has(contract.id) || typeof contract.name !== 'string' || typeof contract.address !== 'string' || !Array.isArray(contract.abi) || !Array.isArray(contract.readGrants)) throw Error('A contract has an unsupported identity, ABI or read-grant shape. Inspect the source file.')
     for (const key of ['allowVisibleToUnlock', 'eventsAllowDynamicPayload']) if (typeof contract[key] !== 'boolean') throw Error('Event visibility flags must be booleans. Inspect the source file.')
+    if (typeof contract.checkNestedCalls !== 'boolean') throw Error('checkNestedCalls must be true or false. Inspect the source file.')
     const grantIDs = new Set<string>()
     for (const rawGrant of contract.readGrants) {
       const grant = object(rawGrant)
@@ -100,5 +101,11 @@ export function SourceContractFlags({ value }: { value: JSONObject }) {
   return <div className="space-y-3"><h4 className="text-sm font-medium">Event visibility</h4>{(['allowVisibleToUnlock', 'eventsAllowDynamicPayload'] as const).map(key => {
     const selected = value[key] === true
     return <label key={key} className={permissionClaimClasses(selected, false)}><input type="checkbox" aria-label={key === 'allowVisibleToUnlock' ? 'Visible to unlock' : 'Allow dynamic event payload'} className="sr-only" checked={selected} disabled /><PermissionCheck checked={selected} size="claim" /><span><span className="flex items-center gap-2 text-sm font-medium">{key === 'allowVisibleToUnlock' ? <><Eye className="h-4 w-4 text-amber-500" />Visible to unlock</> : 'Allow dynamic event payload'}<span className={`rounded px-1.5 py-0.5 text-[10px] ${selected ? 'bg-primary-50 text-primary' : 'bg-neutral-100 text-neutral-500'}`}>{selected ? 'Enabled in source' : 'Disabled'}</span></span><span className="mt-1 block text-xs text-neutral-500">{key === 'allowVisibleToUnlock' ? 'For eligible readers, visibleTo membership may unlock matched event visibility. A read grant or admin eligibility and a supported matching event ABI are still required. This does not permit execution.' : 'Matched events with dynamic non-indexed parameters may enter history rendering. Other event privacy gates still apply; disabled payloads are dropped.'}</span></span></label>
-  })}</div>
+  })}<SourceNestedCalls value={value} /></div>
+}
+
+function SourceNestedCalls({ value }: { value: JSONObject }) {
+  if (typeof value.checkNestedCalls !== 'boolean') throw Error('checkNestedCalls must be true or false. Inspect the source file.')
+  const checked = value.checkNestedCalls
+  return <div className="space-y-1" data-testid="nested-calls"><h4 className="text-sm font-medium">Nested calls</h4><p className="text-sm">{checked ? 'Checked' : 'Not checked'}<span className="mt-1 block text-xs text-neutral-500">{checked ? 'Every call this contract makes to another contract needs its own execution rule.' : 'Calls this contract makes to contracts of the same organization need no execution rule. Upgrades, deployments and calls to other organizations still do.'}</span></p></div>
 }
