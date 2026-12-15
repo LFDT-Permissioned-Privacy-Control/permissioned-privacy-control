@@ -115,6 +115,10 @@ export interface Column {
   key: string
   label: string
   render?: (row: ObjectValue) => ReactNode
+  /** Keep the cell on one line: times, amounts, short codes. */
+  nowrap?: boolean
+  /** Classes for the cell content, such as a minimum width for prose. */
+  className?: string
 }
 export function DataTable({
   items,
@@ -141,11 +145,14 @@ export function DataTable({
         <TableBody>
           {items.map((row, index) => (
             <TableRow key={String(row.id ?? row.caseId ?? row.eventId ?? index)}>
-              {columns.map((column) => (
-                <TableCell key={column.key} className="max-w-xs break-all">
-                  {column.render ? column.render(row) : optionalText(row[column.key]) || '—'}
-                </TableCell>
-              ))}
+              {columns.map((column) => {
+                const content = column.render ? column.render(row) : optionalText(row[column.key]) || '—'
+                return (
+                  <TableCell key={column.key} className={column.nowrap ? 'whitespace-nowrap' : 'max-w-xs [overflow-wrap:anywhere]'}>
+                    {column.className ? <div className={column.className}>{content}</div> : content}
+                  </TableCell>
+                )
+              })}
             </TableRow>
           ))}
         </TableBody>

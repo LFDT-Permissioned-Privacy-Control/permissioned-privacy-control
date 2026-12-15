@@ -176,7 +176,7 @@ function DisclosureView({ scope, logsOnly, role, org, setRole, setOrg, filters, 
           items={items as unknown as ObjectValue[]}
           columns={[
             { key: 'caseReference', label: 'Reference' },
-            { key: 'purpose', label: 'Purpose' },
+            { key: 'purpose', label: 'Purpose', className: 'min-w-[14rem]' },
             { key: 'recipientActorId', label: 'Recipient', render: row => <div className="flex items-center gap-1"><code className="max-w-40 truncate text-xs" title={text(row.recipientActorId)}>{text(row.recipientActorId)}</code><CopyValue value={text(row.recipientActorId)} label="Copy recipient ID" /></div> },
             {
               key: 'status',
@@ -186,7 +186,7 @@ function DisclosureView({ scope, logsOnly, role, org, setRole, setOrg, filters, 
                 return <Badge variant={display.variant}>{display.label}</Badge>
               },
             },
-            { key: 'expiresAt', label: 'Expires', render: (r) => instant(r.expiresAt) },
+            { key: 'expiresAt', label: 'Expires', nowrap: true, render: (r) => instant(r.expiresAt) },
             { key: 'ruleId', label: 'Standing rule' },
             {
               key: 'actions',
@@ -826,21 +826,21 @@ function ProtectedResult({ data, filter }: { data: ProtectedData; filter: string
     const columns: Column[] =
       data.resource === 'activity_logs'
         ? [
-            { key: 'time', label: 'Time', render: (r) => instant(r.time) },
+            { key: 'time', label: 'Time', nowrap: true, render: (r) => instant(r.time) },
             { key: 'method', label: 'Method' },
-            { key: 'statusCode', label: 'Status', render: (r) => String(r.statusCode) },
+            { key: 'statusCode', label: 'Status', nowrap: true, render: (r) => String(r.statusCode) },
             { key: 'actorId', label: 'Actor' },
             { key: 'ipAddress', label: 'IP address' },
           ]
         : data.resource === 'compliance_report'
           ? [
               { key: 'id', label: 'Decision ID' },
-              { key: 'time', label: 'Time', render: r => instant(r.time) },
+              { key: 'time', label: 'Time', nowrap: true, render: r => instant(r.time) },
               { key: 'decision', label: 'Admission decision' },
-              { key: 'monitored', label: 'Mode', render: r => r.monitored ? 'Monitor' : 'Enforce' },
+              { key: 'monitored', label: 'Mode', nowrap: true, render: r => r.monitored ? 'Monitor' : 'Enforce' },
               { key: 'coverage', label: 'Recorded coverage' },
               { key: 'transactionHash', label: 'Transaction' },
-              { key: 'reason', label: 'Reason' },
+              { key: 'reason', label: 'Reason', className: 'min-w-[14rem]' },
               { key: 'policyDigest', label: 'Policy digest' },
             ]
         : data.resource === 'addresses'
@@ -851,7 +851,7 @@ function ProtectedResult({ data, filter }: { data: ProtectedData; filter: string
             ]
           : [
               { key: 'blockNumber', label: 'Block', render: (r) => quantity(r.blockNumber) },
-              { key: 'blockTime', label: 'Time', render: (r) => instant(r.blockTime) },
+              { key: 'blockTime', label: 'Time', nowrap: true, render: (r) => instant(r.blockTime) },
               { key: 'transactionHash', label: 'Transaction' },
               { key: 'from', label: 'From' },
               { key: 'to', label: 'To' },
@@ -924,7 +924,7 @@ function Sanctions({ data }: { data: ObjectValue }) {
         columns={[
           { key: 'address', label: 'Wallet', render: (r) => text(record(r.address).display) },
           { key: 'sourceId', label: 'Source' },
-          { key: 'reason', label: 'Reason' },
+          { key: 'reason', label: 'Reason', className: 'min-w-[14rem]' },
         ]}
       />
     </div>

@@ -208,18 +208,19 @@ function ComplianceResults({
             loading={task.busy}
             items={items}
             columns={[
-              { key: 'symbol', label: 'Symbol' },
+              { key: 'symbol', label: 'Symbol', nowrap: true },
               { key: 'tokenAddress', label: 'Token', render: row => <Identifier value={text(row.tokenAddress)} label="Copy token address" /> },
-              { key: 'decimals', label: 'Decimals', render: (r) => String(r.decimals) },
+              { key: 'decimals', label: 'Decimals', nowrap: true, render: (r) => String(r.decimals) },
               {
                 key: 'pricesByCurrency',
                 label: 'Approved prices',
+                className: 'min-w-[10rem]',
                 render: (r) =>
                   Object.entries(record(r.pricesByCurrency))
                     .map(([currency, price]) => `${String(price)} ${currency}`)
                     .join(', '),
               },
-              { key: 'coingeckoId', label: 'Price reference' },
+              { key: 'coingeckoId', label: 'Price reference', nowrap: true },
             ]}
           />
         )}
@@ -229,8 +230,8 @@ function ComplianceResults({
             items={items}
             columns={[
               { key: 'address', label: 'Address', render: row => <Identifier value={text(row.address)} label="Copy threshold address" /> },
-              { key: 'thresholdFiat', label: 'Threshold', render: (r) => String(r.thresholdFiat) },
-              { key: 'note', label: 'Note' },
+              { key: 'thresholdFiat', label: 'Threshold', nowrap: true, render: (r) => String(r.thresholdFiat) },
+              { key: 'note', label: 'Note', className: 'min-w-[16rem]' },
             ]}
           />
         )}
@@ -240,9 +241,9 @@ function ComplianceResults({
             items={items}
             columns={[
               { key: 'address', label: 'Address', render: row => <Identifier value={text(row.address)} label="Copy sanctioned address" /> },
-              { key: 'reason', label: 'Reason' },
-              { key: 'source', label: 'Source' },
-              { key: 'scope', label: 'Scope' },
+              { key: 'reason', label: 'Reason', className: 'min-w-[16rem]' },
+              { key: 'source', label: 'Source', className: 'min-w-[10rem]' },
+              { key: 'scope', label: 'Scope', nowrap: true },
             ]}
           />
         )}
@@ -260,14 +261,16 @@ function ComplianceResults({
                 {
                   key: 'value',
                   label: 'Price',
+                  nowrap: true,
                   render: (r) => `${String(r.value)} ${text(r.currency)}`,
                 },
                 {
                   key: 'providerAsOf',
                   label: 'Provider time',
+                  nowrap: true,
                   render: (r) => instant(r.providerAsOf),
                 },
-                { key: 'fetchedAt', label: 'Fetched', render: (r) => instant(r.fetchedAt) },
+                { key: 'fetchedAt', label: 'Fetched', nowrap: true, render: (r) => instant(r.fetchedAt) },
                 { key: 'sourceId', label: 'Source' },
               ]}
             />
@@ -289,12 +292,13 @@ function ComplianceResults({
               loading={task.busy}
               items={items}
               columns={[
-                { key: 'decisionAt', label: 'Time', render: (r) => instant(r.decisionAt) },
+                { key: 'decisionAt', label: 'Time', nowrap: true, render: (r) => instant(r.decisionAt) },
                 { key: 'transactionHash', label: 'Transaction', render: row => <Identifier value={text(row.transactionHash)} label="Copy transaction hash" /> },
                 { key: 'actorId', label: 'Originator', render: row => <Identifier value={text(row.actorId)} label="Copy originator ID" /> },
                 {
                   key: 'decision',
                   label: 'Decision',
+                  nowrap: true,
                   render: (r) => (
                     <Badge variant={r.decision === 'allowed' ? 'success' : 'destructive'}>
                       {text(r.decision)}
@@ -302,11 +306,11 @@ function ComplianceResults({
                     </Badge>
                   ),
                 },
-                { key: 'coverage', label: 'Coverage' },
-                { key: 'reason', label: 'Reason' },
-                { key: 'amountWei', label: 'Exact amount' },
-                { key: 'currency', label: 'Currency' },
-                { key: 'details', label: 'Evidence', render: r => <Button size="sm" variant="outline" onClick={() => { scope.check(); setEventDetail({ scope, value: r }) }}>View details</Button> },
+                { key: 'coverage', label: 'Coverage', nowrap: true },
+                { key: 'reason', label: 'Reason', className: 'min-w-[18rem]' },
+                { key: 'amountWei', label: 'Exact amount', nowrap: true },
+                { key: 'currency', label: 'Currency', nowrap: true },
+                { key: 'details', label: 'Evidence', nowrap: true, render: r => <Button size="sm" variant="outline" onClick={() => { scope.check(); setEventDetail({ scope, value: r }) }}>View details</Button> },
               ]}
             />
             <Dialog open={eventDetail?.scope === scope} onOpenChange={open => { if (!open) setEventDetail(undefined) }}><DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>Compliance event details</DialogTitle></DialogHeader>{eventDetail?.scope === scope && <ComplianceEventDetails event={eventDetail.value} />}</DialogContent></Dialog>
@@ -320,7 +324,7 @@ function ComplianceResults({
     </div>
   )
 }
-function Identifier({ value, label }: { value: string; label: string }) { return <div className="flex max-w-xs items-center gap-1"><code className="truncate text-xs" title={value}>{value}</code><CopyValue value={value} label={label} /></div> }
+function Identifier({ value, label }: { value: string; label: string }) { return <div className="flex w-56 min-w-56 items-center gap-1"><code className="min-w-0 flex-1 truncate whitespace-nowrap text-xs" title={value}>{value}</code><CopyValue value={value} label={label} /></div> }
 function Settings({ data }: { data: ObjectValue }) {
   const spec = record(data.spec),
     settings = record(spec.settings)
@@ -450,10 +454,11 @@ function TravelRecords({
           { key: 'id', label: 'Record', render: row => <Identifier value={text(row.id)} label="Copy travel-rule record ID" /> },
           { key: 'originatorActorId', label: 'Originator', render: row => <Identifier value={text(row.originatorActorId)} label="Copy originator ID" /> },
           { key: 'beneficiaryAddress', label: 'Beneficiary', render: row => <Identifier value={text(row.beneficiaryAddress)} label="Copy beneficiary address" /> },
-          { key: 'amountWei', label: 'Base units', render: (r) => quantity(r.amountWei) },
+          { key: 'amountWei', label: 'Base units', nowrap: true, render: (r) => quantity(r.amountWei) },
           {
             key: 'amountFiat',
             label: 'Recorded valuation',
+            nowrap: true,
             render: (r) => `${String(r.amountFiat)} ${text(r.currency)}`,
           },
           {
