@@ -3,10 +3,11 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"privacy-proxy/internal/rbac"
 )
 
 // ChainNameAccessLogs is the chain identifier stored in audit_chain_anchor for
@@ -92,23 +93,21 @@ type dbExec interface {
 // audit-of-the-audit events (retention prunes, anchor writes, etc.) are
 // themselves recorded. actor_id is left NULL — there is no human actor for a
 // scheduled prune; resource_type pins the affected table for grep/RBAC
-// reviews. Any error is wrapped; the caller decides whether to fail the
-// surrounding operation or just log.
+// reviews. The row goes through CreateAuditLog so it carries an entry_hash
+// and advances the rbac_audit_log chain; a chain-less INSERT here would trip
+// the integrity verifier (null_entry_hash) on every prune. Any error is
+// wrapped; the caller decides whether to fail the surrounding operation or
+// just log.
 func (d *DB) LogAuditAction(ctx context.Context, action string, details map[string]any) error {
-	var detailsJSON []byte
-	if len(details) > 0 {
-		var err error
-		detailsJSON, err = json.Marshal(details)
-		if err != nil {
-			return fmt.Errorf("marshal audit details: %w", err)
-		}
+	entry := &rbac.AuditLogEntry{
+		ActorExternalID: "system:retention",
+		Action:          action,
+		ResourceType:    "audit_log",
 	}
-	_, err := d.conn.ExecContext(ctx, `
-		INSERT INTO rbac_audit_log
-			(actor_id, actor_external_id, action, resource_type, resource_id, resource_name, old_value, new_value, ip_address)
-		VALUES (NULL, 'system:retention', $1, 'audit_log', NULL, NULL, NULL, $2, NULL)`,
-		action, detailsJSON)
-	if err != nil {
+	if len(details) > 0 {
+		entry.NewValue = details
+	}
+	if err := d.CreateAuditLog(ctx, entry); err != nil {
 		return fmt.Errorf("insert rbac_audit_log: %w", err)
 	}
 	return nil
