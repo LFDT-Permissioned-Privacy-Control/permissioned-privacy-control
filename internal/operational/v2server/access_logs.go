@@ -24,6 +24,6 @@ func (g *runtimeGeneration) mountAccessLogs(p *dataPlane) error {
 	if e != nil {
 		return e
 	}
-	handler.Register(g.handler)
+	handler.Register(g.mux)
 	return nil
 }

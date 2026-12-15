@@ -35,9 +35,10 @@ func TestE1ActualPrivadoSSOHandoff(t *testing.T) {
 		t.Fatal("actual Privado handoff", status, string(raw))
 	}
 	var token ssohttp.TokenResponse
-	if json.Unmarshal(raw, &token) != nil || token.AccessToken != dto.AccessToken {
-		t.Fatal("Privado original JWT changed")
+	if json.Unmarshal(raw, &token) != nil || token.AccessToken == dto.AccessToken {
+		t.Fatal("Privado handoff released the Core token")
 	}
+	requireExplorerToken(t, x.browserFixture, dto, token.AccessToken)
 	if rpc.hits.Load() != before {
 		t.Fatal("current live-token SSO checked IdP/state per request")
 	}
@@ -93,7 +94,8 @@ func TestE1ActualPrivadoSSOHandoff(t *testing.T) {
 	if status != 200 {
 		t.Fatal("fresh Privado session damaged by stale read", status, string(raw))
 	}
-	if json.Unmarshal(raw, &token) != nil || token.AccessToken != fresh.AccessToken {
-		t.Fatal("fresh JWT changed")
+	if json.Unmarshal(raw, &token) != nil || token.AccessToken == fresh.AccessToken {
+		t.Fatal("fresh Privado handoff released the Core token")
 	}
+	requireExplorerToken(t, x.browserFixture, fresh, token.AccessToken)
 }

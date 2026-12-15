@@ -24,6 +24,7 @@ import (
 
 	f "privacy-proxy/internal/brokertest"
 	d "privacy-proxy/internal/disclosuretest"
+	"privacy-proxy/internal/identity"
 )
 
 func e2bApp(t *testing.T, x *browserFixture, build, app string, sso *ssoFixture) (string, func()) {
@@ -45,7 +46,7 @@ func e2bApp(t *testing.T, x *browserFixture, build, app string, sso *ssoFixture)
 			profiles = append(profiles, map[string]string{"id": id, "digest": digest})
 		}
 	}
-	source := map[string]any{"apiVersion": "ops.explorer-sso/v3", "kind": "ExplorerSSO", "appOrigin": app, "opsOrigin": x.origin, "callbackURI": app + "/api/auth/callback", "clientId": "app-a", "clientSecret": map[string]string{"fromEnv": "E2B_CLIENT"}, "issuer": "https://ops.test", "audience": "core", "keys": f.IdentitySource().Issuers[0].Keys, "profiles": profiles, "stateKey": map[string]string{"id": "state", "fromEnv": "E2B_STATE"}, "tokenKey": map[string]string{"id": "token", "fromEnv": "E2B_TOKEN"}, "recoveryEpoch": uuid.NewString(), "limits": map[string]int64{"maxContexts": 200000, "maxCipherBytes": 1 << 30, "maxMetadataBytes": 512 << 20}, "network": map[string]string{"chainId": "1", "genesisHash": "0x" + strings.Repeat("1", 64)}, "retention": map[string]any{"enabled": false, "batchSize": 100, "intervalMillis": 1000}}
+	source := map[string]any{"apiVersion": "ops.explorer-sso/v3", "kind": "ExplorerSSO", "appOrigin": app, "opsOrigin": x.origin, "callbackURI": app + "/api/auth/callback", "clientId": "app-a", "clientSecret": map[string]string{"fromEnv": "E2B_CLIENT"}, "issuer": "https://ops.test", "audience": identity.ExplorerAudience("core"), "keys": f.IdentitySource().Issuers[0].Keys, "profiles": profiles, "stateKey": map[string]string{"id": "state", "fromEnv": "E2B_STATE"}, "tokenKey": map[string]string{"id": "token", "fromEnv": "E2B_TOKEN"}, "recoveryEpoch": uuid.NewString(), "limits": map[string]int64{"maxContexts": 200000, "maxCipherBytes": 1 << 30, "maxMetadataBytes": 512 << 20}, "network": map[string]string{"chainId": "1", "genesisHash": "0x" + strings.Repeat("1", 64)}, "retention": map[string]any{"enabled": false, "batchSize": 100, "intervalMillis": 1000}}
 	raw, _ := json.Marshal(source)
 	sum := sha256.Sum256(raw)
 	if _, e := x.db.owner.Exec(t.Context(), `CREATE ROLE explorer_sso_app LOGIN NOINHERIT PASSWORD 'owned-app-fixture'`); e != nil {

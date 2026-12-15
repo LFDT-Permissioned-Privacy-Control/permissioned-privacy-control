@@ -56,11 +56,29 @@ func NewFactory(snapshot *policybundle.CatalogSnapshot, clock identity.Clock) (*
 	return f, nil
 }
 
+// Build accepts only a Core access token. An Explorer read token is rejected,
+// so every operation that does not explicitly opt in fails closed for it.
 func (f *Factory) Build(rawAccessJWT string) (*View, error) {
 	principal, err := f.verifier.VerifyAccess(rawAccessJWT)
 	if err != nil {
 		return nil, &Error{InvalidAccess}
 	}
+	return f.build(principal)
+}
+
+// BuildAllowingExplorer also accepts an Explorer read token. Only read
+// operations that serve the Explorer call it; View.ExplorerRead reports the
+// token type. The route and method allowlist is enforced before the request
+// reaches these operations.
+func (f *Factory) BuildAllowingExplorer(rawAccessJWT string) (*View, error) {
+	principal, err := f.verifier.VerifyAccessAllowingExplorer(rawAccessJWT)
+	if err != nil {
+		return nil, &Error{InvalidAccess}
+	}
+	return f.build(principal)
+}
+
+func (f *Factory) build(principal *identity.RequestPrincipal) (*View, error) {
 	view := &View{factory: f, principal: principal, orgs: map[string]*OrgView{}}
 	for _, org := range f.snapshot.Organizations() {
 		ids := principal.Groups(org.ID)

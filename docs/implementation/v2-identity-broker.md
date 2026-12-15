@@ -55,8 +55,11 @@ provisioner generates a new signing key and source files.
 The compact access token can be up to 20 KiB. Proxies that forward bearer
 requests must support a single Authorization header of that size plus its
 prefix. Allow at least 32 KiB for the full request headers, including other
-headers. Explorer stores the bearer server-side and sends opaque cookies to the
-browser.
+headers. Explorer stores its bearer server-side and sends opaque cookies to the
+browser. That bearer is the read-only Explorer token from the SSO handoff, so
+Explorer's source names the Explorer audience (`<core audience>#explorer-read`),
+not the Core audience; see
+[Explorer read token](v2-enterprise-sso-runtime.md#explorer-read-token).
 
 ## Provider evidence and freshness
 

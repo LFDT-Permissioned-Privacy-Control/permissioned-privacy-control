@@ -1,5 +1,6 @@
 // Package ssopolicy compiles exact immutable first-party client configuration.
-// A Client configures a handoff; it is neither a principal nor a scoped token.
+// A Client configures a handoff; it is not a principal. The handoff returns a
+// read-only Explorer token, never the user's Core token.
 package ssopolicy
 
 import (
@@ -27,6 +28,10 @@ const APIVersion = "ops.sso.clients/v1"
 const Kind = "SSOClients"
 const GroupEligibility = "any-listed-group"
 const ProfileEligibility = "any-human-in-allowed-profiles"
+
+// ExplorerReadTrust is the only trust mode: the client receives the Explorer
+// read-only token for the signed-in actor, with the original expiry.
+const ExplorerReadTrust = "first-party-explorer-read"
 
 var ErrInvalid = errors.New("invalid SSO client configuration")
 
@@ -143,7 +148,7 @@ func Compile(raw []byte, identities *identity.Catalog, refs References) (*Catalo
 	c := &Catalog{index: map[string]int{}, identityDigest: identities.Digest()}
 	prev := ""
 	for i, x := range s.Clients {
-		if len(x.ID) > 128 || !name.MatchString(x.ID) || x.ID <= prev || x.Authentication != "client_secret_basic" || x.TrustMode != "first-party-full-core-bearer" || len(x.Secret.FromEnv) > 128 || !env.MatchString(x.Secret.FromEnv) || len(x.DisplayName) < 1 || len(x.DisplayName) > 128 || !utf8.ValidString(x.DisplayName) {
+		if len(x.ID) > 128 || !name.MatchString(x.ID) || x.ID <= prev || x.Authentication != "client_secret_basic" || x.TrustMode != ExplorerReadTrust || len(x.Secret.FromEnv) > 128 || !env.MatchString(x.Secret.FromEnv) || len(x.DisplayName) < 1 || len(x.DisplayName) > 128 || !utf8.ValidString(x.DisplayName) {
 			return nil, ErrInvalid
 		}
 		for _, r := range x.DisplayName {

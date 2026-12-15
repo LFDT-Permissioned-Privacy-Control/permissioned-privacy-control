@@ -171,6 +171,23 @@ func NewMetadata(c MetadataConfig) (*MetadataEngine, error) {
 type MetadataAssertion struct {
 	kind  uint8
 	token string
+	// page marks a fixed-method read made by an Explorer page operation in
+	// this package. Only that path may serve methods outside the shared
+	// Explorer RPC list to an Explorer read token; callers cannot set it.
+	page bool
+}
+
+func (a MetadataAssertion) explorerPage() MetadataAssertion {
+	a.page = true
+	return a
+}
+
+// explorerMethodAllowed limits an Explorer read token on the RPC route to the
+// shared Explorer method list, compared byte for byte. A Core token and an
+// Explorer page operation, which selects its own fixed method, are not
+// restricted here.
+func explorerMethodAllowed(view *runtimepolicy.View, requested string, page bool) bool {
+	return view == nil || !view.ExplorerRead() || page || rpcmethoddata.ExplorerMethod(requested)
 }
 
 func MetadataAuthorization(values []string) MetadataAssertion {
@@ -259,11 +276,16 @@ func (e *MetadataEngine) QueryObserved(ctx context.Context, assertion MetadataAs
 		if assertion.kind != 2 {
 			return r.fail(UnauthenticatedCompletion, -32001, activityreasondata.AuthRequired)
 		}
-		view, err := e.factory.Build(assertion.token)
+		// Chain metadata reads accept the Explorer read token; the HTTP
+		// route gate limits which methods it may call.
+		view, err := e.factory.BuildAllowingExplorer(assertion.token)
 		if err != nil {
 			return r.fail(UnauthenticatedCompletion, -32001, activityreasondata.AuthRequired)
 		}
 		r.view, r.metadata.ActorID = view, view.ActorID()
+		if !explorerMethodAllowed(view, env.Method(), assertion.page) {
+			return r.fail(DeniedCompletion, -32001, activityreasondata.AccessDenied)
+		}
 		if !declaration.orgFree {
 			org := selectedOrg
 			if org == "" {

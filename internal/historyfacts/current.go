@@ -144,7 +144,8 @@ func (f *Factory) begin(ctx context.Context, rawJWT, selectedOrg, method string,
 	if err != nil {
 		return nil, err
 	}
-	view, err := f.views.Build(rawJWT)
+	// History reads (RPC and Explorer pages) accept the Explorer read token.
+	view, err := f.views.BuildAllowingExplorer(rawJWT)
 	if err != nil {
 		return nil, ErrUnavailable
 	}

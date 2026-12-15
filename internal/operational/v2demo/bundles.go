@@ -28,6 +28,10 @@ const ContractABI = `[{"type":"function","name":"value","inputs":[],"outputs":[{
 // CommonPrivadoProfile is the one approved request template for all demo holders.
 const CommonPrivadoProfile = "demo-privado"
 
+// coreAudience is the demo issuer's Core token audience. The Explorer's
+// SSO source names the matching Explorer read audience.
+const coreAudience = "core"
+
 type Persona struct {
 	ID        string `json:"id"`
 	HolderDID string `json:"holderDid"`
@@ -101,7 +105,7 @@ func baseIdentitySource(s State, m WalletMetadata) (identity.SourceCatalog, erro
 	}
 	public, _ := mldsa65.NewKeyFromSeed((*[mldsa65.SeedSize]byte)(raw))
 	clear(raw)
-	source := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "demo-ops", Issuer: s.OPSOrigin(), Audience: "core", Keys: []identity.PublicKey{{Kid: "demo-access", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(public.Bytes())}}, AllowedProfiles: []string{}}}, Profiles: []identity.Profile{}, Mappings: []identity.Mapping{}}
+	source := identity.SourceCatalog{APIVersion: identity.APIVersion, Kind: identity.CatalogKind, Issuers: []identity.Issuer{{ID: "demo-ops", Issuer: s.OPSOrigin(), Audience: coreAudience, Keys: []identity.PublicKey{{Kid: "demo-access", Alg: identity.AccessAlgorithm, Kty: identity.AccessKeyType, Pub: base64.RawURLEncoding.EncodeToString(public.Bytes())}}, AllowedProfiles: []string{}}}, Profiles: []identity.Profile{}, Mappings: []identity.Mapping{}}
 	// Every holder receives the same request template. Optional proofs grant
 	// only their independently verified positive facts. Omitting all role proofs
 	// still requires holder authentication and grants no mapped group.

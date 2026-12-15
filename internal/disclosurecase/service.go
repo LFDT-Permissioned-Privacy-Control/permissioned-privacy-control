@@ -88,6 +88,17 @@ func (s *Service) view(token string) (*runtimepolicy.View, error) {
 	}
 	return v, nil
 }
+
+// readView also accepts the Explorer read token. Listing, detail, audit and
+// protected reads use it with unchanged authorization; creating and revoking
+// a case require the Core token.
+func (s *Service) readView(token string) (*runtimepolicy.View, error) {
+	v, err := s.factory.BuildAllowingExplorer(token)
+	if err != nil {
+		return nil, ErrUnauthorized
+	}
+	return v, nil
+}
 func (s *Service) admin(v *runtimepolicy.View, org string) bool {
 	o, ok := v.Org(org)
 	return ok && o.IsOrgAdmin()
@@ -250,7 +261,7 @@ func (s *Service) Create(ctx context.Context, token string, req CreateRequest) (
 func (s *Service) Get(ctx context.Context, token, id string) (*Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	v, err := s.view(token)
+	v, err := s.readView(token)
 	if err != nil {
 		return nil, err
 	}

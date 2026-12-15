@@ -231,6 +231,11 @@ func (e *HistoryEngine) QueryObserved(ctx context.Context, assertion MetadataAss
 		}
 		r.current = current
 		r.metadata.ActorID, r.metadata.OrganizationID = current.OriginalView().ActorID(), current.Organization()
+		// The Explorer read token may use only the shared Explorer method list
+		// here; Explorer pages read history through their own operations.
+		if !explorerMethodAllowed(current.OriginalView(), env.Method(), false) {
+			return r.fail(DeniedCompletion, -32001, activityreasondata.AccessDenied)
+		}
 		client = e.clients[HistoryBindingKey{current.Organization(), current.CredentialRef()}]
 		if client == nil {
 			return r.fail(UnavailableCompletion, -32002)

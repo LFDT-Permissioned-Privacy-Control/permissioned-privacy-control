@@ -60,6 +60,14 @@ type Service struct {
 }
 
 var ErrInvalid = errors.New("invalid audited RPC service")
+
+// ServeMux patterns for the handlers this package provides. The composition
+// mounts them; the Explorer route allowlist refers to the same values.
+const (
+	ExplorerPattern     = "/api/v2/explorer/"
+	OrganizationPattern = "POST /rpc/{org_id}"
+)
+
 var labels = []string{"eth_call", "eth_sendRawTransaction", "rpc.invalid_request", "rpc.invalid_transport"}
 
 func newNativeService(c Config) (*Service, error) {

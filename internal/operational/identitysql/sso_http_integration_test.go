@@ -30,6 +30,7 @@ import (
 	"privacy-proxy/internal/policyprofiles"
 	"privacy-proxy/internal/ssopolicy"
 	m "privacy-proxy/internal/ssotransaction"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -211,7 +212,7 @@ func attachSSOAt(t *testing.T, x *browserFixture, trust []string, profileMode bo
 	}
 	source := ssopolicy.Source{APIVersion: ssopolicy.APIVersion, Kind: ssopolicy.Kind, Clients: []ssopolicy.ClientSource{}}
 	for _, row := range []struct{ id, ref string }{{"app-a", "SSO_APP_A"}, {"app-b", "SSO_APP_B"}} {
-		client := ssopolicy.ClientSource{ID: row.id, DisplayName: "App " + row.id, Authentication: "client_secret_basic", Secret: ssopolicy.SecretRef{FromEnv: row.ref}, TrustMode: "first-party-full-core-bearer", TrustedOrganizationIDs: trust, EligibleGroups: []ssopolicy.GroupRef{{OrganizationID: d.Org, GroupID: d.AuditorGroup}}, Eligibility: ssopolicy.GroupEligibility, AllowedProfiles: []string{f.HumanProfile, f.PrivadoRoleProfile}, RedirectURIs: []string{callback}}
+		client := ssopolicy.ClientSource{ID: row.id, DisplayName: "App " + row.id, Authentication: "client_secret_basic", Secret: ssopolicy.SecretRef{FromEnv: row.ref}, TrustMode: ssopolicy.ExplorerReadTrust, TrustedOrganizationIDs: trust, EligibleGroups: []ssopolicy.GroupRef{{OrganizationID: d.Org, GroupID: d.AuditorGroup}}, Eligibility: ssopolicy.GroupEligibility, AllowedProfiles: []string{f.HumanProfile, f.PrivadoRoleProfile}, RedirectURIs: []string{callback}}
 		if profileMode {
 			client.Eligibility = ssopolicy.ProfileEligibility
 			client.EligibleGroups = []ssopolicy.GroupRef{}
@@ -309,16 +310,22 @@ func TestE1ActualSSOAzureHTTP(t *testing.T) {
 	dto := x.complete(t, x.client, x.start(t, x.client))
 	x.db.entra.Clock.Add(17) // Handoff must retain the original age, never reset to300s.
 	before := x.db.entra.Grants.Load()
-	t.Run("original JWT two replicas known commit and one use", func(t *testing.T) {
+	var explorerTokens []string
+	t.Run("Explorer read token two replicas known commit and one use", func(t *testing.T) {
 		code, pkce, id := s.ready(t, dto)
 		status, raw := s.exchange(t, "app-a", code, pkce, nil)
 		if status != 200 {
 			t.Fatal(status, string(raw))
 		}
 		var response ssohttp.TokenResponse
-		if json.Unmarshal(raw, &response) != nil || response.AccessToken != dto.AccessToken || response.ExpiresIn != dto.ExpiresAt-x.db.clock().Unix() || bytes.Contains(raw, []byte("refresh_token")) {
-			t.Fatal("original token/lifetime changed")
+		if json.Unmarshal(raw, &response) != nil || response.AccessToken == "" || response.ExpiresIn != dto.ExpiresAt-x.db.clock().Unix() || bytes.Contains(raw, []byte("refresh_token")) {
+			t.Fatal("token lifetime changed")
 		}
+		if response.AccessToken == dto.AccessToken || bytes.Contains(raw, []byte(dto.AccessToken)) {
+			t.Fatal("handoff released the user's Core token")
+		}
+		explorerTokens = append(explorerTokens, response.AccessToken)
+		requireExplorerToken(t, x, dto, response.AccessToken)
 		var phase int
 		var cipherGone bool
 		if e := x.db.owner.QueryRow(t.Context(), `SELECT phase,context_ciphertext IS NULL AND grant_ciphertext IS NULL FROM ops_sso_v1.transactions WHERE id=$1::uuid`, id).Scan(&phase, &cipherGone); e != nil || phase != 3 || !cipherGone {
@@ -386,10 +393,59 @@ func TestE1ActualSSOAzureHTTP(t *testing.T) {
 	if x.db.entra.Grants.Load() != before {
 		t.Fatal("SSO unexpectedly requested provider refresh")
 	}
-	for _, secret := range []string{dto.AccessToken, s.secretA, s.secretB, "state+%&"} {
+	t.Run("Explorer read token cannot start another handoff", func(t *testing.T) {
+		if len(explorerTokens) == 0 {
+			t.Fatal("no Explorer token issued")
+		}
+		id, _ := s.start(t, "app-a", "again")
+		scoped := dto
+		scoped.AccessToken = explorerTokens[0]
+		if status, body := s.complete(t, id, scoped); status != 403 {
+			t.Fatal("Explorer token completed a handoff", status, body)
+		}
+		if status, _ := s.complete(t, id, dto); status != 200 {
+			t.Fatal("rejected Explorer attempt consumed the flow", status)
+		}
+	})
+	for _, secret := range append([]string{dto.AccessToken, s.secretA, s.secretB, "state+%&"}, explorerTokens...) {
 		if strings.Contains(s.logs.text(), secret) {
 			t.Fatal("credential/state in logs")
 		}
+	}
+}
+
+// requireExplorerToken checks the handoff token against the Core identity
+// catalog: Core verification rejects it, and Explorer-aware verification
+// yields the same actor, facts, profile and expiry as the user's token.
+func requireExplorerToken(t *testing.T, x *browserFixture, dto identityhttp.AccessDTO, token string) {
+	t.Helper()
+	ids, _ := x.db.snapshot.Identity()
+	v, e := identity.NewVerifier(ids, x.db.clock)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if p, e := v.VerifyAccess(token); e == nil || p != nil {
+		t.Fatal("Explorer token accepted as a Core token")
+	}
+	original, e := v.VerifyAccess(dto.AccessToken)
+	if e != nil {
+		t.Fatal(e)
+	}
+	p, e := v.VerifyAccessAllowingExplorer(token)
+	if e != nil || !p.ExplorerRead() || p.ActorID() != original.ActorID() || p.Kind() != original.Kind() || !p.ExpiresAt().Equal(original.ExpiresAt()) || !slices.Equal(p.Facts(), original.Facts()) {
+		t.Fatal("Explorer token changed actor, facts or expiry", e)
+	}
+	profile, digest := p.SourceProfile()
+	wantProfile, wantDigest := original.SourceProfile()
+	if profile != wantProfile || digest != wantDigest {
+		t.Fatal("Explorer token changed source profile")
+	}
+	payload, e := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
+	var claims struct {
+		Audience string `json:"aud"`
+	}
+	if e != nil || json.Unmarshal(payload, &claims) != nil || claims.Audience != identity.ExplorerAudience("core") {
+		t.Fatal("Explorer token audience", claims.Audience)
 	}
 }
 func TestE1CurrentSessionReadNeverRevokesStaleHandle(t *testing.T) {

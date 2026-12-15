@@ -196,7 +196,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid_access")
 		return
 	}
-	view, err := h.factory.Build(token)
+	// Own self is an Explorer read; the method catalog requires a Core token.
+	build := h.factory.Build
+	if r.URL.Path == Path {
+		build = h.factory.BuildAllowingExplorer
+	}
+	view, err := build(token)
 	if err != nil {
 		fail(w, 401, "invalid_access")
 		return

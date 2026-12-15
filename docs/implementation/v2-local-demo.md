@@ -388,23 +388,14 @@ separate environment check.
 
 ## 5. Open a disclosure without customer approval
 
-The walkthrough opens one case. To create another in **Explorer**, sign in as Admin, choose
-**Disclosures**, expand **Open a disclosure case**, and enter:
+The walkthrough opens one case. Explorer lists cases and reads their data but
+cannot create or revoke one, because it holds a read-only token. Create another
+case in **OPS Admin → Disclosure** as described below: rule `demo-auditor`,
+Deployer's actor ID (printed by `make demo-v2-info`) as the target, Transactions
+and Events, full detail, and an interval containing the sample transaction.
 
-| Field | Value |
-| --- | --- |
-| Approved rule ID | `demo-auditor` |
-| Client actor IDs | Deployer actor ID printed by `make demo-v2-info` |
-| Wallet address limit | Leave empty |
-| Case reference | `DEMO-001`, or another unique reference |
-| Purpose | `Review the demo contract transaction` |
-| Legal basis | `Isolated test scenario` |
-| From / Through | Local-time interval containing the sample transaction; set Through just after it |
-| Case expires in minutes | `15` |
-| Data | Transactions and Events |
-| Detail level | Full |
-
-Choose **Open case**, **Transactions**, then a row's **Details** link. Return to
+In **Explorer**, sign in as Admin, choose **Disclosures** and open the case.
+Choose **Transactions**, then a row's **Details** link. Return to
 the case and choose **Events** for the contract log cards. Topics and data are
 shown directly; **Transaction details** expands the hashes. **Continue** can advance through a page containing
 no eligible logs. **Download this page** saves only that page. These are events

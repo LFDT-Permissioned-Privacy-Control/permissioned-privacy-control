@@ -557,7 +557,18 @@ func (h *Handler) token(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_grant")
 		return
 	}
-	response, e := body(TokenResponse{grant.AccessToken, "Bearer", remaining}, 24<<10)
+	// The application receives the Explorer read-only token for the same
+	// actor and expiry; the user's Core token never leaves OPS.
+	scoped, scopedExpiry, e := h.broker.MintExplorerAccess(grant.AccessToken)
+	if e != nil {
+		unavailable(w, e)
+		return
+	}
+	if !scopedExpiry.Equal(v.ExpiresAt()) {
+		unavailable(w, b.ErrUnauthorized)
+		return
+	}
+	response, e := body(TokenResponse{scoped, "Bearer", remaining}, 24<<10)
 	if e != nil {
 		unavailable(w, e)
 		return

@@ -128,6 +128,13 @@ share eight concurrent requests, with up to four per TCP peer. If a reverse
 proxy connects on behalf of all clients, those clients share that peer's
 four slots. The server uses the socket address for this check.
 
+Every request passes through the Explorer token gate before routing. A request
+whose bearer names the Explorer read audience reaches only the Explorer's read
+routes and read-only RPC methods; every other route, including routes added
+later, answers 403 `explorer_token_not_permitted`. Requests with Core tokens are
+unchanged. The route list is in
+[Explorer read token](v2-enterprise-sso-runtime.md#explorer-read-token).
+
 ## Operational storage and workers
 
 Initialize stores using their offline administration commands and distinct

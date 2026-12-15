@@ -20,14 +20,14 @@ func (g *runtimeGeneration) mountRPC(p *dataPlane) error {
 	if e != nil {
 		return e
 	}
-	g.handler.Handle("/api/v2/explorer/", explorer)
+	g.mux.Handle(rpcactivity.ExplorerPattern, explorer)
 
 	selected, e := service.Handler("")
 	if e != nil {
 		return e
 	}
-	g.handler.Handle("POST /{$}", selected)
-	g.handler.Handle("POST /rpc", selected)
+	g.mux.Handle("POST /{$}", selected)
+	g.mux.Handle("POST /rpc", selected)
 	organizations := map[string]http.Handler{}
 	for _, org := range g.core.Organizations() {
 		h, e := service.Handler(org.ID)
@@ -36,7 +36,7 @@ func (g *runtimeGeneration) mountRPC(p *dataPlane) error {
 		}
 		organizations[org.ID] = h
 	}
-	g.handler.HandleFunc("POST /rpc/{org_id}", func(w http.ResponseWriter, r *http.Request) {
+	g.mux.HandleFunc(rpcactivity.OrganizationPattern, func(w http.ResponseWriter, r *http.Request) {
 		h := organizations[r.PathValue("org_id")]
 		if h == nil {
 			w.Header().Set("Cache-Control", "no-store")

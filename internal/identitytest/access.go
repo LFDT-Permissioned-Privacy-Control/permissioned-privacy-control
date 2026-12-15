@@ -2,7 +2,11 @@
 package identitytest
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
@@ -30,4 +34,25 @@ func Token(claims jwt.Claims, kid string, private *mldsa65.PrivateKey) (string, 
 		return "", err
 	}
 	return encoded + "." + base64.RawURLEncoding.EncodeToString(signature[:]), nil
+}
+
+// WithAudience re-signs a test token with a different audience claim, for
+// example the Explorer read audience. All other claims are kept.
+func WithAudience(compact, audience, kid string, private *mldsa65.PrivateKey) (string, error) {
+	parts := strings.Split(compact, ".")
+	if len(parts) != 3 {
+		return "", errors.New("not a compact token")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", err
+	}
+	claims := jwt.MapClaims{}
+	d := json.NewDecoder(bytes.NewReader(payload))
+	d.UseNumber()
+	if err = d.Decode(&claims); err != nil {
+		return "", err
+	}
+	claims["aud"] = audience
+	return Token(claims, kid, private)
 }

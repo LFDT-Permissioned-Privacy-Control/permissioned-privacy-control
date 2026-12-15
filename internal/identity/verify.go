@@ -44,7 +44,20 @@ func decodeSegment(segment string, limit int) ([]byte, error) {
 
 // VerifyAccess never uses token data to select an algorithm, remote endpoint or
 // permission source. Unverified issuer/kid are exact immutable key lookups.
+// It accepts only the issuer's Core audience, so an Explorer read token is
+// rejected by every consumer that has not explicitly opted in.
 func (v *Verifier) VerifyAccess(compact string) (*RequestPrincipal, error) {
+	return v.verify(compact, false, nil)
+}
+
+// VerifyAccessAllowingExplorer also accepts an Explorer read token from the
+// same issuer. Only the read operations the Explorer may call use it; the
+// returned principal reports which audience was verified.
+func (v *Verifier) VerifyAccessAllowingExplorer(compact string) (*RequestPrincipal, error) {
+	return v.verify(compact, true, nil)
+}
+
+func (v *Verifier) verify(compact string, allowExplorer bool, verified *accessClaims) (*RequestPrincipal, error) {
 	l := v.catalog.limits
 	if len(compact) > l.MaxCompactAccessBytes || strings.Count(compact, ".") != 2 {
 		return nil, invalid("format", "token")
@@ -90,7 +103,15 @@ func (v *Verifier) VerifyAccess(compact string) (*RequestPrincipal, error) {
 		return nil, invalid("claims", "token")
 	}
 	trust, ok := v.catalog.issuers[claims.Issuer]
-	if !ok || claims.Audience != trust.audience || !trust.profiles[claims.SourceProfile] {
+	if !ok || !trust.profiles[claims.SourceProfile] {
+		return nil, invalid("trust", "token")
+	}
+	explorer := false
+	switch {
+	case claims.Audience == trust.audience:
+	case allowExplorer && claims.Audience == ExplorerAudience(trust.audience):
+		explorer = true
+	default:
 		return nil, invalid("trust", "token")
 	}
 	key, ok := trust.keys[header.Kid]
@@ -124,7 +145,10 @@ func (v *Verifier) VerifyAccess(compact string) (*RequestPrincipal, error) {
 	if !mldsa65.Verify(key, []byte(headerPart+"."+payloadPart), nil, signature) {
 		return nil, invalid("signature", "token")
 	}
-	return &RequestPrincipal{actor: actor, kind: claims.PrincipalKind, expires: time.Unix(claims.Expires, 0), facts: claims.Facts, profile: claims.SourceProfile, catalog: v.catalog}, nil
+	if verified != nil {
+		*verified = claims
+	}
+	return &RequestPrincipal{actor: actor, kind: claims.PrincipalKind, expires: time.Unix(claims.Expires, 0), facts: claims.Facts, profile: claims.SourceProfile, explorer: explorer, catalog: v.catalog}, nil
 }
 
 func claimBounds(object map[string]any, l Limits) error {
@@ -142,7 +166,7 @@ func claimBounds(object map[string]any, l Limits) error {
 			return invalid("limit", "facts.value")
 		}
 	}
-	for field, max := range map[string]int{"source_subject": l.MaxSourceSubjectBytes, "source_profile": l.MaxProfileIDBytes, "jti": 128, "iss": l.MaxURLBytes, "aud": 256, "identity_authority": l.MaxURLBytes} {
+	for field, max := range map[string]int{"source_subject": l.MaxSourceSubjectBytes, "source_profile": l.MaxProfileIDBytes, "jti": 128, "iss": l.MaxURLBytes, "aud": MaxAudienceBytes, "identity_authority": l.MaxURLBytes} {
 		s, ok := object[field].(string)
 		if !ok || !text(s, max) {
 			return invalid("limit", "claims")

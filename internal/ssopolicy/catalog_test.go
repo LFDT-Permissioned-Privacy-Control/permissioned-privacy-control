@@ -35,7 +35,7 @@ func identities(t *testing.T) *identity.Catalog {
 	return c
 }
 func source() Source {
-	return Source{APIVersion, Kind, []ClientSource{{ID: "explorer", DisplayName: "Bank Explorer", Authentication: "client_secret_basic", Secret: SecretRef{"EXPLORER_SECRET"}, TrustMode: "first-party-full-core-bearer", TrustedOrganizationIDs: []string{org}, EligibleGroups: []GroupRef{{org, group}}, Eligibility: GroupEligibility, AllowedProfiles: []string{"azure", "did"}, RedirectURIs: []string{"https://explorer.test/api/auth/callback"}}}}
+	return Source{APIVersion, Kind, []ClientSource{{ID: "explorer", DisplayName: "Bank Explorer", Authentication: "client_secret_basic", Secret: SecretRef{"EXPLORER_SECRET"}, TrustMode: ExplorerReadTrust, TrustedOrganizationIDs: []string{org}, EligibleGroups: []GroupRef{{org, group}}, Eligibility: GroupEligibility, AllowedProfiles: []string{"azure", "did"}, RedirectURIs: []string{"https://explorer.test/api/auth/callback"}}}}
 }
 func raw(v any) []byte {
 	b, e := json.Marshal(v)
@@ -81,7 +81,7 @@ func TestExactCatalogAndOwnership(t *testing.T) {
 }
 func TestClosedCatalogNegatives(t *testing.T) {
 	id := identities(t)
-	for name, edit := range map[string]func(*ClientSource){"trust default": func(c *ClientSource) { c.TrustMode = "" }, "ALL invented": func(c *ClientSource) { c.Eligibility = "all-listed-groups" }, "profile mixed groups": func(c *ClientSource) { c.Eligibility = ProfileEligibility }, "group empty": func(c *ClientSource) { c.EligibleGroups = []GroupRef{} }, "crossorg": func(c *ClientSource) { c.TrustedOrganizationIDs = []string{} }, "service": func(c *ClientSource) { c.AllowedProfiles = []string{"service"} }, "unknown": func(c *ClientSource) { c.AllowedProfiles = []string{"unknown"} }, "duplicate": func(c *ClientSource) { c.AllowedProfiles = []string{"azure", "azure"} }, "secret literal": func(c *ClientSource) { c.Secret.FromEnv = "not a ref" }, "long display": func(c *ClientSource) { c.DisplayName = strings.Repeat("x", 129) }, "control": func(c *ClientSource) { c.DisplayName = "a\nb" }} {
+	for name, edit := range map[string]func(*ClientSource){"trust default": func(c *ClientSource) { c.TrustMode = "" }, "full bearer retired": func(c *ClientSource) { c.TrustMode = "first-party-full-core-bearer" }, "trust case": func(c *ClientSource) { c.TrustMode = "First-Party-Explorer-Read" }, "ALL invented": func(c *ClientSource) { c.Eligibility = "all-listed-groups" }, "profile mixed groups": func(c *ClientSource) { c.Eligibility = ProfileEligibility }, "group empty": func(c *ClientSource) { c.EligibleGroups = []GroupRef{} }, "crossorg": func(c *ClientSource) { c.TrustedOrganizationIDs = []string{} }, "service": func(c *ClientSource) { c.AllowedProfiles = []string{"service"} }, "unknown": func(c *ClientSource) { c.AllowedProfiles = []string{"unknown"} }, "duplicate": func(c *ClientSource) { c.AllowedProfiles = []string{"azure", "azure"} }, "secret literal": func(c *ClientSource) { c.Secret.FromEnv = "not a ref" }, "long display": func(c *ClientSource) { c.DisplayName = strings.Repeat("x", 129) }, "control": func(c *ClientSource) { c.DisplayName = "a\nb" }} {
 		t.Run(name, func(t *testing.T) {
 			s := source()
 			edit(&s.Clients[0])

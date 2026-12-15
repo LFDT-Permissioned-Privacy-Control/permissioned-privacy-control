@@ -171,11 +171,11 @@ func (g *runtimeGeneration) mountProtected(ctx context.Context, p *dataPlane, wb
 	if e != nil {
 		return e
 	}
-	handler.Register(g.handler)
+	handler.Register(g.mux)
 	financial, e := compliancehttp.New(p.financial)
 	if e != nil {
 		return e
 	}
-	financial.Register(g.handler)
+	financial.Register(g.mux)
 	return nil
 }

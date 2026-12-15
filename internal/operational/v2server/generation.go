@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"privacy-proxy/internal/explorerscope"
 	"privacy-proxy/internal/operational/configurationviewer"
 	"privacy-proxy/internal/operational/ssohttp"
 	"privacy-proxy/internal/policybundle"
@@ -19,9 +20,12 @@ import (
 
 // runtimeGeneration owns the immutable Core snapshot and all handlers and
 // engines that refer to it. Its resources are closed after its last request.
+// Routes are registered on mux; every request is served through handler, the
+// Explorer token gate over mux.
 type runtimeGeneration struct {
 	core             *policybundle.CatalogSnapshot
-	handler          *http.ServeMux
+	mux              *http.ServeMux
+	handler          http.Handler
 	config           Config
 	cursorEpoch      [32]byte
 	data             *dataPlane
@@ -40,7 +44,7 @@ func (g *runtimeGeneration) release() {
 }
 
 func (s *Server) buildGeneration(ctx context.Context, c Config, core *policybundle.CatalogSnapshot, cursorEpoch [32]byte) (*runtimeGeneration, error) {
-	g := &runtimeGeneration{core: core, handler: http.NewServeMux(), config: c, cursorEpoch: cursorEpoch, readyChecks: append([]func(context.Context) error(nil), s.readyChecks...)}
+	g := &runtimeGeneration{core: core, mux: http.NewServeMux(), config: c, cursorEpoch: cursorEpoch, readyChecks: append([]func(context.Context) error(nil), s.readyChecks...)}
 	fail := func(stage string) (*runtimeGeneration, error) {
 		g.release()
 		return nil, fmt.Errorf("%s generation assembly failed", stage)
@@ -50,18 +54,18 @@ func (s *Server) buildGeneration(ctx context.Context, c Config, core *policybund
 	if !ok {
 		return fail("Core identity")
 	}
-	r.browser.Register(g.handler)
-	r.web.Register(g.handler)
+	r.browser.Register(g.mux)
+	r.web.Register(g.mux)
 	viewer, e := configurationviewer.New(configurationviewer.Config{Settings: c.ConfigurationViewer, Snapshot: core, Origin: r.origin, Clock: time.Now})
 	if e != nil {
 		return fail("configuration viewer settings")
 	}
-	viewer.Register(g.handler)
+	viewer.Register(g.mux)
 	self, e := selfhttp.New(selfhttp.Config{Snapshot: core, Origin: r.origin, Clock: time.Now})
 	if e != nil {
 		return fail("self HTTP")
 	}
-	self.Register(g.handler)
+	self.Register(g.mux)
 	wallet, e := walletops.New(walletops.Config{Snapshot: core, Clock: time.Now, Binding: r.walletBinding, State: r.walletState, Store: r.walletStore})
 	if e != nil {
 		return fail("wallet")
@@ -70,7 +74,7 @@ func (s *Server) buildGeneration(ctx context.Context, c Config, core *policybund
 	if e != nil {
 		return fail("wallet HTTP")
 	}
-	walletHTTP.RegisterLinks(g.handler)
+	walletHTTP.RegisterLinks(g.mux)
 	clientBytes, e := readPinned(c.SSO.Clients, 256<<10)
 	if e != nil {
 		return fail("SSO clients")
@@ -116,7 +120,7 @@ func (s *Server) buildGeneration(ctx context.Context, c Config, core *policybund
 	if e != nil {
 		return fail("SSO HTTP")
 	}
-	sso.Register(g.handler)
+	sso.Register(g.mux)
 	g.data, e = g.buildData(r.data, r.walletBinding, r.walletState)
 	if e != nil {
 		return fail("data plane")
@@ -146,10 +150,26 @@ func (s *Server) buildGeneration(ctx context.Context, c Config, core *policybund
 	if e != nil {
 		return fail("diagnostics HTTP")
 	}
-	diagnosticsHTTP.Register(g.handler)
-	g.handler.HandleFunc("GET /health/ready", g.ready.handler)
-	g.handler.HandleFunc("GET /health/live", live)
+	diagnosticsHTTP.Register(g.mux)
+	g.mux.HandleFunc("GET /health/ready", g.ready.handler)
+	g.mux.HandleFunc("GET /health/live", live)
+	if e = g.sealRoutes(time.Now); e != nil {
+		return fail("Explorer token gate")
+	}
 	return g, nil
+}
+
+// sealRoutes puts the Explorer token gate in front of the finished route
+// table. The Explorer read token reaches only its allowlisted read routes;
+// the gate wraps the whole table, so routes added later refuse it. Both the
+// fixed and the reloadable server serve g.handler, never g.mux.
+func (g *runtimeGeneration) sealRoutes(clock func() time.Time) error {
+	gate, e := explorerscope.New(explorerscope.Config{Mux: g.mux, Snapshot: g.core, Clock: clock, Log: slog.Default()})
+	if e != nil {
+		return e
+	}
+	g.handler = gate
+	return nil
 }
 
 func live(w http.ResponseWriter, _ *http.Request) {

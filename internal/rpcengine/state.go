@@ -346,12 +346,17 @@ func (e *StateEngine) QueryObserved(ctx context.Context, assertion MetadataAsser
 		if assertion.kind != 2 {
 			return r.fail(UnauthenticatedCompletion, -32001, activityreasondata.AuthRequired)
 		}
-		view, err := e.factory.Build(assertion.token)
+		// Account state reads accept the Explorer read token; the HTTP route
+		// gate limits which methods it may call.
+		view, err := e.factory.BuildAllowingExplorer(assertion.token)
 		if err != nil {
 			return r.fail(UnauthenticatedCompletion, -32001, activityreasondata.AuthRequired)
 		}
 		r.view = view
 		r.metadata.ActorID = view.ActorID()
+		if !explorerMethodAllowed(view, env.Method(), assertion.page) {
+			return r.fail(DeniedCompletion, -32001, activityreasondata.AccessDenied)
+		}
 		ids := view.OrgIDs()
 		if len(ids) == 0 {
 			return r.fail(DeniedCompletion, -32001, activityreasondata.AccessDenied)

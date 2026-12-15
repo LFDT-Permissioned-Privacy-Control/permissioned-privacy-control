@@ -73,6 +73,17 @@ func (s *Service) view(token string) (*runtimepolicy.View, error) {
 	}
 	return v, nil
 }
+
+// readView also accepts the Explorer read token. Only listing the caller's
+// own wallets uses it; linking, unlinking and ENS refresh require the Core
+// token, so the Explorer cannot change the account's wallets.
+func (s *Service) readView(token string) (*runtimepolicy.View, error) {
+	v, err := s.factory.BuildAllowingExplorer(token)
+	if err != nil {
+		return nil, ErrUnauthorized
+	}
+	return v, nil
+}
 func live(v *runtimepolicy.View) error {
 	if v.RequireLive() != nil {
 		return ErrUnauthorized
@@ -236,7 +247,7 @@ func (s *Service) Verify(ctx context.Context, token string, req VerifyRequest) (
 func (s *Service) Own(ctx context.Context, token string) (*Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	v, err := s.view(token)
+	v, err := s.readView(token)
 	if err != nil {
 		return nil, err
 	}

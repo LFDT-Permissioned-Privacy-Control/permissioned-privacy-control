@@ -29,12 +29,16 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/eth/addresses/{address}/refresh-ens", h.wrap(h.ens))
 }
 
+// OwnAddressesPattern lists the caller's own linked wallets. It is the only
+// wallet route an Explorer read token may use.
+const OwnAddressesPattern = "GET /api/v2/eth/addresses"
+
 // RegisterLinks mounts the four native ownership operations without the
 // optional ENS resolver surface. The selected V2 composition uses this set.
 func (h *Handler) RegisterLinks(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/eth/link/challenge", h.wrap(h.issue))
 	mux.HandleFunc("POST /api/v2/eth/link/verify", h.wrap(h.verify))
-	mux.HandleFunc("GET /api/v2/eth/addresses", h.wrap(h.own))
+	mux.HandleFunc(OwnAddressesPattern, h.wrap(h.own))
 	mux.HandleFunc("DELETE /api/v2/eth/addresses/{address}", h.wrap(h.unlink))
 }
 

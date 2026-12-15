@@ -156,13 +156,24 @@ func selectedSnapshot(t testing.TB, rules []p.RuleSource, environment, chain str
 
 func Token(t testing.TB, snapshot *policybundle.CatalogSnapshot, subject string, roles ...string) string {
 	t.Helper()
+	return token(t, snapshot, "core", subject, roles...)
+}
+
+// ExplorerToken is Token for the Explorer read-only audience.
+func ExplorerToken(t testing.TB, snapshot *policybundle.CatalogSnapshot, subject string, roles ...string) string {
+	t.Helper()
+	return token(t, snapshot, identity.ExplorerAudience("core"), subject, roles...)
+}
+
+func token(t testing.TB, snapshot *policybundle.CatalogSnapshot, audience, subject string, roles ...string) string {
+	t.Helper()
 	catalog, _ := snapshot.Identity()
 	profile, _ := catalog.ProfileDigest("azure")
 	facts := []identity.Fact{}
 	for _, role := range roles {
 		facts = append(facts, identity.Fact{Kind: "azure.role", Value: role})
 	}
-	claims := jwt.MapClaims{"iss": "https://ops.test", "aud": "core", "sub": Actor(subject), "jti": "test-request", "iat": Now, "nbf": Now, "exp": Now + 300, "principal_kind": "human", "source_profile": "azure", "source_profile_digest": profile, "identity_authority": "https://login.microsoftonline.com/" + Tenant + "/v2.0", "source_subject": subject, "source_tenant": Tenant, "source_verified_at": Now, "claims_as_of": Now, "source_not_after": Now + 3600, "facts": facts}
+	claims := jwt.MapClaims{"iss": "https://ops.test", "aud": audience, "sub": Actor(subject), "jti": "test-request", "iat": Now, "nbf": Now, "exp": Now + 300, "principal_kind": "human", "source_profile": "azure", "source_profile_digest": profile, "identity_authority": "https://login.microsoftonline.com/" + Tenant + "/v2.0", "source_subject": subject, "source_tenant": Tenant, "source_verified_at": Now, "claims_as_of": Now, "source_not_after": Now + 3600, "facts": facts}
 	raw, err := identitytest.Token(claims, "test", key())
 	if err != nil {
 		t.Fatal(err)

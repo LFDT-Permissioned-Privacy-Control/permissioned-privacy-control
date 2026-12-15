@@ -37,7 +37,9 @@ func (s *Service) verifiedActor(headers []string) string {
 	if s.verifier != nil && len(headers) == 1 {
 		parts := strings.Split(headers[0], " ")
 		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") && parts[1] != "" {
-			if principal, err := s.verifier.VerifyAccess(parts[1]); err == nil {
+			// Limiter key only: an Explorer read token counts against the
+			// same actor as the user's Core token, not the anonymous pool.
+			if principal, err := s.verifier.VerifyAccessAllowingExplorer(parts[1]); err == nil {
 				return principal.ActorID()
 			}
 		}

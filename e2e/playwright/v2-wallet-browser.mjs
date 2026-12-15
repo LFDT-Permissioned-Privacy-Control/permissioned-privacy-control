@@ -65,6 +65,9 @@ try {
   await page.getByRole('button', { name: /Sign in with Azure/ }).click()
   await page.getByRole('button', { name: 'Continue to application', exact: true }).click(); await page.waitForURL(app + '/')
   const actorA = await page.locator('[data-field=app-actor]').textContent()
+  // OPS refuses wallet changes made with the Explorer's read-only token
+  // (403 explorer_token_not_permitted). The app-link, app-unlink and held app
+  // stages need an Explorer that hands wallet changes to the OPS account page.
   stage = 'app-link'; await page.goto(app + '/wallets'); await panel(page).waitFor()
   await choose(page, addresses[0]); await panel(page).getByRole('button', { name: 'Confirm link', exact: true }).click()
   await panel(page).getByRole('button', { name: 'Unlink', exact: true }).waitFor()

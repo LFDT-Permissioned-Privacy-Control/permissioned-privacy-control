@@ -81,7 +81,7 @@ func normalizeList(options ListOptions) (ListOptions, error) {
 func (s *Service) List(ctx context.Context, token string, options ListOptions) (*Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	v, err := s.view(token)
+	v, err := s.readView(token)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +187,7 @@ func (s *Service) List(ctx context.Context, token string, options ListOptions) (
 func (s *Service) Audit(ctx context.Context, token, id, cursor string, limit int) (*Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	v, err := s.view(token)
+	v, err := s.readView(token)
 	if err != nil {
 		return nil, err
 	}

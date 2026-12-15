@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { demoAccount } from '../../tools/v2-demo-wallet/accounts.mjs';
 import { signChallenge } from '../../tools/v2-demo-wallet/sign-message.mjs';
 import { checkNativeUIParity, checkConfigurationViewer } from './ui-parity.mjs';
+import { caseRequest, createCase, explorerCaseURL } from './disclosure-case.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const directory = path.resolve(process.argv[2] ?? '');
 assert.ok(directory.startsWith(path.join(root, '.tmp/v2-demo') + path.sep));
@@ -142,31 +143,26 @@ function demoCommand(args, label) {
   assert.equal(result.status, 0, label);
 }
 async function checkDisclosure(admin, deployer, reader, hash) {
-  stage = 'disclosure-open-form';
-  await admin.page.goto(runtime.explorerOrigin + '/disclosures');
-  await admin.page.getByText('Open a disclosure case', { exact: true }).click();
-  await admin.page.getByLabel('Approved rule ID', { exact: true }).fill('demo-auditor');
-  await admin.page.getByLabel('Client actor IDs', { exact: true }).fill(deployer.access.actorId);
+  // Explorer reads cases but cannot create or revoke them: it holds a
+  // read-only token. The case is created in OPS with the admin's Core token,
+  // the same request the OPS Admin console sends, and then read in Explorer.
+  stage = 'disclosure-create-case';
   const reference = 'DEMO-' + Date.now();
-  await admin.page.getByLabel('Case reference', { exact: true }).fill(reference);
-  await admin.page.getByLabel('Purpose', { exact: true }).fill('Inspect the demo contract transaction');
-  await admin.page.getByLabel('Legal basis', { exact: true }).fill('Isolated local demo; not a legal compliance assertion');
-  const localDate = seconds => { const d = new Date(seconds * 1000); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
   const now = Math.floor(Date.now() / 1000);
   // A retained dev chain can have a timestamp ahead of the host clock. Select
   // the actual sample's data interval instead of silently excluding it.
   const transaction = await nodeRPC(admin, 'eth_getTransactionByHash', [hash]);
   const block = await nodeRPC(admin, 'eth_getBlockByNumber', [transaction.blockNumber, false]);
   const sampleTime = Number(BigInt(block.timestamp));
-  await admin.page.getByLabel('From (local time)', { exact: true }).fill(localDate(Math.min(now, sampleTime) - 3600));
-  await admin.page.getByLabel('Through (local time)', { exact: true }).fill(localDate(Math.max(now, sampleTime) + 120));
-  for (const label of ['Addresses', 'Activity', 'Activity summary', 'Sanctions', 'Compliance']) await admin.page.getByLabel(label, { exact: true }).uncheck();
-  await admin.page.getByLabel('Events', { exact: true }).check();
-  await admin.page.getByLabel('Detail level').selectOption('full');
-  stage = 'disclosure-create-case';
-  await admin.page.getByRole('button', { name: 'Open case', exact: true }).click();
+  const createdId = await createCase({ user: admin, runtime, body: caseRequest({
+    ruleId: 'demo-auditor', recipient: admin.access.actorId, targets: [deployer.access.actorId], reference,
+    purpose: 'Inspect the demo contract transaction', legalBasis: 'Isolated local demo; not a legal compliance assertion',
+    start: Math.min(now, sampleTime) - 3600, end: Math.max(now, sampleTime) + 120, resources: ['transactions', 'events'], level: 'full', minutes: 15,
+  }) });
+  const caseUrl = explorerCaseURL(runtime, createdId);
+  stage = 'disclosure-open-case';
+  await admin.page.goto(caseUrl);
   await admin.page.getByRole('heading', { name: reference, exact: true }).waitFor();
-  const caseUrl = admin.page.url();
   stage = 'disclosure-read-transactions';
   const readResponse = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + new URL(caseUrl).pathname.split('/').at(-1) + '/read'));
   await admin.page.getByRole('button', { name: 'Transactions', exact: true }).click();

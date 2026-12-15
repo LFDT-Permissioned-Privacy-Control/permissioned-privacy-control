@@ -216,7 +216,8 @@ func (e *Engine) call(ctx context.Context, assertion, explicitOrg string, rawReq
 	if e == nil || e.snapshot == nil || ctx.Err() != nil || (e.raw != nil && e.raw.closed.Load()) {
 		return responseError(req.id, -32002, "execution unavailable")
 	}
-	view, err := e.factory.Build(assertion)
+	// eth_call is a read-only simulation; the Explorer read token may use it.
+	view, err := e.factory.BuildAllowingExplorer(assertion)
 	if err != nil {
 		return observation.failure(UnauthenticatedCompletion, denied(req.id), activityreasondata.AuthRequired)
 	}

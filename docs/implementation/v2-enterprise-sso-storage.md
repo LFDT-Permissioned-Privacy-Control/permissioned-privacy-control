@@ -11,7 +11,7 @@ Client documents use `ops.sso.clients/v1`, kind `SSOClients`. All fields are
 required; unknown, duplicate, null or incorrectly cased fields are rejected.
 Client IDs, references and redirect arrays must already be sorted and unique.
 Clients explicitly select `client_secret_basic` and
-`first-party-full-core-bearer`. The document contains an environment **reference**
+`first-party-explorer-read`. The document contains an environment **reference**
 for the client secret; compilation reads no secret or environment value.
 Redirects are exact canonical HTTPS URIs with a clean ASCII path and no query,
 fragment, user information, wildcard or encoded path. Callback and namespace
@@ -31,10 +31,14 @@ must check the actual human/profile and **all** organizations in the same
 verified current permission View against `trustedOrganizationIds`, then apply
 eligibility. An explicitly empty trusted-organization array means only a
 zero-organization View is eligible. It never means unrestricted access. The
-normal Core bearer also permits actor-global operations such as the actor's own
-wallet operations: the trust mode does not attenuate that authority or bind a
-token against future Core policy changes. Applications must be trusted with the
-whole bearer; this component adds no delegated client scopes.
+trust mode `first-party-explorer-read` is the only accepted value: the
+application receives a read-only Explorer token for the verified actor, never
+the user's Core token. That token reaches only the Explorer's read routes; it
+cannot link or unlink wallets, create or revoke disclosure cases, call
+administrative or compliance routes, or start another handoff (see
+[Explorer read token](v2-enterprise-sso-runtime.md#explorer-read-token)). It is
+not bound against future Core policy changes: every request evaluates the
+current policy for the actor.
 
 ## Storage and one-use transitions
 

@@ -311,26 +311,77 @@ func (s *Service) buildAccess(evidence azure.Evidence, grantStart time.Time) (*A
 // signAccessClaims is private to the two actual, qualified provider adapters.
 // No public constructor accepts facts or a restored verifier flag.
 func (s *Service) signAccessClaims(claims identity.AccessClaims, grantStart time.Time) (*AccessResult, error) {
-	header, err := json.Marshal(identity.AccessHeader{Typ: "ops-access+jwt", Alg: identity.AccessAlgorithm, Kid: s.keyID})
+	token, err := s.sign(claims)
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, err
 	}
-	payload, err := json.Marshal(claims)
-	if err != nil {
-		return nil, ErrUnavailable
-	}
-	encoded := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
-	var signature [mldsa65.SignatureSize]byte
-	if err := mldsa65.SignTo(s.private, []byte(encoded), nil, true, signature[:]); err != nil {
-		return nil, ErrUnavailable
-	}
-	token := encoded + "." + base64.RawURLEncoding.EncodeToString(signature[:])
 	principal, err := s.verifier.VerifyAccess(token)
 	if err != nil || principal.ActorID() != claims.Subject || principal.Kind() != claims.PrincipalKind {
 		return nil, ErrUnauthorized
 	}
 	return &AccessResult{service: s, token: token, metadata: ResultMetadata{claims.Subject, claims.PrincipalKind, time.Unix(claims.Expires, 0).UTC(), s.metadata.ManifestDigest, claims.SourceProfile, claims.SourceProfileDigest}, grantStart: grantStart, valid: true}, nil
 }
+func (s *Service) sign(claims identity.AccessClaims) (string, error) {
+	header, err := json.Marshal(identity.AccessHeader{Typ: "ops-access+jwt", Alg: identity.AccessAlgorithm, Kid: s.keyID})
+	if err != nil {
+		return "", ErrUnavailable
+	}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		return "", ErrUnavailable
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	var signature [mldsa65.SignatureSize]byte
+	if err := mldsa65.SignTo(s.private, []byte(encoded), nil, true, signature[:]); err != nil {
+		return "", ErrUnavailable
+	}
+	return encoded + "." + base64.RawURLEncoding.EncodeToString(signature[:]), nil
+}
+
+// ExplorerAudience returns the audience of the Explorer read-only token for
+// this issuer, or ErrInvalid when it would exceed the audience claim limit.
+func (s *Service) ExplorerAudience() (string, error) {
+	if s == nil {
+		return "", ErrInvalid
+	}
+	audience := identity.ExplorerAudience(s.issuer.Audience)
+	if len(audience) > identity.MaxAudienceBytes {
+		return "", ErrInvalid
+	}
+	return audience, nil
+}
+
+// MintExplorerAccess returns the Explorer read-only token for a verified Core
+// access token: the same actor, source evidence, facts and expiry, signed for
+// the Explorer audience. Only routes that opt in accept it. An Explorer token
+// is never accepted as the source, and the result never outlives original.
+func (s *Service) MintExplorerAccess(original string) (string, time.Time, error) {
+	if s == nil || s.verifier == nil {
+		return "", time.Time{}, ErrInvalid
+	}
+	source, err := s.verifier.VerifyAccess(original)
+	if err != nil {
+		return "", time.Time{}, ErrUnauthorized
+	}
+	jti, err := randomToken()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	claims, err := s.verifier.ExplorerClaims(original, jti)
+	if err != nil {
+		return "", time.Time{}, ErrUnauthorized
+	}
+	token, err := s.sign(claims)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	principal, err := s.verifier.VerifyAccessAllowingExplorer(token)
+	if err != nil || !principal.ExplorerRead() || principal.ActorID() != source.ActorID() || principal.Kind() != source.Kind() || !principal.ExpiresAt().Equal(source.ExpiresAt()) {
+		return "", time.Time{}, ErrUnauthorized
+	}
+	return token, principal.ExpiresAt(), nil
+}
+
 func (s *Service) ExchangeAzureService(ctx context.Context, profileID, rawToken string) (*AccessResult, error) {
 	if s.provider == nil {
 		return nil, ErrInvalid

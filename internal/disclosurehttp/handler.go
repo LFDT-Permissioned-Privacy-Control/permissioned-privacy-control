@@ -33,14 +33,24 @@ func New(service *disclosurecase.Service) (*Handler, error) {
 	}
 	return &Handler{service: service}, nil
 }
+
+// Read-only case routes. These are the disclosure routes an Explorer read
+// token may use; creating and revoking a case require the Core token.
+const (
+	ListCasesPattern = "GET /api/v1/disclosure/cases"
+	CasePattern      = "GET /api/v1/disclosure/cases/{id}"
+	CaseAuditPattern = "GET /api/v1/disclosure/cases/{id}/audit"
+	CaseReadPattern  = "POST /api/v1/disclosure/cases/{id}/read"
+)
+
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/disclosure/cases", h.wrap(h.create))
-	mux.HandleFunc("GET /api/v1/disclosure/cases", h.wrap(h.list))
-	mux.HandleFunc("GET /api/v1/disclosure/cases/{id}", h.wrap(h.get))
+	mux.HandleFunc(ListCasesPattern, h.wrap(h.list))
+	mux.HandleFunc(CasePattern, h.wrap(h.get))
 	mux.HandleFunc("POST /api/v1/disclosure/cases/{id}/revoke", h.wrap(h.revoke))
-	mux.HandleFunc("GET /api/v1/disclosure/cases/{id}/audit", h.wrap(h.audit))
+	mux.HandleFunc(CaseAuditPattern, h.wrap(h.audit))
 	if h.data {
-		mux.HandleFunc("POST /api/v1/disclosure/cases/{id}/read", h.wrap(h.read))
+		mux.HandleFunc(CaseReadPattern, h.wrap(h.read))
 	}
 }
 

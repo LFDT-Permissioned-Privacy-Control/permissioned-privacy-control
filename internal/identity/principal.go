@@ -7,18 +7,23 @@ import (
 )
 
 type RequestPrincipal struct {
-	actor   string
-	kind    Kind
-	expires time.Time
-	facts   []Fact
-	profile string
-	catalog *Catalog
+	actor    string
+	kind     Kind
+	expires  time.Time
+	facts    []Fact
+	profile  string
+	explorer bool
+	catalog  *Catalog
 }
 
 func (p *RequestPrincipal) ActorID() string      { return p.actor }
 func (p *RequestPrincipal) Kind() Kind           { return p.kind }
 func (p *RequestPrincipal) ExpiresAt() time.Time { return p.expires }
 func (p *RequestPrincipal) Facts() []Fact        { return slices.Clone(p.facts) }
+
+// ExplorerRead reports that the token was issued for the Explorer's read-only
+// audience rather than the Core audience.
+func (p *RequestPrincipal) ExplorerRead() bool { return p != nil && p.explorer }
 
 // SourceProfile returns the immutable profile used to verify this token.
 func (p *RequestPrincipal) SourceProfile() (id, digest string) {

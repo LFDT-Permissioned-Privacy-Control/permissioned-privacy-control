@@ -39,7 +39,7 @@ func runtimeFiles(ctx context.Context, s State, core, broker *policybundle.Catal
 		d, _ := ids.ProfileDigest(p.ID)
 		appProfiles = append(appProfiles, map[string]string{"id": p.ID, "digest": d})
 	}
-	clientsSource := ssopolicy.Source{APIVersion: ssopolicy.APIVersion, Kind: ssopolicy.Kind, Clients: []ssopolicy.ClientSource{{ID: "explorer", DisplayName: "Local V2 Explorer", Authentication: "client_secret_basic", Secret: ssopolicy.SecretRef{FromEnv: "DEMO_EXPLORER_SECRET"}, TrustMode: "first-party-full-core-bearer", TrustedOrganizationIDs: []string{Organization}, EligibleGroups: []ssopolicy.GroupRef{}, Eligibility: ssopolicy.ProfileEligibility, AllowedProfiles: profiles, RedirectURIs: []string{s.ExplorerOrigin() + "/api/auth/callback"}}}}
+	clientsSource := ssopolicy.Source{APIVersion: ssopolicy.APIVersion, Kind: ssopolicy.Kind, Clients: []ssopolicy.ClientSource{{ID: "explorer", DisplayName: "Local V2 Explorer", Authentication: "client_secret_basic", Secret: ssopolicy.SecretRef{FromEnv: "DEMO_EXPLORER_SECRET"}, TrustMode: ssopolicy.ExplorerReadTrust, TrustedOrganizationIDs: []string{Organization}, EligibleGroups: []ssopolicy.GroupRef{}, Eligibility: ssopolicy.ProfileEligibility, AllowedProfiles: profiles, RedirectURIs: []string{s.ExplorerOrigin() + "/api/auth/callback"}}}}
 	cf, e := writeJSON(s.file("ops/clients.json"), clientsSource)
 	if e != nil {
 		return e
@@ -101,7 +101,7 @@ func runtimeFiles(ctx context.Context, s State, core, broker *policybundle.Catal
 		return e
 	}
 	pub := source.Issuers[0].Keys[0]
-	explorer := map[string]any{"apiVersion": "ops.explorer-sso/v3", "kind": "ExplorerSSO", "appOrigin": s.ExplorerOrigin(), "opsOrigin": s.OPSOrigin(), "callbackURI": s.ExplorerOrigin() + "/api/auth/callback", "clientId": "explorer", "clientSecret": map[string]string{"fromEnv": "DEMO_EXPLORER_SECRET"}, "issuer": s.OPSOrigin(), "audience": "core", "keys": []identity.PublicKey{pub}, "profiles": appProfiles, "stateKey": map[string]string{"id": "demo-state", "fromEnv": "E2B_STATE"}, "tokenKey": map[string]string{"id": "demo-token", "fromEnv": "E2B_TOKEN"}, "recoveryEpoch": s.Epochs["sso"], "limits": map[string]any{"maxContexts": 200000, "maxCipherBytes": 1 << 30, "maxMetadataBytes": 512 << 20}, "network": map[string]string{"chainId": ChainID, "genesisHash": s.GenesisHash}, "retention": map[string]any{"enabled": true, "batchSize": 100, "intervalMillis": 1000}}
+	explorer := map[string]any{"apiVersion": "ops.explorer-sso/v3", "kind": "ExplorerSSO", "appOrigin": s.ExplorerOrigin(), "opsOrigin": s.OPSOrigin(), "callbackURI": s.ExplorerOrigin() + "/api/auth/callback", "clientId": "explorer", "clientSecret": map[string]string{"fromEnv": "DEMO_EXPLORER_SECRET"}, "issuer": s.OPSOrigin(), "audience": identity.ExplorerAudience(coreAudience), "keys": []identity.PublicKey{pub}, "profiles": appProfiles, "stateKey": map[string]string{"id": "demo-state", "fromEnv": "E2B_STATE"}, "tokenKey": map[string]string{"id": "demo-token", "fromEnv": "E2B_TOKEN"}, "recoveryEpoch": s.Epochs["sso"], "limits": map[string]any{"maxContexts": 200000, "maxCipherBytes": 1 << 30, "maxMetadataBytes": 512 << 20}, "network": map[string]string{"chainId": ChainID, "genesisHash": s.GenesisHash}, "retention": map[string]any{"enabled": true, "batchSize": 100, "intervalMillis": 1000}}
 	ef, e := writeJSON(s.file("explorer/source.json"), explorer)
 	if e != nil {
 		return e

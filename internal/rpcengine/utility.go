@@ -207,7 +207,14 @@ func (e *Engine) UtilityObserved(parent context.Context, assertion, selected str
 		return r.fail(InvalidCompletion, code, activityreasondata.InvalidRequestShape)
 	}
 	r.metadata.Method = q.method
-	view, err := e.factory.Build(assertion)
+	// Gas estimation is a simulation the Explorer may run with its read
+	// token. Node-signed sending and access-list creation require the Core
+	// token.
+	build := e.factory.Build
+	if q.canonical == "eth_estimateGas" {
+		build = e.factory.BuildAllowingExplorer
+	}
+	view, err := build(assertion)
 	if err != nil {
 		return r.fail(UnauthenticatedCompletion, -32001, activityreasondata.AuthRequired)
 	}

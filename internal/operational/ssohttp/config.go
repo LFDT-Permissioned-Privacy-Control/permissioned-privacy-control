@@ -1,5 +1,6 @@
 // Package ssohttp composes the actual broker, Core verifier and operational SSO
-// store. It returns original short-lived access tokens only to trusted apps.
+// store. A trusted app receives a read-only Explorer token for the signed-in
+// actor with the original expiry, never the user's Core access token.
 package ssohttp
 
 import (
@@ -184,6 +185,9 @@ func New(c Config) (*Handler, error) {
 		selectedRefs[ref] = true
 		secretHashes[client.Source().ID] = sha256.Sum256(v)
 		secretLengths[client.Source().ID] = len(v)
+	}
+	if _, e = c.Broker.ExplorerAudience(); e != nil {
+		return nil, b.ErrInvalid
 	}
 	if e = c.Broker.CheckHandoffSecrets(SecretBinding{FromEnv: r.ContextKey.FromEnv, Value: ck}, SecretBinding{FromEnv: r.GrantKey.FromEnv, Value: gk}, c.ClientSecretBindings); e != nil {
 		return nil, e

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
@@ -77,7 +78,9 @@ func Compile(source SourceCatalog, groups GroupIndex, limits Limits) (*Catalog, 
 	issuerIDs, authorized := map[string]bool{}, map[string]bool{}
 	for i := range s.Issuers {
 		issuer := &s.Issuers[i]
-		if !name(issuer.ID, limits.MaxSourceIDBytes) || issuerIDs[issuer.ID] || !https(issuer.Issuer, limits.MaxURLBytes, false) || !text(issuer.Audience, 256) || len(issuer.Keys) == 0 || !uniqueSort(issuer.AllowedProfiles) {
+		// The Core audience must leave room for, and never look like, the
+		// derived Explorer read audience.
+		if !name(issuer.ID, limits.MaxSourceIDBytes) || issuerIDs[issuer.ID] || !https(issuer.Issuer, limits.MaxURLBytes, false) || !text(issuer.Audience, MaxAudienceBytes-len(ExplorerAudienceSuffix)) || strings.HasSuffix(issuer.Audience, ExplorerAudienceSuffix) || len(issuer.Keys) == 0 || !uniqueSort(issuer.AllowedProfiles) {
 			return nil, invalid("issuer", "issuers")
 		}
 		issuerIDs[issuer.ID] = true

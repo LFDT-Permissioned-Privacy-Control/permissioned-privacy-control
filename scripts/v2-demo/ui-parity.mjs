@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { demoAccount } from '../../tools/v2-demo-wallet/accounts.mjs';
 import { checkViewerCountRendering, checkTransferTypeRendering } from './explorer-data-parity.mjs';
+import { caseRequest, createCase, revokeCase, explorerCaseURL } from './disclosure-case.mjs';
 
 export async function checkAdminEntry({ users, runtime, outputDirectory, passed }) {
   const results = [];
@@ -470,26 +471,17 @@ async function caseIsolation({ users, runtime, hash, nodeRPC, rpc, bff, screensh
   assert.equal(before.get('reader').transaction, null);
   assert.equal(before.get('reader').explorer.value, null);
   assert.equal(before.get('admin').explorer.value.addressMetadata[tx.from.toLowerCase()], 'participant_override');
-  await admin.page.goto(runtime.explorerOrigin + '/disclosures');
-  await admin.page.getByText('Open a disclosure case', { exact: true }).click();
-  await admin.page.getByLabel('Approved rule ID', { exact: true }).fill('demo-auditor');
-  await admin.page.getByLabel('Client actor IDs', { exact: true }).fill(deployer.access.actorId);
+  // Explorer reads cases but cannot create or revoke them with its read-only
+  // token. Create and revoke in OPS with the admin's Core token, the requests
+  // the OPS Admin console sends, and read the case in Explorer.
   const reference = 'PARITY-' + Date.now();
-  await admin.page.getByLabel('Case reference', { exact: true }).fill(reference);
-  await admin.page.getByLabel('Purpose', { exact: true }).fill('Verify case access does not change ordinary RPC or Explorer authority');
-  await admin.page.getByLabel('Legal basis', { exact: true }).fill('Controlled local regression fixture');
-  const localDate = seconds => { const d = new Date(seconds * 1000); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
-  await admin.page.getByLabel('From (local time)', { exact: true }).fill(localDate(time - 120));
-  await admin.page.getByLabel('Through (local time)', { exact: true }).fill(localDate(time + 120));
-  for (const label of ['Addresses', 'Activity', 'Activity summary', 'Sanctions', 'Compliance']) await admin.page.getByLabel(label, { exact: true }).uncheck();
-  await admin.page.getByLabel('Events', { exact: true }).check();
-  await admin.page.getByLabel('Transactions', { exact: true }).check();
-  await admin.page.getByLabel('Detail level').selectOption('full');
-  const created = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases'));
-  await admin.page.getByRole('button', { name: 'Open case', exact: true }).click();
-  assert.ok([200, 201].includes((await created).status()));
+  const caseId = await createCase({ user: admin, runtime, body: caseRequest({
+    ruleId: 'demo-auditor', recipient: admin.access.actorId, targets: [deployer.access.actorId], reference,
+    purpose: 'Verify case access does not change ordinary RPC or Explorer authority', legalBasis: 'Controlled local regression fixture',
+    start: time - 120, end: time + 120, resources: ['transactions', 'events'], level: 'full', minutes: 15,
+  }) });
+  await admin.page.goto(explorerCaseURL(runtime, caseId));
   await admin.page.getByRole('heading', { name: reference, exact: true }).waitFor();
-  const caseId = new URL(admin.page.url()).pathname.split('/').at(-1);
   let revoked = false;
   try {
     const read = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
@@ -531,11 +523,8 @@ async function caseIsolation({ users, runtime, hash, nodeRPC, rpc, bff, screensh
       assert.deepEqual(current, before.get(name), 'Active persisted case must not change ordinary ' + name + ' outputs');
       if (name === 'reader') assert.ok(!JSON.stringify(current).toLowerCase().includes(canary.toLowerCase()));
     }
-    await admin.page.getByText('Revoke this case', { exact: true }).click();
-    await admin.page.getByLabel('Revocation reason', { exact: true }).fill('Completed native UI parity regression');
-    const revokedResponse = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/revoke'));
-    await admin.page.getByRole('button', { name: 'Revoke case', exact: true }).click();
-    assert.equal((await revokedResponse).status(), 200); revoked = true;
+    await revokeCase({ user: admin, runtime, caseId, reason: 'Completed native UI parity regression' }); revoked = true;
+    await admin.page.reload();
     await admin.page.locator('[data-testid="info-row"][data-label="Status"]').getByText('revoked', { exact: true }).waitFor();
     assert.equal(await admin.page.getByTestId('disclosure-transaction-row').count(), 0);
     for (const [name, user] of [['admin', admin], ['reader', reader]]) assert.deepEqual(await ordinarySnapshot({ user, bff, rpc, runtime, hash, blockNumber: tx.blockNumber }), before.get(name), 'Revoked case must not change ordinary ' + name + ' outputs');
@@ -544,7 +533,7 @@ async function caseIsolation({ users, runtime, hash, nodeRPC, rpc, bff, screensh
     if (!revoked) {
       // The case was created by this isolated regression. Retire only it if a
       // later assertion failed; never broaden configuration to clean up.
-      await admin.page.evaluate(async ({ caseId, activation }) => { await fetch('/api/disclosure/cases/' + caseId + '/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-OPS-App-Session': activation }, body: JSON.stringify({ reason: 'Regression cleanup' }) }); }, { caseId, activation: admin.status.session_id }).catch(() => {});
+      await revokeCase({ user: admin, runtime, caseId, reason: 'Regression cleanup' }).catch(() => {});
     }
   }
 }

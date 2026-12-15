@@ -1,13 +1,16 @@
 # Native wallet ownership in the V2 browser
 
-The central own-account panel and Explorer **Wallets** page use the same four
-native operations: list own links, request an address-specific challenge,
-verify its EIP191 signature, and revoke a link. Linking remains an operational
-user action. It does not edit Git configuration, create a Core user record,
-assign a group or authorize a transaction.
+The central own-account panel uses four native operations: list own links,
+request an address-specific challenge, verify its EIP191 signature, and revoke
+a link. Linking remains an operational user action. It does not edit Git
+configuration, create a Core user record, assign a group or authorize a
+transaction.
 
-The central panel uses the original signed Core bearer. Explorer retains that
-bearer only in its encrypted server-side app session. Both sign the exact
+The central panel uses the original signed Core bearer. Explorer holds only the
+[Explorer read token](v2-enterprise-sso-runtime.md#explorer-read-token), which
+can list own links but cannot request a challenge, verify a link or revoke one;
+OPS refuses those with `explorer_token_not_permitted`, and Explorer should send
+the user to the OPS account page. The central panel signs the exact
 server message using `personal_sign` with UTF8 bytes encoded as hex. The
 message binds the service, deployment namespace, Actor, address, nonce and
 original expiry. Its literal `OPS wallet link v1` line is the message format;
@@ -33,16 +36,9 @@ Every relevant foreign browser-context event also clears wallet work, even when
 a same-account renewal restores identical final marker bytes. Such events
 invalidate proofs; they do not authenticate or adopt another identity.
 
-The Explorer scope similarly fixes one app activation across provider and HTTP
-awaits. Account changes, expiry and page suspension clear private wallet facts.
-The BFF checks the original capture immediately before forwarding and before
-private output. No lock spans the network: an already forwarded original-Actor
-operation can commit while its response is withheld after a session change.
-
-The two host controllers stay separate because central token warm-up and
-Explorer app-session capture have different ownership rules. Their exact wallet
-row and challenge decoders follow the same checked protocol. A shared SDK or
-cross-repository source dependency is not required for these four operations.
+Explorer only lists own links with its read-only token. Its app activation is
+fixed across HTTP awaits; account changes, expiry and page suspension clear
+private wallet facts. Linking and unlinking happen in the central panel.
 
 `wallethttp.Handler.RegisterLinks` registers the exact four required routes:
 
@@ -52,6 +48,9 @@ cross-repository source dependency is not required for these four operations.
 | POST | `/api/v2/eth/link/challenge` |
 | POST | `/api/v2/eth/link/verify` |
 | DELETE | `/api/v2/eth/addresses/{address}` |
+
+An Explorer read token may use only the `GET` route; the other three require
+the Core token.
 
 The full `Register` method additionally exposes optional ENS refresh. A selected
 composition without a qualified resolver uses `RegisterLinks`. The browser

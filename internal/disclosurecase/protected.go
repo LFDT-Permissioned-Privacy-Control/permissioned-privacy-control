@@ -237,7 +237,7 @@ func (s *Service) Read(ctx context.Context, token, id string, q d.Query) (*Respo
 	}
 	ctx, cancel := context.WithDeadline(ctx, fence.deadline)
 	defer cancel()
-	v, e := s.view(token)
+	v, e := s.readView(token)
 	if e != nil {
 		return nil, e
 	}
