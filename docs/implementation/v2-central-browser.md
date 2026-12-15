@@ -54,6 +54,24 @@ directory, user rows or provider call. Every later operation must authorize
 independently; these flags authorize nothing. Self display is refreshed after
 actual access renewal and cleared at original expiry.
 
+On console pages the browser renews in the final minute of its token (see the
+Privado session guide for the exact lead). When renewal needs a fresh Privado
+proof, the console stays usable with the current token and shows a non-blocking
+re-verification notice with the wallet request (QR code and links, or the local
+demo helper) and, once a proof arrives, the verified holder to confirm. A
+confirmed proof replaces the token without clearing the page: the configuration
+view keeps its selection and operations pages re-capture their scope without
+remounting. A request confirmed in another tab of the same session ends the
+notice. A transient failure of the early request, preview or confirmation drops
+the notice and keeps the current token. Five seconds before the token's original
+expiry, or at once on an explicit denial, logout or account change, the console
+falls back to the ordinary fresh-proof or sign-in screen and clears private
+display. The console starts early renewal only on console pages, where the
+notice can show. Other signed-in pages, such as the sign-in confirmation page or
+completing an application sign-in, renew early only when they need a token in
+that final minute anyway; if that needs a fresh proof they keep the current
+token without a notice and show the fresh-proof screen at expiry.
+
 The self handler supports at most 256 organizations. Standard JSON's
 conservative maximum, charging all 128 profile-ID bytes and all organization
 name bytes at six escaped bytes each, is 448,505 bytes including newline. Its

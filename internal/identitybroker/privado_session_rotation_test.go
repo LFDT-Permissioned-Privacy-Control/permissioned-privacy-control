@@ -31,8 +31,15 @@ func (m *evidenceRotationStore) ReadPrivadoFamily(context.Context, Scope, string
 }
 func (m *evidenceRotationStore) BeginPrivadoRenewChallenge(_ context.Context, _ Scope, capture PrivadoHandleCapture, _ Family, _ PrivadoChallengeRecord, gate func() error) (PrivadoBeginCommit, error) {
 	m.challenges++
-	if !capture.Matches(m.family) || capture.Generation != m.family.Generation || capture.HandleHash != m.family.CurrentHandleHash {
+	if !capture.Matches(m.family) {
 		return PrivadoBeginCommit{}, ErrUnauthorized
+	}
+	// Like the SQL store: a stale handle for the live family is reuse, which
+	// revokes the whole family and commits that denial.
+	if capture.Generation != m.family.Generation || capture.HandleHash != m.family.CurrentHandleHash {
+		revoked := time.Unix(0, 0)
+		m.family.RevokedAt = &revoked
+		return PrivadoBeginCommit{Committed: true, Kind: ChallengeRevokeDeny}, nil
 	}
 	if err := gate(); err != nil {
 		return PrivadoBeginCommit{}, err

@@ -20,6 +20,18 @@ type privadoSessionEvidence struct {
 	Predicates []uint32 `json:"predicates"`
 }
 
+// privadoRenewalLeadSeconds is how long before stored evidence expires a renewal
+// asks the wallet for a fresh proof instead of reissuing from that evidence. The
+// browser keeps its current token until that token's own expiry meanwhile, so
+// re-verification can finish before access lapses. Nothing is extended.
+const privadoRenewalLeadSeconds = 60
+
+// proofFrom is the first second at which renewal requires a fresh proof: sixty
+// seconds before expiry, or half of a shorter evidence lifetime.
+func (e privadoSessionEvidence) proofFrom() int64 {
+	return e.NotAfter - max(0, min(privadoRenewalLeadSeconds, (e.NotAfter-e.VerifiedAt)/2))
+}
+
 func (s *Service) newPrivadoSessionEvidence(proof *privado.VerifiedProof, until int64) (privadoSessionEvidence, error) {
 	if s.privado.RequireProof(proof) != nil {
 		return privadoSessionEvidence{}, ErrUnauthorized
@@ -94,7 +106,7 @@ func (s *Service) buildPrivadoEvidenceAccess(f Family, e privadoSessionEvidence,
 	return s.signAccessClaims(claims, now)
 }
 
-var errPrivadoEvidenceExpired = errors.New("original Privado session evidence expired before commit")
+var errPrivadoEvidenceExpired = errors.New("original Privado session evidence reached its fresh-proof window before commit")
 
 func (s *Service) renewPrivadoEvidence(ctx context.Context, claims refreshClaims, recipient RecipientBinding, handle string) (*CommittedRenewal, bool, error) {
 	var access *AccessResult
@@ -124,7 +136,7 @@ func (s *Service) renewPrivadoEvidence(ctx context.Context, claims refreshClaims
 		if _, err = s.privadoEvidenceFacts(f, evidence, now); err != nil {
 			return FamilyDecision{Kind: RevokeDeny, Family: revoke(f, now)}, nil
 		}
-		if now.Unix() >= evidence.NotAfter {
+		if now.Unix() >= evidence.proofFrom() {
 			needsProof = true
 			return FamilyDecision{Kind: DenyUnchanged}, nil
 		}
@@ -148,7 +160,7 @@ func (s *Service) renewPrivadoEvidence(ctx context.Context, claims refreshClaims
 			if err != nil {
 				return err
 			}
-			if at.Unix() >= evidence.NotAfter {
+			if at.Unix() >= evidence.proofFrom() {
 				return errPrivadoEvidenceExpired
 			}
 			if err = s.familyContext(f, claims, recipient, at); err != nil {

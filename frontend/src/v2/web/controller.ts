@@ -1,8 +1,8 @@
 import { NewMultiClient, MultiBrowserAuthClient } from '../auth/multiClient'
 import { CONTEXT_KEY } from '../auth/context'
 import { multiPair, readMultiMarker, readLoginContext, unchangedLoginContext, type LoginContext, type MultiMarker } from '../auth/multiContext'
-import { AccessOutcome, Candidate, MultiAccess, MultiSession, Pending, sameSession } from '../auth/multiProtocol'
-import { AuthError, session } from '../auth/protocol'
+import { AccessOutcome, Candidate, MultiAccess, MultiSession, Pending, ProofRequired, sameSession } from '../auth/multiProtocol'
+import { AuthError, RenewalDeferred, session } from '../auth/protocol'
 import { completeFlow, Flow, FLOW_KEY, inspectFlow, ownSelf, readContinuation, saveContinuation, Self } from './protocol'
 import { forgetRemembered, remember, remembered } from './remembered'
 import { WalletController, WalletHTTPError, WalletScope } from './wallet'
@@ -16,6 +16,10 @@ export interface State {
   phase: Phase; profiles: Profiles['profiles']; self: Self | null; flow: Flow | null
   pending: Pending | null; candidate: Candidate | null; busy: boolean; error: string | null
   ordinaryEntry?: boolean
+  // A fresh proof requested before the current token expires. The signed-in
+  // console stays usable meanwhile; at real expiry the ordinary fresh-proof
+  // screen takes over. candidate then holds that proof's verified holder.
+  renewal?: ProofRequired | null
 }
 interface Owner { epoch: number; revision: number; operation: number; kind: string; pair: MultiSession | null; abort: AbortController }
 export interface OperationScope extends WalletScope { readonly self: Self }
@@ -30,7 +34,7 @@ function expiredUnboundLogin(marker: MultiMarker | null): boolean {
 // token; asynchronous UI results must still own the exact context AND flow.
 export class Controller {
   private client: MultiBrowserAuthClient
-  private state: State = { phase: 'booting', profiles: [], self: null, flow: null, pending: null, candidate: null, busy: false, error: null }
+  private state: State = { phase: 'booting', profiles: [], self: null, flow: null, pending: null, candidate: null, busy: false, error: null, renewal: null }
   private selected: MultiSession | null = null
   private epoch = 0
   private uiRevision = 0
@@ -49,6 +53,8 @@ export class Controller {
   readonly wallet: WalletController
   private walletRevision = 0
   private walletScopes = new Set<AbortController>()
+  // An early request this document stopped following after a transient failure.
+  private dismissed: string | null = null
   constructor(client = NewMultiClient(), private flushSuspension: (clear: () => void) => void = clear => clear()) {
     this.client = client
     this.wallet = new WalletController(signal => this.captureWallet(signal), { flush: clear => this.flushSuspension(clear) })
@@ -137,7 +143,7 @@ export class Controller {
   }
   private changed(): void {
     this.invalidate(); this.selected = null
-    this.set({ phase: 'context-changed', self: null, pending: null, candidate: null, busy: false, error: null, ordinaryEntry: false })
+    this.set({ phase: 'context-changed', self: null, renewal: null, pending: null, candidate: null, busy: false, error: null, ordinaryEntry: false })
   }
   private owner(kind: string): Owner {
     this.latest.get(kind)?.abort.abort()
@@ -170,7 +176,7 @@ export class Controller {
     }
     if (error instanceof AuthError && error.code === 'session_changed') { this.changed(); return }
     this.set({ phase: error instanceof AuthError && error.code === 'login_required' ? 'anonymous' : 'failed',
-      self: null, candidate: null, pending: null, busy: false,
+      self: null, renewal: null, candidate: null, pending: null, busy: false,
       error: error instanceof AuthError ? error.code : 'authentication_unavailable', ordinaryEntry: false })
   }
   private async work(kind: string, action: (op: Owner) => Promise<void>): Promise<void> {
@@ -237,12 +243,12 @@ export class Controller {
           if (entry && entryContext === initialContext && expiredUnboundLogin(initialMarker) && expiredUnboundLogin(current) &&
             error instanceof AuthError && error.code === 'login_required') {
             this.entryContext = entryContext
-            this.set({ phase: 'anonymous', self: null, pending: null, candidate: null, busy: false, error: null, ordinaryEntry: true }); return
+            this.set({ phase: 'anonymous', self: null, renewal: null, pending: null, candidate: null, busy: false, error: null, ordinaryEntry: true }); return
           }
           if (entry && empty(initialMarker) &&
             error instanceof AuthError && error.code === 'login_required' && empty(current)) {
             this.entryContext = entryContext
-            this.set({ phase: 'anonymous', self: null, pending: null, candidate: null, busy: false, error: null, ordinaryEntry: true }); return
+            this.set({ phase: 'anonymous', self: null, renewal: null, pending: null, candidate: null, busy: false, error: null, ordinaryEntry: true }); return
           }
           // A failed restore of an old account is also normal entry. Keep the
           // denial internally, but only a settled, non-pending marker may
@@ -250,7 +256,7 @@ export class Controller {
           if (entry && !initialMarker?.pendingFlow &&
             error instanceof AuthError && error.code === 'login_required' && current?.phase === 'require-login' && !current.pendingFlow) {
             this.entryContext = entryContext
-            this.set({ phase: 'anonymous', self: null, pending: null, candidate: null, busy: false, error: 'login_required', ordinaryEntry: true }); return
+            this.set({ phase: 'anonymous', self: null, renewal: null, pending: null, candidate: null, busy: false, error: 'login_required', ordinaryEntry: true }); return
           }
           throw error
         }
@@ -267,7 +273,7 @@ export class Controller {
     const marker = readMultiMarker()
     if (!marker || marker.phase !== 'active' || !sameSession(access, multiPair(marker))) { this.changed(); throw new Stale() }
     this.selected = { actorId: access.actorId, browserSessionId: access.browserSessionId, provider: access.provider, sourceProfile: access.sourceProfile }
-    this.set({ phase: 'selected', self, pending: null, candidate: null, busy: false, error: null })
+    this.set({ phase: 'selected', self, pending: null, candidate: null, busy: false, error: null, renewal: null })
     clearTimeout(this.expiryTimer)
     this.expiryTimer = setTimeout(this.tick, Math.max(1, self.expiresAt * 1000 - Date.now()))
     const flow = this.state.flow, pair = this.selected && { ...this.selected }, epoch = this.epoch, revision = this.revision
@@ -282,13 +288,13 @@ export class Controller {
       if (this.selected && !sameSession(this.selected, result)) { this.changed(); throw new Stale() }
       this.selected = { actorId: result.actorId, browserSessionId: result.browserSessionId, provider: result.provider, sourceProfile: result.sourceProfile }
     }
-    this.set({ phase: 'proof-pending', self: null, pending: result, candidate: null, busy: false, error: null })
+    this.set({ phase: 'proof-pending', self: null, renewal: null, pending: result, candidate: null, busy: false, error: null })
     this.schedulePoll()
   }
   private replace(): boolean {
     if (!this.alive) return false
     this.invalidate(); this.selected = null; this.client = NewMultiClient()
-    this.set({ phase: 'booting', self: null, candidate: null, pending: null, busy: true, error: null, ordinaryEntry: false })
+    this.set({ phase: 'booting', self: null, renewal: null, candidate: null, pending: null, busy: true, error: null, ordinaryEntry: false })
     return true
   }
   // An explicit user action is the only way a live document adopts a changed
@@ -402,27 +408,48 @@ export class Controller {
   }
   private schedulePoll(): void {
     clearTimeout(this.pollTimer)
-    if (!this.alive || document.visibilityState === 'hidden' || this.state.candidate || this.state.pending?.provider !== 'privado') return
+    if (!this.alive || document.visibilityState === 'hidden' || this.state.candidate || (this.state.pending ?? this.state.renewal)?.provider !== 'privado') return
     this.pollTimer = setTimeout(() => { void this.poll() }, 1000)
   }
   private async poll(): Promise<void> {
-    const pending = this.state.pending
+    const pending = this.state.pending ?? this.state.renewal, early = !this.state.pending
     if (!pending?.requestId || pending.provider !== 'privado' || document.visibilityState === 'hidden' || this.latest.has('poll')) return
-    if (pending.expiresAt <= Date.now() / 1000) { this.set({ phase: 'anonymous', pending: null, candidate: null, error: 'proof_expired' }); return }
+    if (pending.expiresAt <= Date.now() / 1000) {
+      // An unanswered early request leaves the token usable until its expiry.
+      if (early) this.set({ renewal: null, candidate: null })
+      else this.set({ phase: 'anonymous', pending: null, candidate: null, error: 'proof_expired' })
+      return
+    }
     await this.work('poll', async op => {
-      const result = await this.client.previewPrivado(pending.requestId!); this.check(op)
-      if (this.state.pending?.requestId !== pending.requestId) throw new Stale()
+      let result
+      try { result = await this.client.previewPrivado(pending.requestId!); this.check(op) }
+      catch (error) {
+        if (early && error instanceof RenewalDeferred) { this.check(op); this.deferRenewal(pending.requestId!); return }
+        if (early && this.settledRenewal(op, pending.requestId!, error)) return
+        throw error
+      }
+      if ((this.state.pending ?? this.state.renewal)?.requestId !== pending.requestId) throw new Stale()
       this.set({ candidate: result.status === 'candidate' ? result : null })
     })
     this.schedulePoll()
   }
   confirm = async (): Promise<void> => {
     const candidate = this.state.candidate
-    if (!candidate || this.state.busy) return
-    this.retireWallet()
-    clearTimeout(this.pollTimer); this.set({ busy: true, error: null })
+    if (!candidate || this.state.busy || this.latest.has('confirm')) return
+    // An early confirmation keeps the signed-in console and its views: no busy
+    // state, which would retire their ownership, and no wallet retirement.
+    const early = !this.state.pending && !!this.state.renewal
+    clearTimeout(this.pollTimer)
+    if (!early) { this.retireWallet(); this.set({ busy: true, error: null }) }
     await this.work('confirm', async op => {
-      const result = await this.client.confirmPrivado(candidate); this.check(op); await this.accept(op, result)
+      let result
+      try { result = await this.client.confirmPrivado(candidate); this.check(op) }
+      catch (error) {
+        if (early && error instanceof RenewalDeferred) { this.check(op); this.deferRenewal(candidate.requestId); return }
+        if (early && this.settledRenewal(op, candidate.requestId, error)) return
+        throw error
+      }
+      await this.accept(op, result)
     })
   }
   cancel = async (): Promise<void> => {
@@ -430,7 +457,7 @@ export class Controller {
     const id = this.state.pending?.requestId
     // Cancellation also changes the shared browser marker under its lock.
     // Keep new sign-in gestures disabled until that owned change finishes.
-    this.invalidate(); this.set({ self: null, pending: null, candidate: null, busy: !!id, phase: 'anonymous', error: null, ordinaryEntry: false })
+    this.invalidate(); this.set({ self: null, renewal: null, pending: null, candidate: null, busy: !!id, phase: 'anonymous', error: null, ordinaryEntry: false })
     if (!id) return
     await this.work('cancel', async op => { await this.client.cancelPrivado(id); this.check(op); this.set({ busy: false }) })
   }
@@ -469,7 +496,7 @@ export class Controller {
   logout = async (): Promise<void> => {
     const pair = this.selected && { ...this.selected }
     if (!pair || this.state.busy) return
-    this.invalidate(); this.set({ self: null, pending: null, candidate: null, busy: true })
+    this.invalidate(); this.set({ self: null, renewal: null, pending: null, candidate: null, busy: true })
     await this.work('logout', async op => {
       await this.client.logout(pair); this.check(op)
       this.selected = null; this.set({ phase: 'anonymous', busy: false, error: null })
@@ -498,15 +525,59 @@ export class Controller {
     }
     if (this.state.pending && this.state.pending.expiresAt <= Date.now() / 1000) {
       this.invalidate()
-      this.set({ self: null, pending: null, candidate: null, busy: false, phase: 'anonymous', error: 'proof_expired' }); return
+      this.set({ self: null, renewal: null, pending: null, candidate: null, busy: false, phase: 'anonymous', error: 'proof_expired' }); return
     }
-    if (this.state.self && this.state.self.expiresAt <= Date.now() / 1000) { this.retireWallet(); this.uiRevision++; this.set({ self: null }) }
-    if (this.selected && this.state.phase === 'selected' && !this.state.busy && document.visibilityState !== 'hidden' &&
-      (!this.state.self || this.state.self.expiresAt <= Date.now() / 1000 + 5)) void this.refresh()
+    if (this.state.self && this.state.self.expiresAt <= Date.now() / 1000) {
+      this.retireWallet(); this.uiRevision++
+      this.set({ self: null, renewal: null, candidate: this.state.renewal ? null : this.state.candidate })
+    }
+    if (this.selected && this.state.phase === 'selected' && !this.state.busy && document.visibilityState !== 'hidden') {
+      if (!this.state.self || this.state.self.expiresAt <= Date.now() / 1000 + 5) { void this.refresh(); return }
+      this.syncRenewal()
+      // Only where the console and its re-verification notice are shown.
+      if (!this.state.renewal && !this.state.flow && !this.latest.has('refresh') && adminLocation(location) && this.client.renewDue(this.selected)) void this.renewEarly()
+    }
+  }
+  // Mirror a same-session fresh-proof request from the shared context, also
+  // one another tab started. The console stays mounted while it is pending.
+  private syncRenewal(): void {
+    if (!this.selected || this.state.phase !== 'selected' || !this.state.self || this.state.pending || this.state.flow) return
+    const found = this.client.renewal(this.selected), current = this.state.renewal ?? null
+    const next = found && found.requestId !== this.dismissed ? found : null
+    if (next?.requestId === current?.requestId && next?.expiresAt === current?.expiresAt) return
+    this.set({ renewal: next, candidate: null })
+    if (next) this.schedulePoll()
+  }
+  // Renewal before expiry: the client either issues a new token or keeps the
+  // current one while a fresh proof is pending. Neither changes scopeRevision.
+  private renewEarly = async (): Promise<void> => {
+    if (!this.selected || !this.state.self || this.state.busy || this.state.phase !== 'selected' || this.state.pending || this.state.flow || this.state.renewal) return
+    const expected = { ...this.selected }
+    await this.work('refresh', async op => {
+      const result = await this.client.needAccess(expected); this.check(op)
+      if (result.status !== 'access') { await this.outcome(op, result); return }
+      const self = this.state.self
+      // Same token kept (proof pending, transient failure or same-expiry reissue): no swap.
+      if (self && result.access.actorId === self.actorId && result.access.expiresAt === self.expiresAt) { this.syncRenewal(); return }
+      await this.accept(op, result.access)
+    })
+  }
+  // Only for a renewal pending beside a usable token: another tab already
+  // finished it, so the same session continues. Every other failure fails closed.
+  private settledRenewal(op: Owner, requestId: string, error: unknown): boolean {
+    if (error instanceof Stale || !this.owns(op) || !this.selected || this.state.pending || this.state.renewal?.requestId !== requestId ||
+      !this.state.self || this.state.self.expiresAt <= Date.now() / 1000 || !this.client.renewalSettled(this.selected, requestId)) return false
+    this.set({ renewal: null, candidate: null, busy: false }); return true
+  }
+  // A transient early failure: stop following this request and keep working
+  // with the current token. At its expiry the ordinary fresh-proof path runs.
+  private deferRenewal(requestId: string): void {
+    this.dismissed = requestId
+    if (this.state.renewal?.requestId === requestId) this.set({ renewal: null, candidate: null })
   }
   private expireFlow(): void {
     this.invalidate(); sessionStorage.removeItem(FLOW_KEY)
-    this.set({ flow: null, self: null, pending: null, candidate: null, busy: false, phase: 'failed', error: 'flow_expired', ordinaryEntry: false })
+    this.set({ flow: null, self: null, renewal: null, pending: null, candidate: null, busy: false, phase: 'failed', error: 'flow_expired', ordinaryEntry: false })
   }
   private navigation = (): void => {
     // Back/Forward inside the ordinary selected-account UI is presentation
@@ -519,7 +590,7 @@ export class Controller {
         if (marker?.phase === 'active' && sameSession(this.selected, multiPair(marker))) { this.retireWallet(); return }
       } catch { /* Invalid shared context falls through to the original deny. */ }
     }
-    this.invalidate(); this.set({ phase: 'failed', self: null, pending: null, candidate: null, busy: false, error: 'login_required', ordinaryEntry: false })
+    this.invalidate(); this.set({ phase: 'failed', self: null, renewal: null, pending: null, candidate: null, busy: false, error: 'login_required', ordinaryEntry: false })
   }
   private suspend = (event: PageTransitionEvent): void => {
     this.flushSuspension(this.stop)
@@ -533,7 +604,7 @@ export class Controller {
   stop = (): void => {
     this.alive = false; this.invalidate(); clearInterval(this.tickTimer)
     this.selected = null; this.client = NewMultiClient()
-    this.set({ phase: 'failed', self: null, flow: null, pending: null, candidate: null, busy: false, error: 'login_required', ordinaryEntry: false })
+    this.set({ phase: 'failed', self: null, renewal: null, flow: null, pending: null, candidate: null, busy: false, error: 'login_required', ordinaryEntry: false })
     window.removeEventListener('storage', this.storage); window.removeEventListener('pagehide', this.suspend)
     window.removeEventListener('pageshow', this.resume)
     window.removeEventListener('popstate', this.navigation); document.removeEventListener('visibilitychange', this.visibility)

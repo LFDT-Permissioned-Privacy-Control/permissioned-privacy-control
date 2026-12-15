@@ -97,7 +97,18 @@ status=proof_required, provider=privado, principalKind=human, mode=renew,
 requestId, requestUri, expiresAt, actorId, browserSessionId, sourceProfile
 ```
 
-This outcome has no access token and sets zero cookies. It captures the SAME
+Renewal reissues an access token from the family's stored proof evidence,
+keeping that evidence's original cutoff, until the evidence enters its final
+fresh-proof window: 60 seconds before the cutoff, or half of a shorter evidence
+lifetime. Inside the window, and after the cutoff, renewal returns the
+proof-required outcome above instead. Asking early neither rotates, revokes nor extends anything:
+tokens already issued keep their own expiry. The window is checked again under
+the family lock and at the reissue's final commit gate. The token issued after
+the new proof gets its own five-minute bound and is also capped by the request's
+own five-minute expiry: a proof confirmed X seconds after the request yields at
+most 300 − X seconds.
+
+The proof-required outcome has no access token and sets zero cookies. It captures the SAME
 family, actor, recipient, current generation and handle. Completion rotates
 that family once; it never creates a new family or extends its original
 seven-day cutoff. A wrong expected pair rejects before family/provider work.
@@ -200,7 +211,26 @@ a sealed original flow, but completion still re-verifies it.
 explicit version2 marker, at most 2 KiB. It stores only provider/profile,
 actor/family and a bounded PUBLIC request UUID/mode/expiry/capture. It stores no
 token, proof, roles, secret nonce or holder DID. Live flow UUIDs survive reload
-and are reused across tabs without creating another renewal request. Only a
+and are reused across tabs without creating another renewal request. A
+same-session renewal proof request keeps the context active: each tab keeps
+using its own unexpired in-memory token and needs the proof only at that
+token's expiry. A tab renews once, 10 seconds inside the broker's window as the
+browser sees its token's lifetime (min(60, lifetime/2) − 10 seconds before
+expiry). If that only reissued the same expiry, as when the browser clock runs
+ahead, it retries once at half that lead. It does not renew again while the
+proof is pending. During that renewal request and during the renewal
+confirmation the context stays active for the same session, so other tabs see
+no account change; the origin lock serializes every writer. A transient failure
+there leaves the still-valid token in use and drops only that early attempt; an
+ambiguous confirmation is never retried, and the ordinary fresh-proof path runs
+at the token's expiry. If only previewing failed and the shared context later shows no pending
+request (normally because another tab confirmed it), the tab renews early once
+more to pick up the new token. Transient
+means no response or a timeout, HTTP 429, a 5xx without the broker's JSON error
+body (infrastructure in front of it), or a 5xx whose JSON body carries the
+broker's own `authentication_unavailable` or `busy` code. Requests do not follow redirects: a
+redirect, such as from an upstream sign-in gateway, is a denial. Logout, a
+changed account and an explicit denial still deny at once. Only a
 truly absent marker with no remembered identity may bootstrap. Existing
 hard-denied state never silently bootstraps. Wallet waiting occurs outside Web
 Locks; preview and confirmation use short locked operations. Confirmation

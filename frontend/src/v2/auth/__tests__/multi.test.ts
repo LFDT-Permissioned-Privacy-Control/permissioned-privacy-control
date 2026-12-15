@@ -3,7 +3,7 @@ import { webcrypto } from 'node:crypto'
 import { NewMultiClient } from '../multiClient'
 import { activeMulti, decodeMarker, deniedMulti, readMultiMarker, writeMultiMarker } from '../multiContext'
 import { Candidate, multiAccess, MultiSession, proofRequired, requestUri } from '../multiProtocol'
-import { access } from '../protocol'
+import { access, RenewalDeferred } from '../protocol'
 
 // Deterministic unit serialization seam only. Real origin Web Locks and cookies
 // are exercised by the separate Chrome/Go HTTP qualification harness.
@@ -116,8 +116,8 @@ describe('non-authorizing continuation and explicit completion', () => {
       if (url.endsWith('/renew')) return response(pending())
       if (url.endsWith('/preview')) return response(candidate())
       if (url.endsWith('/complete')) {
-        expect(readMultiMarker()?.pendingFlow).toBeNull()
-        expect(readMultiMarker()?.phase).toBe('require-login')
+        // A renewal confirmation keeps the same session active, without the request.
+        expect(readMultiMarker()).toEqual(activeMulti(pair))
         return response(credential())
       }
       throw new Error('unexpected route')
@@ -198,5 +198,199 @@ describe('non-authorizing continuation and explicit completion', () => {
     await expect(client.confirmPrivado(selected as Candidate)).rejects.toThrow('login_required')
     spy.mockRestore()
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('early re-verification keeps the current token until its own expiry', () => {
+  afterEach(() => vi.restoreAllMocks())
+  const renewed = () => ({ ...credential(), accessToken: 'd.e.f', expiresAt: now + 400 })
+  const at = (seconds: number) => vi.spyOn(Date, 'now').mockReturnValue((now + seconds) * 1000)
+  const failure = (status: number, error = 'authentication_unavailable') => new Response(JSON.stringify({ error }), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
+  function server(routes: Record<string, () => unknown>) {
+    const fetch = vi.fn(async (url: string) => {
+      const route = Object.keys(routes).find(name => url.endsWith('/' + name))
+      if (!route) throw new Error('unexpected route ' + url)
+      const value = await routes[route]()
+      return value instanceof Response ? value : response(value)
+    })
+    vi.stubGlobal('fetch', fetch); return fetch
+  }
+  it('asks for a fresh proof in the final minute and keeps using the still-valid token in every tab', async () => {
+    let renew: () => unknown = credential
+    const fetch = server({ renew: () => renew() })
+    const tabA = NewMultiClient(), tabB = NewMultiClient()
+    await tabA.restore(); await tabB.restore()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const clock = at(130)
+    expect(tabA.renewDue(pair)).toBe(false)
+    clock.mockReturnValue((now + 150) * 1000)
+    expect(tabA.renewDue(pair)).toBe(true)
+    renew = pending
+    const kept = await tabA.needAccess(pair)
+    expect(kept).toEqual({ status: 'access', access: expect.objectContaining({ accessToken: 'a.b.c', expiresAt: now + 200 }) })
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ mode: 'renew', expectedActorId: actorA, expectedSessionId: familyA })
+    expect(readMultiMarker()).toEqual(activeMulti(pair, { kind: 'privado', mode: 'renew', requestId: requestA, sourceProfile: 'role',
+      expiresAt: now + 200, expectedActorId: actorA, expectedSessionId: familyA }))
+    expect(tabA.renewal(pair)?.requestId).toBe(requestA)
+    expect(tabA.renewDue(pair)).toBe(false)
+    expect((await tabA.needAccess(pair)).status).toBe('access')
+    expect((await tabB.needAccess(pair)).status).toBe('access')
+    expect(tabB.renewal(pair)?.requestId).toBe(requestA)
+    expect(fetch).toHaveBeenCalledTimes(3) // No second request while the proof is pending.
+    expect(localStorage.getItem('ops-v2.browser-context')).not.toContain('a.b.c')
+    clock.mockReturnValue((now + 196) * 1000)
+    expect((await tabA.needAccess(pair)).status).toBe('proof_required')
+    expect((await tabB.needAccess(pair)).status).toBe('proof_required')
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+  it('swaps to the new token after the fresh proof is confirmed', async () => {
+    let renew: () => unknown = credential
+    server({ renew: () => renew(), preview: candidate, complete: renewed })
+    const client = NewMultiClient(); await client.restore()
+    at(150); renew = pending
+    await client.needAccess(pair)
+    const selected = await client.previewPrivado(requestA)
+    expect((await client.confirmPrivado(selected as Candidate)).accessToken).toBe('d.e.f')
+    expect(readMultiMarker()).toEqual(activeMulti(pair))
+    expect(client.renewal(pair)).toBeNull()
+    expect(await client.needAccess(pair)).toEqual({ status: 'access', access: expect.objectContaining({ accessToken: 'd.e.f' }) })
+  })
+  it('reports a renewal settled elsewhere only for an active same-session context', async () => {
+    let renew: () => unknown = credential
+    server({ renew: () => renew() })
+    const client = NewMultiClient(); await client.restore()
+    at(150); renew = pending
+    await client.needAccess(pair)
+    expect(client.renewalSettled(pair, requestA)).toBe(false)
+    writeMultiMarker(activeMulti(pair))
+    expect(client.renewalSettled(pair, requestA)).toBe(true)
+    writeMultiMarker(deniedMulti(pair))
+    expect(client.renewalSettled(pair, requestA)).toBe(false)
+    writeMultiMarker(activeMulti({ ...pair, browserSessionId: requestA }))
+    expect(client.renewalSettled(pair, requestA)).toBe(false)
+  })
+  it('retries an early renewal that only reissued the same expiry once, at half the lead', async () => {
+    let renew: () => unknown = credential
+    const fetch = server({ renew: () => renew() })
+    const client = NewMultiClient(); await client.restore()
+    const clock = at(149)
+    expect(client.renewDue(pair)).toBe(false) // Lead is min(60, lifetime/2) - 10 = 50 s.
+    clock.mockReturnValue((now + 150) * 1000)
+    expect((await client.needAccess(pair)).status).toBe('access')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    clock.mockReturnValue((now + 170) * 1000)
+    expect(client.renewDue(pair)).toBe(false)
+    clock.mockReturnValue((now + 175) * 1000)
+    expect(client.renewDue(pair)).toBe(true)
+    renew = pending
+    expect(await client.needAccess(pair)).toEqual({ status: 'access', access: expect.objectContaining({ accessToken: 'a.b.c' }) })
+    expect(client.renewal(pair)?.requestId).toBe(requestA)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+  it('stops early attempts after the retry also reissued the same expiry', async () => {
+    const fetch = server({ renew: credential })
+    const client = NewMultiClient(); await client.restore()
+    const clock = at(150); await client.needAccess(pair)
+    clock.mockReturnValue((now + 175) * 1000); await client.needAccess(pair)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    clock.mockReturnValue((now + 190) * 1000)
+    expect(client.renewDue(pair)).toBe(false); await client.needAccess(pair)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+  it('keeps the same session active while an early renewal or its confirmation is in flight', async () => {
+    let renew: () => unknown = credential, seen: unknown[] = []
+    server({ renew: () => { seen.push(readMultiMarker()); return renew() }, preview: candidate,
+      complete: () => { seen.push(readMultiMarker()); return renewed() } })
+    const client = NewMultiClient(); await client.restore(); seen = []
+    at(150); renew = pending
+    await client.needAccess(pair)
+    const selected = await client.previewPrivado(requestA)
+    await client.confirmPrivado(selected as Candidate)
+    expect(seen).toEqual([activeMulti(pair), activeMulti(pair)])
+  })
+  it.each([['a server error', () => failure(503)], ['rate limiting', () => failure(429)], ['a network failure', () => { throw new TypeError('network') }]])(
+    'keeps the still-valid token after %s in the early renewal', async (_name, error) => {
+      let renew: () => unknown = credential
+      const fetch = server({ renew: () => renew() })
+      const client = NewMultiClient(); await client.restore()
+      const clock = at(150); renew = error
+      expect(await client.needAccess(pair)).toEqual({ status: 'access', access: expect.objectContaining({ accessToken: 'a.b.c' }) })
+      expect(readMultiMarker()).toEqual(activeMulti(pair))
+      expect(client.renewDue(pair)).toBe(false)
+      clock.mockReturnValue((now + 196) * 1000); renew = pending
+      expect((await client.needAccess(pair)).status).toBe('proof_required') // Ordinary behaviour at real expiry.
+      expect(fetch).toHaveBeenCalledTimes(3)
+    })
+  it.each([['unauthorized', 'authentication_unavailable'], ['reauthentication_required', 'login_required'], ['session_changed', 'session_changed'], ['redirect', 'authentication_unavailable']])(
+    'fails closed when the early renewal is explicitly denied (%s)', async (error, code) => {
+      let renew: () => unknown = credential
+      server({ renew: () => renew() })
+      const client = NewMultiClient(); await client.restore()
+      at(150); renew = () => error === 'redirect' ? new Response(null, { status: 302, headers: { Location: 'https://gateway.test/login' } }) : failure(error === 'unauthorized' ? 401 : 403, error)
+      await expect(client.needAccess(pair)).rejects.toThrow(code)
+      expect(readMultiMarker()).toEqual(deniedMulti(pair))
+      await expect(client.needAccess(pair)).rejects.toThrow()
+    })
+  it('a transient preview failure keeps the token and the request; an explicit one signs out', async () => {
+    let renew: () => unknown = credential, previewed: () => unknown = () => failure(503)
+    server({ renew: () => renew(), preview: () => previewed() })
+    const client = NewMultiClient(); await client.restore()
+    at(150); renew = pending
+    await client.needAccess(pair)
+    const marker = readMultiMarker()
+    await expect(client.previewPrivado(requestA)).rejects.toBeInstanceOf(RenewalDeferred)
+    expect(readMultiMarker()).toEqual(marker)
+    expect((await client.needAccess(pair)).status).toBe('access')
+    previewed = () => failure(409, 'session_changed')
+    await expect(client.previewPrivado(requestA)).rejects.toThrow('session_changed')
+    expect(readMultiMarker()).toEqual(deniedMulti(pair))
+  })
+  it('after a transient preview failure, renews early once more when another tab settled the request', async () => {
+    let renew: () => unknown = credential
+    const fetch = server({ renew: () => renew(), preview: () => failure(503) })
+    const client = NewMultiClient(); await client.restore()
+    at(150); renew = pending
+    await client.needAccess(pair)
+    await expect(client.previewPrivado(requestA)).rejects.toBeInstanceOf(RenewalDeferred)
+    expect(client.renewDue(pair)).toBe(false) // Still pending elsewhere: keep waiting.
+    writeMultiMarker(activeMulti(pair)) // Another tab confirmed the proof.
+    expect(client.renewDue(pair)).toBe(true)
+    renew = renewed
+    expect(await client.needAccess(pair)).toEqual({ status: 'access', access: expect.objectContaining({ accessToken: 'd.e.f' }) })
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/renew'))).toHaveLength(3)
+    expect(client.renewDue(pair)).toBe(false)
+  })
+  it('makes that extra early renewal only once', async () => {
+    let renew: () => unknown = credential
+    const fetch = server({ renew: () => renew(), preview: () => failure(503) })
+    const client = NewMultiClient(); await client.restore()
+    at(150); renew = pending
+    await client.needAccess(pair)
+    await expect(client.previewPrivado(requestA)).rejects.toBeInstanceOf(RenewalDeferred)
+    writeMultiMarker(activeMulti(pair)); renew = credential
+    await client.needAccess(pair)
+    expect(client.renewDue(pair)).toBe(false); await client.needAccess(pair)
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/renew'))).toHaveLength(3)
+  })
+  it('a transient confirmation failure keeps the token without reusing the request; an explicit one signs out', async () => {
+    for (const [completed, expected] of [[() => failure(503), 'deferred'], [() => failure(401, 'unauthorized'), 'denied']] as const) {
+      localStorage.clear()
+      let renew: () => unknown = credential
+      server({ renew: () => renew(), preview: candidate, complete: completed })
+      const client = NewMultiClient(); await client.restore()
+      const clock = at(150); renew = pending
+      await client.needAccess(pair)
+      const selected = await client.previewPrivado(requestA)
+      if (expected === 'deferred') {
+        await expect(client.confirmPrivado(selected as Candidate)).rejects.toBeInstanceOf(RenewalDeferred)
+        expect(readMultiMarker()).toEqual(activeMulti(pair))
+        expect(await client.needAccess(pair)).toEqual({ status: 'access', access: expect.objectContaining({ accessToken: 'a.b.c' }) })
+        expect(client.renewDue(pair)).toBe(false)
+      } else {
+        await expect(client.confirmPrivado(selected as Candidate)).rejects.toThrow('authentication_unavailable')
+        expect(readMultiMarker()).toEqual(deniedMulti(pair))
+      }
+      clock.mockRestore()
+    }
   })
 })

@@ -176,7 +176,9 @@ func (s *Service) renewMulti(ctx context.Context, handle string, recipient Recip
 		if _, e = s.privadoEvidenceFacts(family, *payload.Evidence, now); e != nil {
 			return nil, e
 		}
-		if now.Unix() < payload.Evidence.NotAfter {
+		// Inside the final window a renewal asks for a fresh proof while the
+		// caller's current token stays valid until its own expiry.
+		if now.Unix() < payload.Evidence.proofFrom() {
 			access, needsProof, e := s.renewPrivadoEvidence(ctx, claims, recipient, handle)
 			if e != nil {
 				return nil, e

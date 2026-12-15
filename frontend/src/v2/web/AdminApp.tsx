@@ -17,10 +17,11 @@ import { Users, KeyRound, Scale, FileKey, ScrollText, Activity, Settings } from 
 import { getSourcePage, sourcePagePath } from './navigation'
 import { ConfigurationViewer } from './configurationViewer'
 import { SourceViewProvider } from './sourceViewState'
+import { RenewalNotice } from './RenewalNotice'
 import './style.css'
 
 const LocalDemoHost = import.meta.env.VITE_OPS_LOCAL_DEMO === '1' ? lazy(() => import('./LocalDemoHost')) : null
-function SelectedAccount({ controller, state, viewer }: { controller: Controller; state: State; viewer: ConfigurationViewer }) {
+function SelectedAccount({ controller, state, viewer, demoSlot }: { controller: Controller; state: State; viewer: ConfigurationViewer; demoSlot?: React.ReactNode }) {
   const location = useLocation(), navigate = useNavigate(), view = useSyncExternalStore(viewer.subscribe, viewer.snapshot)
   const self = state.self!, admin = hasAdminRole(self), account = location.pathname === '/account' || location.pathname === '/admin/account'
   const profile = state.profiles.find(p => p.id === self.sourceProfile)
@@ -52,6 +53,7 @@ function SelectedAccount({ controller, state, viewer }: { controller: Controller
   const policySection = activeSection === 'compliance' || activeSection === 'disclosure' ? activeSection : null
   const policySource = sourcePage?.id === 'compliance-source' || sourcePage?.id === 'disclosure-source'
   return <AdminLayout accountMenu={menu} showNavigation={admin} navigation={navigation}>
+    <RenewalNotice controller={controller} state={state} demoSlot={demoSlot} />
     {admin && policySection && <Tabs value={policySource ? 'source' : 'live'} onValueChange={value => navigate(withScope(value === 'source' ? sourcePagePath(policySection === 'compliance' ? 'compliance-source' : 'disclosure-source') : '/admin/' + policySection))} aria-label={policySection === 'compliance' ? 'Compliance pages' : 'Disclosure pages'}>
       <TabsList className="mb-5"><TabsTrigger value="live">{policySection === 'compliance' ? 'Live data' : 'Cases'}</TabsTrigger><TabsTrigger value="source">{policySection === 'compliance' ? 'Policy' : 'Rules'}</TabsTrigger></TabsList>
     </Tabs>}
@@ -75,7 +77,7 @@ export function NativeAdminApp({ controller }: { controller: Controller }) {
   useEffect(() => { if (state.phase === 'anonymous' && (location.pathname.startsWith('/admin') || location.pathname === '/account')) navigate('/login', { replace: true }) }, [location.pathname, navigate, state.phase])
   useEffect(() => { if (location.pathname === '/admin/account') navigate('/account', { replace: true }) }, [location.pathname, navigate])
   const content = (demoSlot: React.ReactNode = null, demoBusy = false) => state.phase === 'selected' && state.self && state.self.expiresAt * 1000 > Date.now() && !state.flow && !state.pending && adminLocation(location)
-    ? <SelectedAccount key={`${controller.scopeRevision}:${state.self.actorId}`} controller={controller} state={state} viewer={viewer} />
+    ? <SelectedAccount key={`${controller.scopeRevision}:${state.self.actorId}`} controller={controller} state={state} viewer={viewer} demoSlot={demoSlot} />
     : <AuthenticationPage controller={controller} demoSlot={demoSlot} demoBusy={demoBusy} />
   return LocalDemoHost ? <Suspense fallback={content()}><LocalDemoHost controller={controller}>{content}</LocalDemoHost></Suspense> : content()
 }

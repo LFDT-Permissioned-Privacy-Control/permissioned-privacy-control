@@ -238,8 +238,11 @@ is retried automatically after an uncertain confirmation.
 
 For a direct OPS demo sign-in, keep the demo wallet window open to re-verify
 the same test identity automatically for up to 30 minutes. Closing the wallet,
-signing out, closing the OPS tab or switching accounts stops the helper. OPS
-may briefly show verification while a fresh proof is generated. This uses
+signing out, closing the OPS tab or switching accounts stops the helper. In the
+final minute before the current token expires, OPS asks for a fresh proof and
+the helper generates it in the background. The console stays open with a short
+**Re-verifying your identity…** notice and keeps the open page. If the proof is
+not confirmed before the token expires, OPS shows the verification screen. This uses
 fresh five-minute proofs and tokens; the 30-minute limit is for the demo helper,
 so a token already issued can expire after the helper stops. Explorer/application
 SSO and manually operated wallets keep their normal sign-in and renewal flow.

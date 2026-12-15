@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MultiAccess } from '../auth/multiProtocol'
+import { Candidate, MultiAccess, ProofRequired } from '../auth/multiProtocol'
 import { MultiBrowserAuthClient } from '../auth/multiClient'
 import { activeMulti, writeMultiMarker } from '../auth/multiContext'
 import { deniedMulti } from '../auth/multiContext'
@@ -8,7 +8,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { WalletProvider } from './wallet'
 import { Controller } from './controller'
 import { FLOW_KEY } from './protocol'
-import { AuthError } from '../auth/protocol'
+import { AuthError, RenewalDeferred } from '../auth/protocol'
 import { LocalDemoDriver } from './localDemoDriver'
 import { ConfigurationViewer } from './configurationViewer'
 import { fixtureEnvelope, org } from './configurationFixtures.test-support'
@@ -28,7 +28,8 @@ function fake(v = a) {
     restore: vi.fn(async () => { writeMultiMarker(activeMulti(v)); return { status: 'access', access: v } }),
     needAccess: vi.fn(async () => ({ status: 'access', access: v })),
     withAccess: vi.fn(async (_pair, fn) => ({ status: 'completed', value: await fn(v.accessToken) })),
-    cancelPrivado: vi.fn(async () => undefined), previewPrivado: vi.fn(), startPrivadoLogin: vi.fn(), confirmPrivado: vi.fn(), logout: vi.fn() }
+    cancelPrivado: vi.fn(async () => undefined), previewPrivado: vi.fn(), startPrivadoLogin: vi.fn(), confirmPrivado: vi.fn(), logout: vi.fn(),
+    renewDue: vi.fn((): boolean => false), renewal: vi.fn((): ProofRequired | null => null), renewalSettled: vi.fn((): boolean => false) }
 }
 let controller: Controller
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve() }
@@ -631,5 +632,137 @@ describe('central immutable wallet operation and renewal boundary', () => {
     expect(mocks.wallet.mock.calls.map(c => c[1])).toEqual(['/eth/link/challenge', '/eth/link/verify'])
     await controller.wallet.load(); expect(mocks.wallet.mock.calls.map(c => c[1])).toEqual(['/eth/link/challenge', '/eth/link/verify', '/eth/addresses'])
     expect(controller.wallet.snapshot().links[0].address).toBe(walletAddress)
+  })
+})
+
+describe('early re-verification keeps the console', () => {
+  const id = '55555555-5555-4555-8555-555555555555'
+  const request = (): ProofRequired => ({ status: 'proof_required', ...a, provider: 'privado', principalKind: 'human', mode: 'renew', requestId: id,
+    requestUri: location.origin + '/api/v2/auth/privado/requests/' + id, expiresAt: a.expiresAt + 240 })
+  const holder = (): Candidate => ({ status: 'candidate', requestId: id, holderDid: 'did:iden3:polygon:amoy:x3333333333', network: 'polygon:amoy',
+    actorId: a.actorId, sourceProfile: a.sourceProfile, proofDigest: 'sha256:' + 'b'.repeat(64), verifiedAt: Math.floor(Date.now() / 1000), expiresAt: a.expiresAt + 240 })
+  // A client whose final-minute renewal keeps the current token and leaves a
+  // same-session fresh-proof request in the shared context.
+  function earlyClient() {
+    const client = fake()
+    let pending: ProofRequired | null = null
+    client.renewDue.mockImplementation(() => !pending && Date.now() / 1000 >= a.expiresAt - 60)
+    client.needAccess.mockImplementation(async () => {
+      if (!pending && Date.now() / 1000 >= a.expiresAt - 60) pending = request()
+      return { status: 'access', access: a }
+    })
+    client.renewal.mockImplementation(() => pending)
+    client.previewPrivado.mockResolvedValue({ status: 'waiting', requestId: id, sourceProfile: a.sourceProfile, expiresAt: a.expiresAt + 240 })
+    return { client, settle: () => { pending = null } }
+  }
+  async function renewing() {
+    const { client, settle } = earlyClient()
+    history.replaceState(null, '', '/admin/rbac/organizations')
+    controller = new Controller(client as unknown as MultiBrowserAuthClient); await controller.start()
+    const revision = controller.scopeRevision, self = controller.snapshot().self
+    await vi.advanceTimersByTimeAsync(238000); await flush()
+    expect(client.needAccess).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(3000); await flush()
+    return { client, settle, revision, self }
+  }
+  it('starts a renewal in the final minute and keeps the same signed-in scope while the proof is pending', async () => {
+    const { client, revision, self } = await renewing()
+    const state = controller.snapshot()
+    expect(client.needAccess).toHaveBeenCalledTimes(1)
+    expect(state.phase).toBe('selected'); expect(state.self).toBe(self); expect(state.pending).toBeNull()
+    expect(state.renewal?.requestId).toBe(id)
+    expect(controller.scopeRevision).toBe(revision); expect(controller.ownsScope(revision, a.actorId)).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000); await flush()
+    expect(client.previewPrivado).toHaveBeenCalledWith(id)
+    expect(client.needAccess).toHaveBeenCalledTimes(1) // No second renewal while the proof is pending.
+  })
+  it('swaps the token after the fresh proof without changing the console scope', async () => {
+    const { client, revision } = await renewing()
+    client.previewPrivado.mockResolvedValue(holder())
+    await vi.advanceTimersByTimeAsync(1000); await flush()
+    expect(controller.snapshot().candidate?.requestId).toBe(id)
+    const next = { ...a, expiresAt: a.expiresAt + 240 }
+    client.confirmPrivado.mockResolvedValue(next); client.renewal.mockReturnValue(null)
+    await controller.confirm()
+    const state = controller.snapshot()
+    expect(state.phase).toBe('selected'); expect(state.self?.expiresAt).toBe(next.expiresAt); expect(state.renewal).toBeNull()
+    expect(controller.scopeRevision).toBe(revision); expect(controller.ownsScope(revision, a.actorId)).toBe(true)
+  })
+  it('falls back to the ordinary fresh-proof screen at the real expiry', async () => {
+    const { client, revision } = await renewing()
+    client.needAccess.mockResolvedValue(request() as never)
+    vi.setSystemTime(new Date(a.expiresAt * 1000)); await vi.advanceTimersByTimeAsync(1000); await flush()
+    const state = controller.snapshot()
+    expect(state.self).toBeNull(); expect(state.renewal).toBeNull(); expect(state.phase).toBe('proof-pending')
+    expect(controller.scopeRevision).toBeGreaterThan(revision); expect(controller.ownsScope(revision, a.actorId)).toBe(false)
+  })
+  it('keeps the session when another tab already confirmed the proof', async () => {
+    const { client, settle } = await renewing()
+    client.previewPrivado.mockResolvedValue(holder())
+    await vi.advanceTimersByTimeAsync(1000); await flush()
+    settle(); client.renewalSettled.mockReturnValue(true); client.confirmPrivado.mockRejectedValue(new AuthError('login_required'))
+    await controller.confirm()
+    const state = controller.snapshot()
+    expect(state.phase).toBe('selected'); expect(state.self?.actorId).toBe(a.actorId); expect(state.renewal).toBeNull(); expect(state.busy).toBe(false)
+  })
+  it('fails closed when the fresh proof cannot be confirmed', async () => {
+    const { client } = await renewing()
+    client.previewPrivado.mockResolvedValue(holder())
+    await vi.advanceTimersByTimeAsync(1000); await flush()
+    client.confirmPrivado.mockRejectedValue(new AuthError('authentication_unavailable'))
+    await controller.confirm()
+    const state = controller.snapshot()
+    expect(state.self).toBeNull(); expect(state.renewal).toBeNull(); expect(state.phase).toBe('failed')
+  })
+  it('lets an already-owned demo wallet prove early without leaving the console', async () => {
+    const { client } = earlyClient()
+    history.replaceState(null, '', '/admin/rbac/organizations')
+    controller = new Controller(client as unknown as MultiBrowserAuthClient); await controller.start()
+    const popup = { closed: false, close: vi.fn(), postMessage: vi.fn() }
+    writeMultiMarker(activeMulti(a, { kind: 'privado', mode: 'renew', requestId: id, sourceProfile: a.sourceProfile, expiresAt: a.expiresAt + 240, expectedActorId: a.actorId, expectedSessionId: a.browserSessionId }))
+    const driver = new LocalDemoDriver(controller, { origin: location.origin, walletOrigin: 'https://localhost:9444', nonce: () => 'a'.repeat(64), open: () => popup, listen: () => () => {}, navigate: vi.fn(), autoRenew: true })
+    Object.assign(driver, { demoSession: { persona: 'admin', nonce: 'a'.repeat(64), popup,
+      identity: { id: 'admin', profileId: a.sourceProfile, holderDid: 'did:iden3:polygon:mumbai:x3333333333' },
+      config: { network: 'polygon:mumbai' }, actor: a.actorId, session: a.browserSessionId,
+      profileDigest: self(a).sourceProfileDigest, until: Date.now() + 1800000 } })
+    try {
+      await vi.advanceTimersByTimeAsync(241000); await flush()
+      expect(controller.snapshot().phase).toBe('selected'); expect(controller.snapshot().renewal?.requestId).toBe(id)
+      expect(popup.postMessage).toHaveBeenCalledWith({ v: 1, type: 'prove', nonce: 'a'.repeat(64), persona: 'admin', requestUri: request().requestUri }, 'https://localhost:9444')
+    } finally { driver.dispose() }
+  })
+  it('confirms early without busy state, so the configuration view keeps its owner', async () => {
+    mocks.own.mockImplementation(async v => ({ ...self(v), organizations: [{ id: org, name: 'Bank', slug: 'bank', isOrgAdmin: true, isOrgReadonlyAdmin: false }] }))
+    const { client } = await renewing()
+    const viewer = new ConfigurationViewer(controller); viewer.observe()
+    const observation = viewer.snapshot().observation, busy: boolean[] = []
+    const stop = controller.subscribe(() => { busy.push(controller.snapshot().busy); viewer.observe() })
+    client.previewPrivado.mockResolvedValue(holder())
+    await vi.advanceTimersByTimeAsync(1000); await flush()
+    client.confirmPrivado.mockResolvedValue({ ...a, expiresAt: a.expiresAt + 240 }); client.renewal.mockReturnValue(null)
+    await controller.confirm(); stop()
+    expect(controller.snapshot().self?.expiresAt).toBe(a.expiresAt + 240)
+    expect(busy).not.toContain(true)
+    expect(viewer.snapshot().observation).toBe(observation)
+  })
+  it.each(['preview', 'confirmation'] as const)('drops the notice but keeps the session after a transient %s failure', async step => {
+    const { client } = await renewing()
+    if (step === 'preview') client.previewPrivado.mockRejectedValue(new RenewalDeferred())
+    else {
+      client.previewPrivado.mockResolvedValue(holder())
+      await vi.advanceTimersByTimeAsync(1000); await flush()
+      client.confirmPrivado.mockRejectedValue(new RenewalDeferred())
+      await controller.confirm()
+    }
+    await vi.advanceTimersByTimeAsync(3000); await flush()
+    const state = controller.snapshot()
+    expect(state.phase).toBe('selected'); expect(state.self?.actorId).toBe(a.actorId); expect(state.renewal).toBeNull(); expect(state.error).toBeNull()
+    expect(client.renewal).toHaveReturnedWith(expect.objectContaining({ requestId: id })) // Not re-adopted.
+  })
+  it('does not start an early renewal outside the console, where no notice is shown', async () => {
+    const { client } = earlyClient()
+    controller = new Controller(client as unknown as MultiBrowserAuthClient); await controller.start()
+    await vi.advanceTimersByTimeAsync(290000); await flush()
+    expect(client.needAccess).not.toHaveBeenCalled(); expect(controller.snapshot().renewal).toBeNull()
   })
 })

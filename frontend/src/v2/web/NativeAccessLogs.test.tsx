@@ -201,3 +201,33 @@ it('shows curated recorded reasons without inventing diagnostics for older recor
   expect(screen.getByText('Not recorded')).toHaveAttribute('title', 'not_recorded')
   expect(screen.getByText(/Older or unclassified/)).toBeInTheDocument()
 })
+
+it('keeps its filters across a token swap and searches again with the new token, with no stale-session error', async () => {
+  // Like the real controller, each scope's signal follows the signal it was captured with.
+  const linked = (value: OperationScope, signal: AbortSignal): OperationScope => {
+    const follow = new AbortController(); if (signal.aborted) follow.abort(); else signal.addEventListener('abort', () => follow.abort(), { once: true })
+    return { ...value, signal: follow.signal }
+  }
+  const first = scope(), second = scope(), held = delayed(), expires = now / 1000 + 540
+  const renewed = { ...second.value, identity: { ...second.value.identity, expires }, self: { ...second.value.self, expiresAt: expires } } as OperationScope
+  const controller = { scopeRevision: 1, captureOperations: vi.fn()
+    .mockImplementationOnce(async (signal: AbortSignal) => linked(first.value, signal))
+    .mockImplementationOnce(async (signal: AbortSignal) => linked(await held.promise as OperationScope, signal)) } as unknown as Controller
+  const state = (self: OperationScope['self']) => ({ phase: 'selected', self } as State)
+  const view = render(<MemoryRouter><NativeOperationsPage controller={controller} state={state(first.value.self)} section="logs" /></MemoryRouter>)
+  await screen.findByText(ref)
+  for (const s of [first, second]) s.request.mockResolvedValue(page([row({ method: 'eth_getLogs' })]))
+  fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'eth_getLogs' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() => expect(first.request.mock.calls.at(-1)![0]).toContain('eth_getLogs'))
+  view.rerender(<MemoryRouter><NativeOperationsPage controller={controller} state={state(renewed.self)} section="logs" /></MemoryRouter>)
+  await act(async () => { await Promise.resolve() })
+  expect(screen.queryByText(/no longer current/)).toBeNull(); expect(first.value.dispose).not.toHaveBeenCalled()
+  held.resolve(renewed)
+  await waitFor(() => expect(second.request).toHaveBeenCalled())
+  expect(second.request.mock.calls.at(-1)![0]).toContain('eth_getLogs')
+  expect(screen.getByLabelText('Method')).toHaveValue('eth_getLogs')
+  await screen.findByText(ref)
+  expect(screen.queryByText(/no longer current/)).toBeNull(); expect(first.value.dispose).toHaveBeenCalled()
+})
+

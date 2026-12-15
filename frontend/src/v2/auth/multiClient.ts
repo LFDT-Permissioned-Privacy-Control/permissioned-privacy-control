@@ -1,4 +1,4 @@
-import { AuthError, canonicalState, liveExpiry, object, text } from './protocol'
+import { AuthError, canonicalState, liveExpiry, object, RenewalDeferred, text, TransientAuthError } from './protocol'
 import { hashState, locked } from './context'
 import { takeCallback } from './callback'
 import { requestAuth } from './transport'
@@ -6,12 +6,18 @@ import { activeMulti, AzureFlow, deniedMulti, MultiMarker, multiPair, PrivadoFlo
   readMultiMarker, readLoginContext, requireMultiPair, unchangedLoginContext, unchangedMulti, writeMultiMarker } from './multiContext'
 import { AccessOutcome, Candidate, holderDid, LoginPending, MultiAccess, multiAccess, multiProviders,
   MultiSession, OperationOutcome, Pending, Preview, preview, privadoStart, PrivadoStart,
-  proofRequired, requestUri, sameSession, validSession } from './multiProtocol'
+  ProofRequired, proofRequired, requestUri, sameSession, validSession } from './multiProtocol'
 
 // Explicit version2 client. Tokens live only in this document; the shared
 // marker selects a context/flow and never establishes identity or permissions.
 export class MultiBrowserAuthClient {
   private memory: MultiAccess | null = null
+  // When this document received memory, and an expiry whose early renewal made
+  // no progress. Neither is a credential or leaves this document.
+  private memoryReceivedAt = 0
+  private earlyTried: { expiresAt: number; count: number } | null = null
+  // A pending request this document stopped previewing after a transient failure.
+  private deferredRequest: string | null = null
   private remembered: MultiSession | null = null
   private blocked = false
   private inFlight: { key: string; promise: Promise<AccessOutcome> } | null = null
@@ -98,7 +104,10 @@ export class MultiBrowserAuthClient {
         unchangedMulti(marker)
         this.candidate = result.status === 'candidate' ? { ...result } : null
         return { ...result }
-      } catch (error) { return this.fail(marker, error) }
+      } catch (error) {
+        if (error instanceof TransientAuthError && this.early(marker, flow)) { this.triedEarly(this.memory!.expiresAt, 2); this.deferredRequest = flow.requestId; throw new RenewalDeferred() }
+        return this.fail(marker, error)
+      }
     })
   }
 
@@ -113,13 +122,20 @@ export class MultiBrowserAuthClient {
       const body = { requestId: flow.requestId, expectedActorId: candidate.actorId,
         expectedHolderDid: candidate.holderDid, proofDigest: candidate.proofDigest,
         ...(flow.mode === 'renew' ? { expectedSessionId: flow.expectedSessionId } : {}) }
-      const inFlight = this.consume(marker) // Pending disappears BEFORE POST.
+      const keep = this.early(marker, flow) ? { ...this.memory! } : null, receivedAt = this.memoryReceivedAt
+      // Pending disappears BEFORE POST. A renewal of an active session keeps
+      // that same session active meanwhile, so other tabs see no account change.
+      const inFlight = this.consume(marker, flow.mode === 'renew' && marker.phase === 'active')
       try {
         const result = multiAccess(await requestAuth('privado/complete', body))
         if (result.provider !== 'privado' || result.sourceProfile !== flow.sourceProfile || result.actorId !== candidate.actorId ||
           flow.mode === 'renew' && result.browserSessionId !== flow.expectedSessionId) throw new AuthError('session_changed')
         return this.publish(inFlight, result)
-      } catch (error) { return this.fail(inFlight, error) }
+      } catch (error) {
+        // An ambiguous early confirmation is never retried; its request is dropped.
+        if (keep && error instanceof TransientAuthError && this.restoreEarly(inFlight, activeMulti(multiPair(marker)), keep, receivedAt)) throw new RenewalDeferred()
+        return this.fail(inFlight, error)
+      }
     })
   }
 
@@ -152,13 +168,77 @@ export class MultiBrowserAuthClient {
       if (this.blocked) throw new AuthError('login_required')
       this.remember(expected)
       if (marker.phase === 'active' && this.memory && sameSession(this.memory, expected) && this.memory.expiresAt > Date.now() / 1000 + 5) {
-        return { status: 'access' as const, access: { ...this.memory } }
+        // In the final minute ask once for renewal; a pending fresh proof
+        // keeps this still-valid token usable until its own expiry.
+        if (marker.pendingFlow || !this.dueNow(marker)) return { status: 'access' as const, access: { ...this.memory } }
+        this.deferredRequest = null
+        return this.rotate(marker, this.memory)
       }
       if (marker.pendingFlow) return this.pending(marker)
       if (marker.phase !== 'active') throw new AuthError('login_required')
       return this.rotate(marker)
     }))
     return this.checked(result)
+  }
+
+  // Whether the next needAccess for this session starts its early renewal.
+  renewDue(expected: MultiSession): boolean {
+    try {
+      const marker = readMultiMarker()
+      return !this.blocked && !!marker && marker.phase === 'active' && !marker.pendingFlow && !!this.memory &&
+        sameSession(multiPair(marker), expected) && sameSession(this.memory, expected) &&
+        this.memory.expiresAt > Date.now() / 1000 + 5 && this.dueNow(marker)
+    } catch { return false }
+  }
+  // A same-session fresh proof requested while the context stays active.
+  renewal(expected: MultiSession): ProofRequired | null {
+    try {
+      const marker = readMultiMarker(), flow = marker?.pendingFlow
+      if (this.blocked || !marker || marker.phase !== 'active' || flow?.kind !== 'privado' || flow.mode !== 'renew' ||
+        !sameSession(multiPair(marker), expected)) return null
+      const pending = this.pending(marker)
+      return pending.status === 'proof_required' ? pending : null
+    } catch { return null }
+  }
+  // True when the same session is active again without that request, for
+  // example because another tab confirmed it. A denied context never is.
+  renewalSettled(expected: MultiSession, requestId: string): boolean {
+    try {
+      const marker = readMultiMarker(), flow = marker?.pendingFlow
+      return !this.blocked && !!marker && marker.phase === 'active' && sameSession(multiPair(marker), expected) &&
+        !(flow?.kind === 'privado' && flow.requestId === requestId)
+    } catch { return false }
+  }
+  // Aim 10 s inside the broker's fresh-proof window, min(60, lifetime/2) before
+  // expiry. This document sees a shorter lifetime than the proof's, so it never
+  // asks earlier than the broker would. If that attempt only reissued the same
+  // expiry (a browser clock running ahead), retry once at half the lead.
+  // A preview this document gave up on transiently, which another tab has since
+  // settled, allows one more attempt to pick up the new evidence early.
+  private dueNow(marker: MultiMarker): boolean {
+    const memory = this.memory
+    if (!memory) return false
+    const tried = this.earlyTried?.expiresAt === memory.expiresAt ? this.earlyTried.count : 0
+    const settled = tried === 2 && !!this.deferredRequest && marker.phase === 'active' && !marker.pendingFlow
+    const lifetime = memory.expiresAt - Math.floor(this.memoryReceivedAt / 1000)
+    const lead = Math.max(0, Math.min(60, Math.floor(lifetime / 2)) - 10), at = tried === 0 || settled ? lead : tried === 1 ? Math.floor(lead / 2) : 0
+    return at > 5 && memory.expiresAt - Date.now() / 1000 <= at
+  }
+  private triedEarly(expiresAt: number, count?: number): void {
+    const previous = this.earlyTried?.expiresAt === expiresAt ? this.earlyTried.count : 0
+    this.earlyTried = { expiresAt, count: count ?? previous + 1 }
+  }
+  // A same-session renewal request beside this document's still-valid token.
+  private early(marker: MultiMarker, flow: PrivadoFlow): boolean {
+    const memory = this.memory
+    return flow.mode === 'renew' && marker.phase === 'active' && !!memory && sameSession(memory, multiPair(marker)) && memory.expiresAt > Date.now() / 1000 + 5
+  }
+  // After a transient early failure: restore the active context and this
+  // document's token, and make no further early attempt for that token.
+  private restoreEarly(inFlight: MultiMarker, next: MultiMarker, keep: MultiAccess, receivedAt: number): boolean {
+    try { unchangedMulti(inFlight); writeMultiMarker(next) } catch { return false }
+    this.memory = { ...keep }; this.memoryReceivedAt = receivedAt; this.triedEarly(keep.expiresAt, 2); this.blocked = false
+    return true
   }
 
   async withAccess<T>(expected: MultiSession, operation: (token: string) => Promise<T>): Promise<OperationOutcome<T>> {
@@ -192,8 +272,8 @@ export class MultiBrowserAuthClient {
     this.candidate = null; this.selectedHolder = null
     return initial
   }
-  private consume(marker: MultiMarker): MultiMarker {
-    const next = deniedMulti(marker)
+  private consume(marker: MultiMarker, keepActive = false): MultiMarker {
+    const next = keepActive ? activeMulti(multiPair(marker)) : deniedMulti(marker)
     writeMultiMarker(next)
     this.memory = null; this.candidate = null; this.selectedHolder = null
     return next
@@ -202,7 +282,7 @@ export class MultiBrowserAuthClient {
     unchangedMulti(inFlight)
     if (!liveExpiry(result.expiresAt)) throw new AuthError('login_required')
     writeMultiMarker(activeMulti(result))
-    this.remembered = this.pair(result); this.memory = { ...result }; this.blocked = false
+    this.remembered = this.pair(result); this.memory = { ...result }; this.memoryReceivedAt = Date.now(); this.blocked = false
     return { ...result }
   }
   private pending(marker: MultiMarker): Pending {
@@ -223,9 +303,10 @@ export class MultiBrowserAuthClient {
     if (marker.actorId !== null) this.remember(multiPair(marker))
     return { marker, flow }
   }
-  private async rotate(current: MultiMarker | null): Promise<AccessOutcome> {
-    const pair = current ? multiPair(current) : null
-    const inFlight = this.consume(current ?? deniedMulti())
+  // keep is this document's still-valid token during an early renewal.
+  private async rotate(current: MultiMarker | null, keep?: MultiAccess): Promise<AccessOutcome> {
+    const pair = current ? multiPair(current) : null, receivedAt = this.memoryReceivedAt
+    const inFlight = this.consume(current ?? deniedMulti(), !!keep && current?.phase === 'active')
     try {
       const body = pair ? { mode: 'renew', expectedActorId: pair.actorId, expectedSessionId: pair.browserSessionId } : { mode: 'bootstrap' }
       const data = await requestAuth('renew', body)
@@ -236,14 +317,26 @@ export class MultiBrowserAuthClient {
           sourceProfile: result.sourceProfile, expiresAt: result.expiresAt,
           expectedActorId: result.actorId, expectedSessionId: result.browserSessionId }
         unchangedMulti(inFlight)
-        writeMultiMarker({ ...deniedMulti(result), pendingFlow: flow })
+        // The context stays active: each tab may use its own token until that
+        // token's expiry, then needs this proof. Logout still denies at once.
+        writeMultiMarker(activeMulti(result, flow))
         this.remembered = this.pair(result)
+        if (keep && sameSession(keep, result) && keep.expiresAt > Date.now() / 1000 + 5) {
+          this.memory = { ...keep }; this.memoryReceivedAt = receivedAt
+          return { status: 'access', access: { ...keep } }
+        }
         return result
       }
       const result = multiAccess(data)
       if (pair && !sameSession(pair, result)) throw new AuthError('session_changed')
-      return { status: 'access', access: this.publish(inFlight, result) }
-    } catch (error) { return this.fail(inFlight, error) }
+      const published = this.publish(inFlight, result)
+      // A same-expiry reissue keeps measuring lifetime from the first receipt.
+      if (keep && published.expiresAt <= keep.expiresAt) { this.memoryReceivedAt = receivedAt; this.triedEarly(published.expiresAt) }
+      return { status: 'access', access: published }
+    } catch (error) {
+      if (keep && current && error instanceof TransientAuthError && this.restoreEarly(inFlight, current, keep, receivedAt)) return { status: 'access', access: { ...keep } }
+      return this.fail(inFlight, error)
+    }
   }
   private async checked(result: AccessOutcome): Promise<AccessOutcome> {
     try {

@@ -28,8 +28,18 @@ interface Intent {
 interface DemoSession { persona: DemoPersona; nonce: string; popup: DemoPopup; identity: DemoIdentity; config: DemoConfig; actor: string; session: string; profileDigest: string; until: number }
 const initial: DemoView = { active: false, persona: null, status: '', error: null, cancellable: false, renewing: false }
 
+// The same-session fresh-proof request: early (beside a still-valid token, with
+// the console mounted) or after expiry (the ordinary fresh-proof screen).
+export function renewalRequest(state: State): ProofRequired | null {
+  if (state.renewal) return state.renewal
+  return state.pending?.status === 'proof_required' ? state.pending : null
+}
+function earlyRenewal(state: State): boolean {
+  return state.phase === 'selected' && !!state.self && state.self.expiresAt * 1000 > Date.now() && !state.pending && !!state.renewal
+}
 export function canAssistDemoRenewal(state: State): boolean {
-  return state.phase === 'proof-pending' && !state.self && !state.error && state.pending?.status === 'proof_required' && state.pending.provider === 'privado' && state.pending.mode === 'renew'
+  const request = renewalRequest(state)
+  return (earlyRenewal(state) || state.phase === 'proof-pending' && !state.self) && !state.error && request?.status === 'proof_required' && request.provider === 'privado' && request.mode === 'renew'
 }
 
 export function canAssistDemoLogin(state: State): boolean {
@@ -59,7 +69,7 @@ export class LocalDemoDriver {
     if (this.disposed || this.intent || !demoOrigin(this.env.walletOrigin)) return
     this.stopDemoSession()
     const state = this.controller.snapshot()
-    const renewal = canAssistDemoRenewal(state) ? { ...state.pending as ProofRequired } : undefined
+    const renewal = canAssistDemoRenewal(state) ? { ...renewalRequest(state)! } : undefined
     const initialLogin = canAssistDemoLogin(state) ? { ...state.pending as LoginPending } : undefined
     if (state.busy || state.pending && !renewal && !initialLogin || state.phase === 'booting') return
     const now = Date.now(), flow = state.flow
@@ -82,7 +92,7 @@ export class LocalDemoDriver {
     const intent: Intent = { persona, nonce, popup: null, flow, flowExpiry: flow?.expiresAt, initialRevision: this.controller.scopeRevision,
       // First use can pause at Chrome's local certificate prompt. This wait
       // starts no replacement login and never extends an original request.
-      initialSelf: state.self, initialPending: state.pending, initialLogin, clickedContext, revision: renewal ? this.controller.scopeRevision : -1, renewal, pending: renewal ? state.pending! : undefined, phase: 'ready', deadline: Math.min(now + 120000, initialExpiry ? initialExpiry * 1000 : Infinity, flow?.expiresAt ? flow.expiresAt * 1000 : Infinity), confirmSent: false,
+      initialSelf: state.self, initialPending: state.pending, initialLogin, clickedContext, revision: renewal ? this.controller.scopeRevision : -1, renewal, pending: renewal ? renewalRequest(state)! : undefined, phase: 'ready', deadline: Math.min(now + 120000, initialExpiry ? initialExpiry * 1000 : Infinity, flow?.expiresAt ? flow.expiresAt * 1000 : Infinity), confirmSent: false,
       keepAlive: this.env.autoRenew === true && !renewal && !flow, keepUntil: now + 30 * 60 * 1000 }
     this.intent = intent
     this.stopMessages = this.env.listen(event => { const current = this.intent; if (current) this.message(current, event) })
@@ -99,6 +109,12 @@ export class LocalDemoDriver {
   }
   private sameFlow(i: Intent): boolean { return this.controller.snapshot().flow === i.flow && (!i.flow || i.flow.expiresAt === i.flowExpiry && i.flowExpiry * 1000 > Date.now()) }
   private owned(i: Intent): boolean { return !this.disposed && this.intent === i }
+  // An ordinary token capture may replace Self while an early renewal is
+  // pending; only the signed-in account must stay the same then.
+  private sameSelf(i: Intent, state: State): boolean {
+    if (i.renewal && earlyRenewal(state)) return !!i.initialSelf && state.self!.actorId === i.initialSelf.actorId
+    return state.self === i.initialSelf
+  }
   private initialLoginPinned(i: Intent): boolean {
     const saved = i.initialLogin, state = this.controller.snapshot(), pending = state.pending
     if (!saved) return !state.pending && !state.candidate
@@ -108,10 +124,12 @@ export class LocalDemoDriver {
       pending.requestUri === saved.requestUri && pending.expiresAt === saved.expiresAt && saved.expiresAt * 1000 > Date.now()
   }
   private renewalPinned(i: Intent): boolean {
-    const saved = i.renewal, state = this.controller.snapshot(), pending = state.pending
+    const saved = i.renewal, state = this.controller.snapshot(), pending = renewalRequest(state)
     if (!saved) return true
     try { unchangedLoginContext(i.clickedContext) } catch { return false }
-    return pending === i.pending && !state.self && pending?.status === 'proof_required' && pending.provider === saved.provider && pending.mode === saved.mode && pending.principalKind === saved.principalKind && pending.actorId === saved.actorId && pending.browserSessionId === saved.browserSessionId && pending.sourceProfile === saved.sourceProfile && pending.requestId === saved.requestId && pending.requestUri === saved.requestUri && pending.expiresAt === saved.expiresAt && saved.expiresAt * 1000 > Date.now()
+    // An early request keeps the same account signed in; after expiry none is.
+    const signedIn = earlyRenewal(state) ? state.self!.actorId === saved.actorId : !state.self
+    return pending === i.pending && signedIn && pending?.status === 'proof_required' && pending.provider === saved.provider && pending.mode === saved.mode && pending.principalKind === saved.principalKind && pending.actorId === saved.actorId && pending.browserSessionId === saved.browserSessionId && pending.sourceProfile === saved.sourceProfile && pending.requestId === saved.requestId && pending.requestUri === saved.requestUri && pending.expiresAt === saved.expiresAt && saved.expiresAt * 1000 > Date.now()
   }
   private context(i: Intent): boolean {
     const state = this.controller.snapshot()
@@ -124,7 +142,7 @@ export class LocalDemoDriver {
       if (!ready) { this.fail(i, 'The demo wallet identity configuration could not be verified.'); return }
       try { unchangedLoginContext(i.clickedContext) } catch { this.fail(i, 'The account changed. Choose a demo identity again.'); return }
       const state = this.controller.snapshot(), identity = ready.config.personas.find(p => p.id === i.persona)!
-      if (Date.now() >= i.deadline || this.controller.scopeRevision !== i.initialRevision || state.self !== i.initialSelf || (i.renewal ? !this.renewalPinned(i) || identity.profileId !== i.renewal.sourceProfile : !this.initialLoginPinned(i) || !!i.initialLogin && identity.profileId !== i.initialLogin.sourceProfile) || !this.sameFlow(i) || !state.profiles.some(p => p.provider === 'privado' && p.id === identity.profileId)) { this.fail(i, 'The sign-in changed. Start a fresh demo sign-in.'); return }
+      if (Date.now() >= i.deadline || this.controller.scopeRevision !== i.initialRevision || !this.sameSelf(i, state) || (i.renewal ? !this.renewalPinned(i) || identity.profileId !== i.renewal.sourceProfile : !this.initialLoginPinned(i) || !!i.initialLogin && identity.profileId !== i.initialLogin.sourceProfile) || !this.sameFlow(i) || !state.profiles.some(p => p.provider === 'privado' && p.id === identity.profileId)) { this.fail(i, 'The sign-in changed. Start a fresh demo sign-in.'); return }
       i.config = ready.config; i.identity = identity
       if (i.renewal) { this.prove(i, i.pending!); return }
       i.phase = 'starting'; i.deadline = Math.min(Date.now() + 25000, i.flow ? i.flow.expiresAt * 1000 : Infinity)
@@ -161,12 +179,12 @@ export class LocalDemoDriver {
     if (!i.popup || i.popup.closed || Date.now() >= i.deadline) { this.fail(i, i.phase === 'ready' ? 'The demo wallet did not connect. Check that it is running and its local certificate is accepted, then try again.' : 'The demo wallet closed or sign-in expired. Start a fresh sign-in.'); return }
     const state = this.controller.snapshot()
     if (i.phase === 'ready') {
-      if (this.controller.scopeRevision !== i.initialRevision || state.self !== i.initialSelf || (i.renewal ? !this.renewalPinned(i) : !this.initialLoginPinned(i)) || !this.sameFlow(i)) { this.fail(i, 'The sign-in changed. Start a fresh demo sign-in.'); return }
+      if (this.controller.scopeRevision !== i.initialRevision || !this.sameSelf(i, state) || (i.renewal ? !this.renewalPinned(i) : !this.initialLoginPinned(i)) || !this.sameFlow(i)) { this.fail(i, 'The sign-in changed. Start a fresh demo sign-in.'); return }
     } else if (i.phase !== 'starting') {
       if (i.phase === 'continuing' && this.controller.scopeRevision === i.revision && state.self === i.confirmedSelf && state.phase === 'selected' && !state.error && state.flow === null) { this.finish(i); return }
       if (!this.context(i)) { this.fail(i, 'The sign-in changed. Start a fresh demo sign-in.'); return }
       if (i.phase === 'proof') {
-        if (state.pending !== i.pending || state.self) { this.fail(i, 'The original verification request changed. Start a fresh sign-in.'); return }
+        if ((i.renewal ? renewalRequest(state) : state.pending) !== i.pending || state.self && !(i.renewal && earlyRenewal(state))) { this.fail(i, 'The original verification request changed. Start a fresh sign-in.'); return }
         if (state.candidate) {
           const c = state.candidate
           if (state.busy || c.requestId !== i.pending!.requestId || c.sourceProfile !== i.identity!.profileId || c.holderDid !== i.identity!.holderDid || c.network !== i.config!.network || c.expiresAt * 1000 <= Date.now() || c.expiresAt > (i.renewal ?? i.pending!).expiresAt || i.renewal && c.actorId !== i.renewal.actorId) { this.fail(i, 'The verified identity does not match the demo identity you chose.'); return }
@@ -180,7 +198,8 @@ export class LocalDemoDriver {
   }
   private async confirm(i: Intent): Promise<void> {
     // No await between the original candidate/owner check and this one action.
-    if (!this.context(i) || Date.now() >= i.deadline || this.controller.snapshot().candidate !== i.candidate || this.controller.snapshot().pending !== i.pending) { this.fail(i, 'The verification changed before confirmation.'); return }
+    const current = this.controller.snapshot()
+    if (!this.context(i) || Date.now() >= i.deadline || current.candidate !== i.candidate || (i.renewal ? renewalRequest(current) : current.pending) !== i.pending) { this.fail(i, 'The verification changed before confirmation.'); return }
     i.confirmSent = true
     await this.controller.confirm()
     if (!this.owned(i)) return
@@ -231,15 +250,15 @@ export class LocalDemoDriver {
     if (canAssistDemoRenewal(state)) {
       // Never adopt a proof or confirmation another interaction already started.
       if (state.candidate || state.busy) { this.stopDemoSession(); return }
-      const renewal = { ...state.pending as ProofRequired }
+      const request = renewalRequest(state)!, renewal = { ...request }
       if (renewal.actorId !== saved.actor || renewal.browserSessionId !== saved.session || renewal.sourceProfile !== saved.identity.profileId || !demoRequestURI(renewal.requestUri, renewal.requestId, this.env.origin)) { this.stopDemoSession(); return }
       let clickedContext: LoginContext
       try { clickedContext = readLoginContext() } catch { this.stopDemoSession(); return }
-      const intent: Intent = { persona: saved.persona, nonce: saved.nonce, popup: saved.popup, flow: null, initialRevision: this.controller.scopeRevision, initialSelf: null, initialPending: state.pending, revision: this.controller.scopeRevision, clickedContext, phase: 'proof', deadline: Math.min(saved.until, renewal.expiresAt * 1000), identity: saved.identity, config: saved.config, pending: state.pending!, renewal, confirmSent: false, keepUntil: saved.until }
+      const intent: Intent = { persona: saved.persona, nonce: saved.nonce, popup: saved.popup, flow: null, initialRevision: this.controller.scopeRevision, initialSelf: state.self, initialPending: state.pending, revision: this.controller.scopeRevision, clickedContext, phase: 'proof', deadline: Math.min(saved.until, renewal.expiresAt * 1000), identity: saved.identity, config: saved.config, pending: request, renewal, confirmSent: false, keepUntil: saved.until }
       this.intent = intent
       if (!this.renewalPinned(intent)) { this.intent = null; this.stopDemoSession(); return }
       this.set({ active: true, persona: saved.persona, renewing: true, status: 'Re-verifying the same demo identity…', error: null, cancellable: true })
-      this.prove(intent, state.pending!)
+      this.prove(intent, request)
       return
     }
     this.timer = setTimeout(() => this.check(), Math.min(1000, Math.max(1, saved.until - Date.now())))
@@ -253,7 +272,7 @@ export class LocalDemoDriver {
     // During start, cancel has no request ID to POST; it only retires that
     // exact in-flight controller owner so a late start cannot republish it.
     if (cancel) void this.controller.cancel()
-    const message = i.renewal ? state.pending === i.pending ? 'Demo verification stopped. This sign-in was not canceled. Use the matching demo identity or your wallet while the original request is valid.' : 'The original verification changed. The demo helper did not change another sign-in.' : error
+    const message = i.renewal ? renewalRequest(state) === i.pending ? 'Demo verification stopped. This sign-in was not canceled. Use the matching demo identity or your wallet while the original request is valid.' : 'The original verification changed. The demo helper did not change another sign-in.' : error
     this.stopDemoSession(); this.finish(i); this.set({ error: i.confirmSent ? 'Demo sign-in was interrupted after confirmation started. Check the current account or return to the application; no action was retried.' : message })
   }
   cancel = (): void => { const i = this.intent; if (i && !i.confirmSent) this.fail(i, 'Demo sign-in canceled. You can choose another identity.') }

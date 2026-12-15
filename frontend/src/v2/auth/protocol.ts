@@ -22,6 +22,16 @@ export type AuthErrorCode = 'unsupported_browser' | 'invalid_response' | 'invali
 export class AuthError extends Error {
   constructor(readonly code: AuthErrorCode) { super(code); this.name = 'AuthError' }
 }
+// A failure the server or network may not repeat: 5xx, 429, timeout or no
+// response. Callers outside an early renewal treat it like any other failure.
+export class TransientAuthError extends AuthError {
+  constructor() { super('authentication_unavailable'); this.name = 'TransientAuthError' }
+}
+// An early re-verification step failed transiently. The current token stays
+// usable until its own expiry; nothing was denied or signed out.
+export class RenewalDeferred extends Error {
+  constructor() { super('renewal_deferred'); this.name = 'RenewalDeferred' }
+}
 export function invalid(): never { throw new AuthError('invalid_response') }
 export function object(value: unknown, keys: string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid()

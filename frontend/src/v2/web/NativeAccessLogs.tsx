@@ -34,7 +34,10 @@ function LogIdentifier({ value, label }: { value: string; label: string }) {
 export function NativeAccessLogs({ scope }: { scope: OperationScope }) {
   const orgs = scope.self.organizations.filter(org => org.isOrgAdmin || org.isOrgReadonlyAdmin)
   const [org, setChosen] = useLiveOrganizationScope(orgs)
-  const owner = `${scope.self.actorId}:${scope.self.expiresAt}:${scope.self.sourceProfileDigest}:${org}`
+  // A renewed token for the same account keeps the search and its filters: its
+  // effect re-runs the search with the new scope and drops cached pages, and
+  // visit() refuses any page pinned to another scope or expiry.
+  const owner = `${scope.self.actorId}:${scope.self.sourceProfileDigest}:${org}`
   return <section className="space-y-6">
     <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-50"><ScrollText className="h-5 w-5 text-primary" /></div><div><h2 className="text-2xl font-semibold">Access Logs</h2><p className="mt-1 text-sm text-neutral-500">Investigate your organization’s recorded requests</p></div></div>
     {!orgs.length ? <p className="py-8 text-neutral-500">Your identity has no organization access-log administration role.</p> : <>

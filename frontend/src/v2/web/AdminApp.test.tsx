@@ -10,6 +10,9 @@ import { CONTEXT_KEY } from '../auth/context'
 import { activeMulti, deniedMulti, readMultiMarker, writeMultiMarker } from '../auth/multiContext'
 import { fixtureDocuments, fixtureEnvelope, org } from './configurationFixtures.test-support'
 const protectedRenders=vi.hoisted(()=>[] as boolean[])
+const live=vi.hoisted(()=>({own:vi.fn(),operation:vi.fn()}))
+vi.mock('./protocol',async original=>({...await original<typeof import('./protocol')>(),ownSelf:live.own}))
+vi.mock('./operationsTransport',async original=>({...await original<typeof import('./operationsTransport')>(),operationRequest:live.operation}))
 vi.mock('./NativeOperationsPages',()=>({NativeOperationsPage:({state}:{state:State})=>{protectedRenders.push(state.self!.organizations.some(o=>o.isOrgAdmin||o.isOrgReadonlyAdmin));return <p>Operational page fixture</p>}}))
 const family='33333333-3333-4333-8333-333333333333'
 const initial=():State=>({phase:'selected',busy:false,flow:null,pending:null,candidate:null,error:null,profiles:[{id:'bank',provider:'privado',principalKind:'human'}],self:{actorId:'ops:p1:'+'A'.repeat(43),principalKind:'human',sourceProfile:'bank',sourceProfileDigest:'sha256:'+'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+300,organizations:[{id:org,name:'Serving Bank',slug:'live-bank',isOrgAdmin:true,isOrgReadonlyAdmin:false}]}})
@@ -23,13 +26,13 @@ async function harness(path='/admin/rbac/organizations',override?:State) {
  const request=vi.fn(async(endpoint:string,_options?:RequestInit):Promise<unknown>=>endpoint.endsWith('/sources')?list:{notModified:false,etag:tag,value})
  const mock={snapshot:()=>state,subscribe:(fn:()=>void)=>{subscribers.add(fn);return()=>{subscribers.delete(fn)}},get scopeRevision(){return revision},
   ownsScope:vi.fn((scope:number,actor:string)=>{const marker=readMultiMarker();return scope===revision&&state.phase==='selected'&&!state.flow&&!state.pending&&state.self?.actorId===actor&&state.self.expiresAt*1000>Date.now()&&marker?.phase==='active'&&marker.browserSessionId===family&&marker.actorId===actor&&marker.sourceProfile===state.self.sourceProfile}),
-  logout:vi.fn(async()=>{revision++;state={...state,phase:'anonymous',self:null};writeMultiMarker(deniedMulti());notify()}),refresh:vi.fn(),downloadOwnWalletToken:vi.fn(),copyOwnRPCCredential:vi.fn(async()=>true),
+  logout:vi.fn(async()=>{revision++;state={...state,phase:'anonymous',self:null};writeMultiMarker(deniedMulti());notify()}),refresh:vi.fn(),confirm:vi.fn(),downloadOwnWalletToken:vi.fn(),copyOwnRPCCredential:vi.fn(async()=>true),
   wallet:new WalletController(async()=>{throw Error('no wallet operation requested')}),captureOperations:vi.fn(async(signal:AbortSignal)=>{
    const rev=revision,self=state.self!;const check=()=>{if(signal.aborted||state.self!==self||!mock.ownsScope(rev,self.actorId))throw Error('retired ownership')}
    return {self,identity:{actor:self.actorId,expires:self.expiresAt},signal,check,request:async<T,>(endpoint:string,options?:RequestInit)=>{check();const result=await request(endpoint,options);check();return result as T},dispose:vi.fn()}
   })}
  const pane=render(<MemoryRouter initialEntries={[path]}><Probe/><NativeAdminApp controller={mock as unknown as Controller}/></MemoryRouter>)
- return {...pane,mock,request,list,navigate:(path:string)=>act(()=>navigate(path)),state:()=>state,
+ return {...pane,mock,request,list,navigate:(path:string)=>act(()=>navigate(path)),state:()=>state,update:(next:State)=>act(()=>{state=next;notify()}),
   replace:(next:State)=>act(()=>{revision++;state=next;writeMultiMarker(next.self?activeMulti({actorId:next.self.actorId,sourceProfile:next.self.sourceProfile,browserSessionId:family,provider:'privado'}):deniedMulti());notify()}),
   source:(next:typeof value)=>{value=next;tag='"'+'b'.repeat(64)+'"'},refresh:async()=>{await userEvent.click(screen.getByRole('button',{name:'Refresh',exact:true}));await waitFor(()=>expect(screen.getByRole('button',{name:'Refresh',exact:true})).toBeEnabled())}}
 }
@@ -141,4 +144,48 @@ it('polls visible configurations, pauses while hidden or on operational pages, a
  await act(async()=>{window.dispatchEvent(new Event('focus'));await Promise.resolve()});expect(h.mock.captureOperations.mock.calls.length).toBe(before+2)
  h.navigate('/admin/compliance');await act(async()=>{await vi.advanceTimersByTimeAsync(4000)});expect(h.mock.captureOperations.mock.calls.length).toBe(before+2)
  vi.useRealTimers()
+})
+
+describe('early identity re-verification',()=>{
+ const id='55555555-5555-4555-8555-555555555555'
+ it('keeps the console mounted with a notice and swaps the token without remounting',async()=>{
+  const h=await harness();const bank=await screen.findByText('Bank',{exact:true}),before=h.state()
+  const renewal={status:'proof_required' as const,actorId:before.self!.actorId,browserSessionId:family,provider:'privado' as const,sourceProfile:'bank',principalKind:'human' as const,mode:'renew' as const,requestId:id,requestUri:location.origin+'/api/v2/auth/privado/requests/'+id,expiresAt:before.self!.expiresAt+240}
+  h.update({...before,renewal})
+  expect(screen.getByText('Re-verifying your identity…')).toBeInTheDocument();expect(screen.getByText('Bank',{exact:true})).toBe(bank)
+  await userEvent.click(screen.getByText('Verify with your wallet'));expect(screen.getByRole('img',{name:'QR code for Privado ID re-verification'})).toBeInTheDocument()
+  h.update({...h.state(),candidate:{status:'candidate',requestId:id,holderDid:'did:iden3:polygon:amoy:x3333333333',network:'polygon:amoy',actorId:before.self!.actorId,sourceProfile:'bank',proofDigest:'sha256:'+'b'.repeat(64),verifiedAt:Math.floor(Date.now()/1000),expiresAt:renewal.expiresAt}})
+  await userEvent.click(screen.getByRole('button',{name:'Use this identity'}));expect(h.mock.confirm).toHaveBeenCalledTimes(1)
+  h.update({...before,self:{...before.self!,expiresAt:renewal.expiresAt},renewal:null,candidate:null})
+  expect(screen.queryByText('Re-verifying your identity…')).not.toBeInTheDocument();expect(screen.getByText('Bank',{exact:true})).toBe(bank)
+ })
+})
+describe('early re-verification with the real controller',()=>{
+ it('keeps loaded configuration while a fresh proof is requested and confirmed',async()=>{
+  if(!AbortSignal.any)Object.defineProperty(AbortSignal,'any',{configurable:true,value:(signals:AbortSignal[])=>{const c=new AbortController();for(const x of signals){if(x.aborted)c.abort();else x.addEventListener('abort',()=>c.abort(),{once:true})}return c.signal}})
+  localStorage.clear();sessionStorage.clear();history.replaceState(null,'','/admin/rbac/organizations')
+  const now=Math.floor(Date.now()/1000),id='55555555-5555-4555-8555-555555555555',value=await fixtureEnvelope()
+  const access={accessToken:'a.b.c',tokenType:'Bearer',actorId:'ops:p1:'+'A'.repeat(43),principalKind:'human',provider:'privado',sourceProfile:'bank',browserSessionId:family,expiresAt:now+300}
+  const request={status:'proof_required',...access,principalKind:'human',mode:'renew',requestId:id,requestUri:location.origin+'/api/v2/auth/privado/requests/'+id,expiresAt:now+500}
+  live.own.mockImplementation(async(v:typeof access)=>({actorId:v.actorId,principalKind:'human',sourceProfile:v.sourceProfile,sourceProfileDigest:'sha256:'+'a'.repeat(64),expiresAt:v.expiresAt,organizations:[{id:org,name:'Bank',slug:'bank',isOrgAdmin:true,isOrgReadonlyAdmin:false}]}))
+  live.operation.mockImplementation(async(_token:string,endpoint:string)=>endpoint.endsWith('/sources')?{sources:[{id:'current',label:'Current'}]}:{notModified:false,etag:'"'+'a'.repeat(64)+'"',value})
+  let pending:unknown=null
+  const client={providers:vi.fn(async()=>({profiles:[{id:'bank',provider:'privado',principalKind:'human'}],completionPath:'/auth/complete'})),
+   restore:vi.fn(async()=>{writeMultiMarker(activeMulti(access as never));return{status:'access',access}}),
+   needAccess:vi.fn(async()=>{pending=request;return{status:'access',access}}),renewDue:vi.fn(()=>!pending),renewal:vi.fn(()=>pending),renewalSettled:vi.fn(()=>false),
+   previewPrivado:vi.fn(async()=>({status:'candidate',requestId:id,holderDid:'did:iden3:polygon:amoy:x3333333333',network:'polygon:amoy',actorId:access.actorId,sourceProfile:'bank',proofDigest:'sha256:'+'b'.repeat(64),verifiedAt:now,expiresAt:now+500})),
+   confirmPrivado:vi.fn(async()=>{pending=null;return{...access,accessToken:'d.e.f',expiresAt:now+540}}),logout:vi.fn(),cancelPrivado:vi.fn(),startPrivadoLogin:vi.fn(),withAccess:vi.fn()}
+  const controller=new Controller(client as never);await controller.start()
+  const busy:boolean[]=[],stop=controller.subscribe(()=>busy.push(controller.snapshot().busy))
+  try{
+   render(<MemoryRouter initialEntries={['/admin/rbac/organizations']}><NativeAdminApp controller={controller}/></MemoryRouter>)
+   const bank=await screen.findByText('Bank',{exact:true})
+   await screen.findByText('Re-verifying your identity…',{},{timeout:4000})
+   await userEvent.click(await screen.findByRole('button',{name:'Use this identity'},{timeout:4000}))
+   await waitFor(()=>expect(controller.snapshot().self?.expiresAt).toBe(now+540))
+   expect(screen.queryByText('Re-verifying your identity…')).not.toBeInTheDocument()
+   expect(screen.getByText('Bank',{exact:true})).toBe(bank)
+   expect(busy).not.toContain(true)
+  }finally{stop();controller.stop()}
+ },15000)
 })
