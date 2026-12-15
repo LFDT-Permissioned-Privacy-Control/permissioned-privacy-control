@@ -14,8 +14,8 @@ import (
 // Only these generated public source documents may leave the offline volume.
 // Never export state.json, environment files, TLS material or runtime directories.
 var publicSources = map[string][]string{
-	"core":   {"draft.json", "groups.json", "registry.json", "execution.json", "identity.json", "runtime.json", "compliance.json", "disclosure.json"},
-	"broker": {"draft.json", "groups.json", "registry.json", "execution.json", "identity.json", "auth.json", "role-context.json"},
+	"core":   {"configuration.json", "groups.json", "registry.json", "execution.json", "identity.json", "runtime.json", "compliance.json", "disclosure.json"},
+	"broker": {"configuration.json", "groups.json", "registry.json", "execution.json", "identity.json", "auth.json", "role-context.json"},
 }
 
 type PublicSources struct {

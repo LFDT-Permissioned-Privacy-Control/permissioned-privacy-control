@@ -9,7 +9,7 @@ export function sourceFile(path: string, value: unknown): SourceFile {
 }
 export function fixtureDocuments() {
   return {
-    'draft.json': { apiVersion: 'ops.policy-draft/v1alpha1', kind: 'PolicyDraft', environment: 'test', chainId: '31337', evaluatorVersion: 'policycore/native-v1alpha4', profile: 'catalog-runtime-creation-observed/v1', sourceRevision: 'fixture', organizations: [{ id: org, slug: 'bank', name: 'Bank' }], documents: ['groups', 'contract-registry', 'execution-rules'].map((kind, index) => ({ kind, organizationId: org, path: ['groups.json', 'registry.json', 'execution.json'][index] })), identityCatalog: { path: 'identity.json' } },
+    'configuration.json': { apiVersion: 'ops.configuration/v1alpha1', kind: 'Configuration', environment: 'test', chainId: '31337', evaluatorVersion: 'policycore/native-v1alpha4', profile: 'catalog-runtime-creation-observed/v1', sourceRevision: 'fixture', organizations: [{ id: org, slug: 'bank', name: 'Bank' }], documents: ['groups', 'contract-registry', 'execution-rules'].map((kind, index) => ({ kind, organizationId: org, path: ['groups.json', 'registry.json', 'execution.json'][index] })), identityCatalog: { path: 'identity.json' } },
     'groups.json': { apiVersion: 'ops.policy-document/v1alpha1', kind: 'groups', organizationId: org, spec: { groups: [
       { id: group, slug: 'deployer', name: 'Deployer', description: 'Deploy contracts', isOrgAdmin: false, isOrgReadonlyAdmin: false, allowedMethods: ['eth_call', 'eth_getBalance'], claims: ['member', 'deploy'], verboseErrors: false },
       { id: reader, slug: 'reader', name: 'Reader', description: 'Inspect records', isOrgAdmin: false, isOrgReadonlyAdmin: true, allowedMethods: ['eth_call'], claims: [], verboseErrors: false },

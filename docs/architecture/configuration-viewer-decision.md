@@ -39,7 +39,7 @@ decision replaces that authoring workflow for the configuration viewer.
 
 ## Folder contract
 
-The first implementation reads the existing `draft.json` authoring sources and
+The first implementation reads the existing `configuration.json` sources and
 their explicitly referenced public JSON documents. One logical configuration
 can contain one flat source root or existing named roots such as `core` and
 `broker`. Selecting a candidate must not confuse these roots with other
@@ -48,12 +48,12 @@ candidate configurations.
 The deployment explicitly chooses `single` or `folders` layout:
 
 ```text
-single: /review/draft.json
-    or: /review/core/draft.json + /review/broker/draft.json
+single: /review/configuration.json
+    or: /review/core/configuration.json + /review/broker/configuration.json
 
-folders: /review/candidate-a/core/draft.json
-         /review/candidate-a/broker/draft.json
-         /review/candidate-b/draft.json
+folders: /review/candidate-a/core/configuration.json
+         /review/candidate-a/broker/configuration.json
+         /review/candidate-b/configuration.json
 ```
 
 The viewer does not infer an arbitrary Git repository's layout or recursively

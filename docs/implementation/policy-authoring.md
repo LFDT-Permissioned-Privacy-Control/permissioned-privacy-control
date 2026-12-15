@@ -27,7 +27,7 @@ For an identity-capable profile, also provide the global source described in
 [the identity catalog](identity-catalog-foundation.md). Unknown facts grant no
 groups; configuration does not contain user or membership rows.
 
-`draft.json` uses `apiVersion: ops.policy-draft/v1alpha1`, kind `PolicyDraft`, and
+`configuration.json` uses `apiVersion: ops.configuration/v1alpha1`, kind `Configuration`, and
 contains `environment`, `chainId`, `evaluatorVersion`, `profile`,
 `sourceRevision`, `organizations` and `documents`. Each document reference has
 `kind`, `organizationId` and `path`. The optional `identityCatalog` has `path`.
@@ -41,7 +41,7 @@ slice**; a successful file check does not establish a complete server or qualify
 its node, wallet and deployment providers. Other runtime operations require
 their explicitly supported profiles. The older profiles reject this global file.
 
-Keep only `draft.json` and its referenced JSON files in that flat source
+Keep only `configuration.json` and its referenced JSON files in that flat source
 directory. Files must be regular files with lowercase ASCII `.json` basenames;
 symlinks and extra files are rejected. The default limits include 1 MiB per
 document or manifest and 64 MiB for the artifact. The generated manifest's
@@ -112,7 +112,7 @@ take an expected digest solely from a file beside an untrusted artifact. Hashes
 detect substitution only when the expected value comes from a trusted review
 or deployment context. Review source changes and the exact generated artifact
 in Git; a successful command is not an approval. The runtime loader requires
-`manifest.json` and its listed files, without the authoring `draft.json`.
+`manifest.json` and its listed files, without the source `configuration.json`.
 
 ## Nested calls and factory deployments
 

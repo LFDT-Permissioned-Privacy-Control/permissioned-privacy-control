@@ -118,7 +118,7 @@ func StateSnapshot(t testing.TB, f StateFixture) *policybundle.CatalogSnapshot {
 		compliance.Organizations = append(compliance.Organizations, compliancepolicy.OrganizationPolicy{OrganizationID: org, RecordMaxSeconds: 86400, PriceMaxAgeSeconds: 600, Spec: compliancepolicy.SourceSpec{Settings: compliancepolicy.SourceSettings{Currency: "usd", ThresholdFiat: 100, UnknownPricePolicy: "forbidden", EnforcementMode: "enforce"}, AddressThresholds: []compliancepolicy.SourceThreshold{}, TokenPrices: []compliancepolicy.SourceTokenPrice{}}})
 	}
 	write("compliance.json", compliance)
-	write("draft.json", draft)
+	write("configuration.json", draft)
 	artifact, err := policybundle.PrepareDirectory(context.Background(), policybundle.DraftSelection{Directory: sourceDir}, options)
 	if err != nil {
 		t.Fatal("state approved prepare", err)

@@ -35,12 +35,12 @@ func draft(paths ...string) []byte {
 	for _, p := range paths {
 		docs = append(docs, map[string]string{"kind": "groups", "organizationId": f.Org, "path": p})
 	}
-	raw, _ := json.Marshal(map[string]any{"apiVersion": "ops.policy-draft/v1alpha1", "kind": "PolicyDraft", "sourceRevision": "candidate", "environment": "test", "chainId": "1", "evaluatorVersion": "native", "profile": "uncompiled", "organizations": []map[string]string{{"id": f.Org, "slug": "bank", "name": "Bank"}}, "documents": docs})
+	raw, _ := json.Marshal(map[string]any{"apiVersion": "ops.configuration/v1alpha1", "kind": "Configuration", "sourceRevision": "candidate", "environment": "test", "chainId": "1", "evaluatorVersion": "native", "profile": "uncompiled", "organizations": []map[string]string{{"id": f.Org, "slug": "bank", "name": "Bank"}}, "documents": docs})
 	return raw
 }
 func source(t *testing.T, dir string) {
 	t.Helper()
-	write(t, filepath.Join(dir, "draft.json"), draft("groups.json"))
+	write(t, filepath.Join(dir, "configuration.json"), draft("groups.json"))
 	write(t, filepath.Join(dir, "groups.json"), []byte(`{"number":900719925474099312345,"name":"original"}`))
 }
 func envelope(t *testing.T, c *capture) map[string]map[string][]byte {
@@ -147,7 +147,7 @@ func TestCaptureRejectsUnsafeMalformedAndMissingInputs(t *testing.T) {
 				}
 				s.Directory = parent
 			case "traversal":
-				write(t, filepath.Join(root, "draft.json"), draft("../credentials.json"))
+				write(t, filepath.Join(root, "configuration.json"), draft("../credentials.json"))
 			case "duplicate-json":
 				write(t, filepath.Join(root, "groups.json"), []byte(`{"x":1,"x":2}`))
 			case "utf8":
@@ -161,7 +161,7 @@ func TestCaptureRejectsUnsafeMalformedAndMissingInputs(t *testing.T) {
 			case "mixed-flat-named":
 				source(t, filepath.Join(root, "core"))
 			case "artifact-only":
-				if e := os.Rename(filepath.Join(root, "draft.json"), filepath.Join(root, "manifest.json")); e != nil {
+				if e := os.Rename(filepath.Join(root, "configuration.json"), filepath.Join(root, "manifest.json")); e != nil {
 					t.Fatal(e)
 				}
 			}
@@ -177,7 +177,7 @@ func TestBrokerReadsOnlyExplicitPublicPins(t *testing.T) {
 	_ = json.Unmarshal(draft(), &d)
 	d["authCatalog"] = map[string]string{"path": "auth.json"}
 	raw, _ := json.Marshal(d)
-	write(t, filepath.Join(root, "draft.json"), raw)
+	write(t, filepath.Join(root, "configuration.json"), raw)
 	write(t, filepath.Join(root, "auth.json"), []byte(`{"pinnedDocuments":[{"path":"context.json"}],"key":{"fromEnv":"MUST_NOT_RESOLVE"},"url":"https://never-contact.test"}`))
 	write(t, filepath.Join(root, "context.json"), []byte(`{"@context":{}}`))
 	write(t, filepath.Join(root, "private.json"), []byte(`{"secret":"PRIVATE"}`))
@@ -571,7 +571,7 @@ func TestSourceAndDiscoveryBudgets(t *testing.T) {
 	})
 	t.Run("input-file-count", func(t *testing.T) {
 		root := t.TempDir()
-		write(t, filepath.Join(root, "draft.json"), draft())
+		write(t, filepath.Join(root, "configuration.json"), draft())
 		for i := 0; i < MaxFiles; i++ {
 			write(t, filepath.Join(root, "adjacent"+strconv.Itoa(i)+".json"), []byte(`{}`))
 		}
@@ -588,7 +588,7 @@ func TestSourceAndDiscoveryBudgets(t *testing.T) {
 			names = append(names, name)
 			write(t, filepath.Join(root, name), padding)
 		}
-		write(t, filepath.Join(root, "draft.json"), draft(names...))
+		write(t, filepath.Join(root, "configuration.json"), draft(names...))
 		if _, e := captureSource(context.Background(), &Settings{Directory: root, Layout: "single"}, "source"); e == nil {
 			t.Fatal("64MiB aggregate source ceiling ignored")
 		}

@@ -17,7 +17,7 @@ func authPinnedRefs(raw []byte, profile string, existing []DocumentRef) ([]Docum
 	if err != nil {
 		return nil, fail(InvalidSchema, "", "", "authCatalog", err.Error())
 	}
-	seen := map[string]bool{"draft.json": true, "manifest.json": true}
+	seen := map[string]bool{"configuration.json": true, "manifest.json": true}
 	for _, ref := range existing {
 		seen[ref.Path] = true
 	}

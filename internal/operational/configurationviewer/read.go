@@ -311,7 +311,7 @@ func references(d map[string]any) ([]string, string, error) {
 			return nil, "", errUnavailable
 		}
 	}
-	if d["apiVersion"] != "ops.policy-draft/v1alpha1" || d["kind"] != "PolicyDraft" || !stringField(d, "sourceRevision", 1024) || !stringField(d, "environment", 128) || !stringField(d, "profile", 256) || !stringField(d, "evaluatorVersion", 256) {
+	if d["apiVersion"] != "ops.configuration/v1alpha1" || d["kind"] != "Configuration" || !stringField(d, "sourceRevision", 1024) || !stringField(d, "environment", 128) || !stringField(d, "profile", 256) || !stringField(d, "evaluatorVersion", 256) {
 		return nil, "", errUnavailable
 	}
 	orgs, ok := d["organizations"].([]any)
@@ -337,8 +337,8 @@ func references(d map[string]any) ([]string, string, error) {
 	if !ok || len(docs) > 1024 {
 		return nil, "", errUnavailable
 	}
-	paths := []string{"draft.json"}
-	seen := map[string]bool{"draft.json": true}
+	paths := []string{"configuration.json"}
+	seen := map[string]bool{"configuration.json": true}
 	add := func(v any, kind bool) error {
 		o, ok := v.(map[string]any)
 		if !ok {
@@ -413,7 +413,7 @@ func captureSource(ctx context.Context, s *Settings, id string) (*capture, error
 	flat := false
 	var roots []selectedRoot
 	for _, v := range rows {
-		if v.Name() == "draft.json" {
+		if v.Name() == "configuration.json" {
 			flat = true
 		}
 		if !sourceName.MatchString(v.Name()) || !v.IsDir() {
@@ -434,7 +434,7 @@ func captureSource(ctx context.Context, s *Settings, id string) (*capture, error
 		}
 		found := false
 		for _, f := range sub {
-			if f.Name() == "draft.json" {
+			if f.Name() == "configuration.json" {
 				if len(roots) >= MaxRoots {
 					r.Close()
 					return nil, errUnavailable
@@ -493,7 +493,7 @@ func captureSource(ctx context.Context, s *Settings, id string) (*capture, error
 			prefix = root.id + "/"
 			c.stamps = append(c.stamps, stamp{path: root.id, info: root.info, directory: true})
 		}
-		draft, draftInfo, e := readRegular(ctx, root.root, "draft.json", MaxFileBytes)
+		draft, draftInfo, e := readRegular(ctx, root.root, "configuration.json", MaxFileBytes)
 		if e != nil {
 			return nil, e
 		}
@@ -550,7 +550,7 @@ func captureSource(ctx context.Context, s *Settings, id string) (*capture, error
 			var raw []byte
 			var info os.FileInfo
 			switch path {
-			case "draft.json":
+			case "configuration.json":
 				raw, info = draft, draftInfo
 			case auth:
 				raw, info = authRaw, authInfo

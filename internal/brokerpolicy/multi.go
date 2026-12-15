@@ -273,7 +273,7 @@ func CompileV2(source SourceV2, identities *identity.Catalog, documents []Docume
 	for _, r := range source.PinnedDocuments {
 		data, ok := docs[r.URL]
 		sum := sha256.Sum256(data)
-		if !ok || urls[r.URL] || paths[r.Path] || !canonicalHTTPS(r.URL) || len(r.Path) > 128 || !pinnedPath.MatchString(r.Path) || r.Path == "manifest.json" || r.Path == "draft.json" || !digestPattern.MatchString(r.SHA256) || r.SHA256 != "sha256:"+hex.EncodeToString(sum[:]) || len(data) == 0 || len(data) > MaxPinnedDocumentBytes || len(data) > MaxPinnedDocumentsBytes-total || !utf8.Valid(data) {
+		if !ok || urls[r.URL] || paths[r.Path] || !canonicalHTTPS(r.URL) || len(r.Path) > 128 || !pinnedPath.MatchString(r.Path) || r.Path == "manifest.json" || r.Path == "configuration.json" || !digestPattern.MatchString(r.SHA256) || r.SHA256 != "sha256:"+hex.EncodeToString(sum[:]) || len(data) == 0 || len(data) > MaxPinnedDocumentBytes || len(data) > MaxPinnedDocumentsBytes-total || !utf8.Valid(data) {
 			return nil, ErrInvalid
 		}
 		var object map[string]any

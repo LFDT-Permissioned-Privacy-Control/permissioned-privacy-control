@@ -25,7 +25,7 @@ const encode = (raw: string) => new TextEncoder().encode(raw)
 export const sourceText = (f: SourceDocument): string => f.originalText
 
 function draftValue(value: JSONObject): SourceDraft {
-  if (value.apiVersion !== 'ops.policy-draft/v1alpha1' || value.kind !== 'PolicyDraft' ||
+  if (value.apiVersion !== 'ops.configuration/v1alpha1' || value.kind !== 'Configuration' ||
     !text(value.sourceRevision, 1024) || !text(value.environment, 128) || typeof value.chainId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(value.chainId) ||
     !text(value.profile, 256) || !text(value.evaluatorVersion, 256) || !Array.isArray(value.organizations) || value.organizations.length > 256 ||
     !Array.isArray(value.documents) || value.documents.length > 1024) fail('Unsupported or incomplete configuration source metadata.')
@@ -35,7 +35,7 @@ function draftValue(value: JSONObject): SourceDraft {
     if (!session(org.id) || !text(org.name, 256) || !text(org.slug, 100) || ids.has(org.id) || slugs.has(org.slug)) fail('Organizations need unique stable IDs, names and slugs.')
     ids.add(org.id); slugs.add(org.slug)
   }
-  const refs = new Set<string>(['draft.json'])
+  const refs = new Set<string>(['configuration.json'])
   for (const raw of value.documents) {
     const ref = object(raw)
     if (!kinds.includes(String(ref.kind)) || !ids.has(ref.organizationId) || !name(ref.path) || refs.has(ref.path)) fail('Document references must use unique flat lowercase JSON filenames and a declared organization.')
@@ -49,11 +49,11 @@ function draftValue(value: JSONObject): SourceDraft {
   return value as SourceDraft
 }
 function requiredFiles(draft: SourceDraft): string[] {
-  return ['draft.json', ...draft.documents.map(d => d.path), ...globals.flatMap(key => draft[key] === undefined ? [] : [object(draft[key]).path as string])]
+  return ['configuration.json', ...draft.documents.map(d => d.path), ...globals.flatMap(key => draft[key] === undefined ? [] : [object(draft[key]).path as string])]
 }
 
 export async function loadSourceProject(files: readonly SourceFile[], check: () => void = () => {}): Promise<SourceProject> {
-  if (files.length < 1 || files.length > 2048) fail('Select a source folder containing draft.json and its referenced files.')
+  if (files.length < 1 || files.length > 2048) fail('Select a source folder containing configuration.json and its referenced files.')
   const selected = new Map<string, SourceFile>()
   for (const f of files) {
     const parts = f.path.split('/')
@@ -61,17 +61,17 @@ export async function loadSourceProject(files: readonly SourceFile[], check: () 
     if (selected.has(f.path)) fail('The selection has duplicate source paths.')
     selected.set(f.path, f)
   }
-  const drafts = [...selected.keys()].filter(p => p === 'draft.json' || p.endsWith('/draft.json')).sort()
-  if (!drafts.length || drafts.length > 16 || drafts.includes('draft.json') && drafts.length > 1) fail('Select one draft root or named core/broker draft folders.')
+  const drafts = [...selected.keys()].filter(p => p === 'configuration.json' || p.endsWith('/configuration.json')).sort()
+  if (!drafts.length || drafts.length > 16 || drafts.includes('configuration.json') && drafts.length > 1) fail('Select one configuration root or named core/broker configuration folders.')
   let remaining = maxBytes
   const roots: SourceRoot[] = []
   for (const selectedDraft of drafts) {
-    const prefix = selectedDraft === 'draft.json' ? '' : selectedDraft.slice(0, -'draft.json'.length)
+    const prefix = selectedDraft === 'configuration.json' ? '' : selectedDraft.slice(0, -'configuration.json'.length)
     const id = prefix ? prefix.slice(0, -1) : 'source'
     const loaded = new Map<string, SourceDocument>()
     async function read(path: string): Promise<SourceDocument> {
       check()
-      if (!name(path)) fail('Use flat lowercase JSON filenames in each draft root.')
+      if (!name(path)) fail('Use flat lowercase JSON filenames in each configuration root.')
       if (loaded.has(path)) return loaded.get(path)!
       const f = selected.get(prefix + path)
       if (!f || !Number.isSafeInteger(f.size) || f.size < 0 || f.size > maxFile || f.size > remaining) fail('A referenced source file is missing or exceeds the source size limit.')
@@ -85,7 +85,7 @@ export async function loadSourceProject(files: readonly SourceFile[], check: () 
       loaded.set(path, result)
       return result
     }
-    const draft = draftValue(parse(sourceText(await read('draft.json'))))
+    const draft = draftValue(parse(sourceText(await read('configuration.json'))))
     for (const path of requiredFiles(draft)) await read(path)
     // Broker public contexts are named in authCatalog; never read adjacent
     // credentials or arbitrary files merely because a directory was selected.
@@ -124,7 +124,7 @@ const catalogShapes: Record<string, { kind: string; versions: string[] }> = {
 }
 function semanticValueIssue(root: SourceRoot, path: string, value: JSONObject): string | null {
   if (!browserNumbersSafe(value)) return 'This document contains numbers that cannot be displayed exactly in structured views. Inspect its original source.'
-  if (path === 'draft.json') return value.apiVersion === 'ops.policy-draft/v1alpha1' && value.kind === 'PolicyDraft' ? null : 'This draft version is supported only as raw source.'
+  if (path === 'configuration.json') return value.apiVersion === 'ops.configuration/v1alpha1' && value.kind === 'Configuration' ? null : 'This configuration version is supported only as raw source.'
   const ref = root.draft.documents.find(d => d.path === path)
   if (ref) {
     if (value.apiVersion !== 'ops.policy-document/v1alpha1' || value.kind !== ref.kind || value.organizationId !== ref.organizationId) return 'This document envelope version or scope is supported only as raw source.'

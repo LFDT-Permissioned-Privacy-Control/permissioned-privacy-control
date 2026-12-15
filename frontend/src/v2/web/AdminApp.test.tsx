@@ -65,8 +65,8 @@ describe('file-backed read-only Admin',()=>{
   const h=await harness('/admin/configuration');await screen.findByTestId('workspace-source');expect(screen.queryByLabelText('Source root')).not.toBeInTheDocument();h.unmount()
  })
  it('shows runtime and broker settings from their respective roots',async()=>{
-  const docs=fixtureDocuments(), core=await fixtureEnvelope({'draft.json':{...docs['draft.json'],runtimeCatalog:{path:'runtime.json'}},'runtime.json':{apiVersion:'ops.runtime-policy/v1alpha1',kind:'RuntimePolicy',readProfile:'demo-read'}})
-  const broker=await fixtureEnvelope({'draft.json':{...docs['draft.json'],authCatalog:{path:'auth.json'}},'auth.json':{apiVersion:'ops.auth-broker/v1alpha1',kind:'AuthBroker',issuerId:'demo-issuer'}})
+  const docs=fixtureDocuments(), core=await fixtureEnvelope({'configuration.json':{...docs['configuration.json'],runtimeCatalog:{path:'runtime.json'}},'runtime.json':{apiVersion:'ops.runtime-policy/v1alpha1',kind:'RuntimePolicy',readProfile:'demo-read'}})
+  const broker=await fixtureEnvelope({'configuration.json':{...docs['configuration.json'],authCatalog:{path:'auth.json'}},'auth.json':{apiVersion:'ops.auth-broker/v1alpha1',kind:'AuthBroker',issuerId:'demo-issuer'}})
   const h=await harness('/admin/settings');h.source({...core,roots:[{...core.roots[0],id:'core'},{...broker.roots[0],id:'broker'}]});await h.refresh()
   expect(screen.getByText('demo-read')).toBeInTheDocument();fireEvent.change(screen.getByLabelText('Source root'),{target:{value:'broker'}})
   expect(screen.getByText('demo-issuer')).toBeInTheDocument();expect(screen.getByText('Authentication broker')).toBeInTheDocument();expect(screen.queryByText(/no runtime policy document/i)).not.toBeInTheDocument()
@@ -77,8 +77,8 @@ describe('file-backed read-only Admin',()=>{
   expect(screen.getByRole('button',{name:'bank-staff'})).toBeInTheDocument();fireEvent.change(screen.getByLabelText('Source root'),{target:{value:'broker'}});expect(screen.getByRole('button',{name:'broker-staff'})).toBeInTheDocument()
  })
  it('offers roots with organizations even when they have no documents',async()=>{
-  const docs=fixtureDocuments(), core=await fixtureEnvelope(), other=await fixtureEnvelope({'draft.json':{...docs['draft.json'],organizations:[{id:org,slug:'other',name:'Other Bank'}],documents:[]}})
-  const h=await harness('/admin/rbac/organizations');await screen.findByText('Bank',{exact:true});h.source({...core,roots:[{...core.roots[0],id:'core'},{...other.roots[0],id:'other',files:other.roots[0].files.filter(f=>['draft.json','identity.json'].includes(f.path))}]});await h.refresh()
+  const docs=fixtureDocuments(), core=await fixtureEnvelope(), other=await fixtureEnvelope({'configuration.json':{...docs['configuration.json'],organizations:[{id:org,slug:'other',name:'Other Bank'}],documents:[]}})
+  const h=await harness('/admin/rbac/organizations');await screen.findByText('Bank',{exact:true});h.source({...core,roots:[{...core.roots[0],id:'core'},{...other.roots[0],id:'other',files:other.roots[0].files.filter(f=>['configuration.json','identity.json'].includes(f.path))}]});await h.refresh()
   fireEvent.change(screen.getByLabelText('Source root'),{target:{value:'other'}});expect(screen.getByText('Other Bank',{exact:true})).toBeInTheDocument()
  })
  it('clears a removed selected folder and does not auto-select the remaining folder or its later reappearance',async()=>{
@@ -92,7 +92,7 @@ describe('file-backed read-only Admin',()=>{
   if(kind==='contract'){route='/admin/rbac/contracts?org='+org;overrides['registry.json']={...docs['registry.json'],spec:{contracts:docs['registry.json'].spec.contracts.map(c=>({...c,allowVisibleToUnlock:'true'}))}}}
   if(kind==='execution'){route='/admin/rbac/execution-policy?org='+org;overrides['execution.json']={...docs['execution.json'],spec:{policy:{...docs['execution.json'].spec.policy,bindings:[{group:'g',allow:{}}]}}}}
   if(kind==='nestedCalls'){route='/admin/rbac/execution-policy?org='+org;overrides['execution.json']={...docs['execution.json'],spec:{policy:{...docs['execution.json'].spec.policy,nestedCalls:'inherit'}}}}
-  if(kind==='compliance'){route='/admin/compliance/policy?org='+org;overrides={'draft.json':{...docs['draft.json'],complianceCatalog:{path:'compliance.json'}},'compliance.json':{apiVersion:'ops.compliance-policy/v1alpha1',kind:'CompliancePolicy',organizations:[{organizationId:org,spec:{settings:{enabled:'true'},tokenPrices:[],addressThresholds:[]}}],sanctions:[]}}}
+  if(kind==='compliance'){route='/admin/compliance/policy?org='+org;overrides={'configuration.json':{...docs['configuration.json'],complianceCatalog:{path:'compliance.json'}},'compliance.json':{apiVersion:'ops.compliance-policy/v1alpha1',kind:'CompliancePolicy',organizations:[{organizationId:org,spec:{settings:{enabled:'true'},tokenPrices:[],addressThresholds:[]}}],sanctions:[]}}}
   const h=await harness(route);h.source(await fixtureEnvelope(overrides));const spy=vi.spyOn(console,'error').mockImplementation(()=>{})
   await h.refresh();if(kind==='nestedCalls')await screen.findByRole('status');else await screen.findByRole('alert');expect(screen.getByRole('button',{name:'View source files'})).toBeInTheDocument();await userEvent.click(screen.getByRole('button',{name:'View source files'}))
   const file=kind==='groups'?'groups.json':kind==='contract'?'registry.json':kind==='execution'||kind==='nestedCalls'?'execution.json':'compliance.json';await userEvent.click(screen.getByRole('button',{name:file}));expect(screen.getByLabelText('Source '+file)).toHaveTextContent(kind==='execution'?'"allow":{}':kind==='nestedCalls'?'"nestedCalls":"inherit"':'"true"');spy.mockRestore()

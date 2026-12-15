@@ -44,7 +44,7 @@ func writeDraft(t *testing.T, f fixture, d policybundle.Draft) policybundle.Draf
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "draft.json"), encode(t, d), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "configuration.json"), encode(t, d), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return policybundle.DraftSelection{Directory: dir}
@@ -162,7 +162,7 @@ func TestPreparedNativeV2RetainsVersionedBoundsAndMethodSnapshot(t *testing.T) {
 
 func TestPrepareCannotBypassSourceOrFilesystemGuards(t *testing.T) {
 	for name, change := range map[string]func(*fixture, *policybundle.Draft){
-		"draft collision": func(f *fixture, d *policybundle.Draft) { d.Documents[0].Path = "draft.json" },
+		"draft collision": func(f *fixture, d *policybundle.Draft) { d.Documents[0].Path = "configuration.json" },
 		"escape":          func(f *fixture, d *policybundle.Draft) { d.Documents[0].Path = "../groups.json" },
 		"wrong profile":   func(f *fixture, d *policybundle.Draft) { d.Profile = "invented" },
 		"missing group": func(f *fixture, d *policybundle.Draft) {
@@ -210,7 +210,7 @@ func TestGeneratedManifestAndTotalBudgetsAreRechecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draftBytes, err := os.ReadFile(filepath.Join(selection.Directory, "draft.json"))
+	draftBytes, err := os.ReadFile(filepath.Join(selection.Directory, "configuration.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

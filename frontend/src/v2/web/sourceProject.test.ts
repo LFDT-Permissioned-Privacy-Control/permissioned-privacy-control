@@ -15,10 +15,10 @@ describe('read-only public source observations', () => {
   })
   it('decodes the server envelope and named roots, rejecting duplicates, aliases and unreferenced files', async () => {
     const envelope = await fixtureEnvelope(), project = await decodeSourceProject(envelope)
-    expect(documentValue(project, 'source', 'draft.json').organizations).toEqual(fixtureDocuments()['draft.json'].organizations)
+    expect(documentValue(project, 'source', 'configuration.json').organizations).toEqual(fixtureDocuments()['configuration.json'].organizations)
     expect((await loadSourceProject([...fixtureFiles('core/'), ...fixtureFiles('broker/')])).roots.map(root => root.id)).toEqual(['broker', 'core'])
     const duplicate = structuredClone(envelope); duplicate.roots[0].files.push(duplicate.roots[0].files[0]); await expect(decodeSourceProject(duplicate)).rejects.toThrow('duplicate')
-    const alias = structuredClone(envelope); alias.roots[0].files[0].path = '../draft.json'; await expect(decodeSourceProject(alias)).rejects.toThrow('invalid')
+    const alias = structuredClone(envelope); alias.roots[0].files[0].path = '../configuration.json'; await expect(decodeSourceProject(alias)).rejects.toThrow('invalid')
     const orphan = structuredClone(envelope); orphan.roots[0].files.push({ path: 'private.json', dataBase64: btoa('{}') }); await expect(decodeSourceProject(orphan)).rejects.toThrow('outside')
     const wrong64 = structuredClone(envelope); wrong64.roots[0].files[0].dataBase64 = 'e31='; await expect(decodeSourceProject(wrong64)).rejects.toThrow()
   })
@@ -35,14 +35,14 @@ describe('read-only public source observations', () => {
   })
   it('rejects incomplete references, duplicate JSON, traversal, invalid UTF8 and changed byte counts', async () => {
     await expect(loadSourceProject(fixtureFiles().slice(0, 4))).rejects.toThrow('referenced')
-    await expect(loadSourceProject([sourceFile('draft.json', '{"kind":1,"kind":2}')])).rejects.toThrow('invalid_response')
-    const traversal = fixtureFiles(); traversal[0] = sourceFile('draft.json', (await traversal[0].read()).replace('groups.json', '../groups.json')); await expect(loadSourceProject(traversal)).rejects.toThrow('flat')
+    await expect(loadSourceProject([sourceFile('configuration.json', '{"kind":1,"kind":2}')])).rejects.toThrow('invalid_response')
+    const traversal = fixtureFiles(); traversal[0] = sourceFile('configuration.json', (await traversal[0].read()).replace('groups.json', '../groups.json')); await expect(loadSourceProject(traversal)).rejects.toThrow('flat')
     const invalid = fixtureFiles(); invalid[0] = { ...invalid[0], size: 1, readBytes: async () => new Uint8Array([255]) }; await expect(loadSourceProject(invalid)).rejects.toThrow('UTF-8')
     const changing = fixtureFiles(); changing[0] = { ...changing[0], size: 1 }; await expect(loadSourceProject(changing)).rejects.toThrow('changed')
   })
   it('bounds source reads and checks original ownership after every asynchronous read', async () => {
     const read = vi.fn(async () => '{}')
-    await expect(loadSourceProject([{ path: 'draft.json', size: (1 << 20) + 1, read }])).rejects.toThrow('size limit'); expect(read).not.toHaveBeenCalled()
+    await expect(loadSourceProject([{ path: 'configuration.json', size: (1 << 20) + 1, read }])).rejects.toThrow('size limit'); expect(read).not.toHaveBeenCalled()
     const files = fixtureFiles(); let active = true; const original = files[0].read; files[0].read = async () => { const raw = await original(); active = false; return raw }
     await expect(loadSourceProject(files, () => { if (!active) throw Error('owner changed') })).rejects.toThrow('owner changed')
   })

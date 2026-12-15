@@ -51,17 +51,17 @@ copy_immutable_children ops/revisions
 for file in clients.json env server.json server.path server.sha256 server-selection.json; do
   copy_file ops "ops/$file"
 done
-if [ -f /demo/private/authoring/core/draft.json ]; then
+if [ -f /demo/private/authoring/core/configuration.json ]; then
   viewer=/exports/configuration-sources
   mkdir -p "$viewer"
   chown 1000:1000 "$viewer"
   stage="$viewer/.stage-$$"
   previous="$viewer/.previous-$$"
   mkdir -p "$stage/core" "$stage/broker"
-  for file in draft groups registry execution identity runtime compliance disclosure; do
+  for file in configuration groups registry execution identity runtime compliance disclosure; do
     cp "/demo/private/authoring/core/$file.json" "$stage/core/$file.json"
   done
-  for file in draft groups registry execution identity auth role-context; do
+  for file in configuration groups registry execution identity auth role-context; do
     cp "/demo/private/authoring/broker/$file.json" "$stage/broker/$file.json"
   done
   chown -R 1000:1000 "$stage"

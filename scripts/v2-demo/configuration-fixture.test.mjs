@@ -16,10 +16,10 @@ async function fixture(t) {
   const directory = await mkdtemp(path.join(tmpdir(), 'ops-viewer-publisher-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const expected = new Map();
-  for (const [root, names] of Object.entries({ core: ['draft', 'groups', 'registry', 'execution', 'identity', 'runtime', 'compliance', 'disclosure'], broker: ['draft', 'groups', 'registry', 'execution', 'identity', 'auth', 'role-context'] })) {
+  for (const [root, names] of Object.entries({ core: ['configuration', 'groups', 'registry', 'execution', 'identity', 'runtime', 'compliance', 'disclosure'], broker: ['configuration', 'groups', 'registry', 'execution', 'identity', 'auth', 'role-context'] })) {
     await mkdir(path.join(directory, 'current', root), { recursive: true });
     for (const name of names) {
-      const value = name === 'draft' ? { organizations: [{ id: 'bank', name: 'Demo Bank' }] }
+      const value = name === 'configuration' ? { organizations: [{ id: 'bank', name: 'Demo Bank' }] }
         : name === 'groups' ? { spec: { groups: [{ id: 'deployer', name: 'Deployer' }] } }
           : name === 'registry' ? { spec: { contracts: [{ id: 'ledger', name: 'Demo Ledger', address: ledgerAddress, abi: ledgerABI }] } }
             : name === 'execution' ? { spec: { policy: { bindings: [{ group: 'deployer', allow: [{ storageAddress: ledgerAddress, selector: '*', callTypes: ['call', 'staticcall'], maxDepth: 4 }] }] } } }
@@ -37,11 +37,11 @@ async function fixture(t) {
 test('external add/update/remove affects only preview public files and keeps base/runtime bytes', async t => {
   const { directory, expected } = await fixture(t);
   await publishPreview(directory, 'add', { inspectABI });
-  assert.equal(JSON.parse(await readFile(path.join(directory, previewID, 'core/draft.json'))).organizations[0].name, 'Demo Bank preview');
+  assert.equal(JSON.parse(await readFile(path.join(directory, previewID, 'core/configuration.json'))).organizations[0].name, 'Demo Bank preview');
   assert.equal((await readdir(path.join(directory, previewID, 'core'))).includes('credentials.json'), false);
   await publishPreview(directory, 'update', { inspectABI });
   for (const root of ['core', 'broker']) {
-    const draft = JSON.parse(await readFile(path.join(directory, previewID, root, 'draft.json')));
+    const draft = JSON.parse(await readFile(path.join(directory, previewID, root, 'configuration.json')));
     const groups = JSON.parse(await readFile(path.join(directory, previewID, root, 'groups.json')));
     assert.equal(draft.organizations[0].id, 'bank'); assert.equal(draft.organizations[0].name, 'Demo Bank refreshed');
     assert.deepEqual(groups.spec.groups, [{ id: 'deployer', name: 'Deployer refreshed' }]);

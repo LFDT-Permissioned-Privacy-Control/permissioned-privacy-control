@@ -81,7 +81,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.StringVar(&scenario, "scenario", "", "bounded hypothetical policy scenario")
 	}
 	if command == "prepare" {
-		flags.StringVar(&source, "source", "", "flat draft source directory")
+		flags.StringVar(&source, "source", "", "flat configuration source directory")
 		flags.StringVar(&output, "output", "", "new artifact directory")
 	} else {
 		flags.StringVar(&bundle, "bundle", "", "selected artifact directory")

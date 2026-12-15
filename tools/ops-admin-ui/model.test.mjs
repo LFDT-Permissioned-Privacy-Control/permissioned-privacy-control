@@ -33,7 +33,7 @@ test('edits are proposals and original bytes stay available', async () => {
 });
 
 test('imports reject path, duplicate, invalid UTF8 and size/count failures atomically', async () => {
-  for (const name of ['../draft.json', 'sub/groups.json', 'Group.JSON', 'a.json\n', 'x'.repeat(129)+'.json']) {
+  for (const name of ['../configuration.json', 'sub/groups.json', 'Group.JSON', 'a.json\n', 'x'.repeat(129)+'.json']) {
     await assert.rejects(importFiles([file(name, enc('{}'))]));
   }
   await assert.rejects(importFiles([file('a.json', enc('{}')), file('a.json', enc('{}'))]));

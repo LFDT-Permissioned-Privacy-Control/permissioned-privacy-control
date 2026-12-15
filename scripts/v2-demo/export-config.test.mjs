@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('./export-config.mjs', import.meta.url));
 function publicFiles() {
   const files = {};
-  for (const name of ['draft', 'groups', 'registry', 'execution', 'identity', 'runtime', 'compliance', 'disclosure']) files['core/' + name + '.json'] = '{}\n';
-  for (const name of ['draft', 'groups', 'registry', 'execution', 'identity', 'auth', 'role-context']) files['broker/' + name + '.json'] = '{}\n';
+  for (const name of ['configuration', 'groups', 'registry', 'execution', 'identity', 'runtime', 'compliance', 'disclosure']) files['core/' + name + '.json'] = '{}\n';
+  for (const name of ['configuration', 'groups', 'registry', 'execution', 'identity', 'auth', 'role-context']) files['broker/' + name + '.json'] = '{}\n';
   files['core/groups.json'] = '{"spec":{"groups":[{"id":"reader","name":"Reader"}]}}\n';
   files['core/identity.json'] = '{"mappings":[{"profileId":"demo-reader","fact":{"value":"reader"},"groupIds":["reader"]}]}\n';
   files['broker/role-context.json'] = '{ "@context": {} }  \n';
@@ -37,7 +37,7 @@ test('public export preserves exact pinned bytes and contains only the allowed s
 test('unexpected private and escaping paths reject before creating the output', async () => {
   await fixture(async (directory, run) => {
     for (const name of ['private/state.json', '../escaped.json']) {
-      const source = publicFiles(); delete source.files['broker/draft.json']; source.files[name] = '{"secret":"do-not-export"}';
+      const source = publicFiles(); delete source.files['broker/configuration.json']; source.files[name] = '{"secret":"do-not-export"}';
       const output = path.join(directory, 'public');
       assert.notEqual(run(source, output).status, 0);
       await assert.rejects(access(output));

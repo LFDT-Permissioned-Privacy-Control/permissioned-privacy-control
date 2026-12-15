@@ -1,6 +1,6 @@
 {
-  "apiVersion": "ops.policy-draft/v1alpha1",
-  "kind": "PolicyDraft",
+  "apiVersion": "ops.configuration/v1alpha1",
+  "kind": "Configuration",
   "environment": "local",
   "chainId": "31337",
   "evaluatorVersion": "policycore/native-v1alpha1",

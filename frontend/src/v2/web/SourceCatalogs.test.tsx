@@ -21,7 +21,7 @@ it('keeps unresolved mapping references visible without silently granting or cha
 it('retains readable compliance prices, threshold overrides and TTLs as configuration content',async()=>{
  const {fixtureDocuments}=await import('./configurationFixtures.test-support'),docs=fixtureDocuments()
  const policy={organizationId:org,recordMaxSeconds:3600,priceMaxAgeSeconds:300,spec:{settings:{enabled:true,thresholdFiat:1000.5,currency:'usd',unknownPricePolicy:'forbidden',enforcementMode:'enforce'},tokenPrices:[{id:'price',tokenAddress:'native',symbol:'ETH',decimals:18,pricesByCurrency:{usd:2450.5},coingeckoId:'ethereum'}],addressThresholds:[{id:'threshold',address:'0x'+'2'.repeat(40),thresholdFiat:0,note:'Corporate override'}]}}
- const project=await fixtureProject({'draft.json':{...docs['draft.json'],complianceCatalog:{path:'compliance.json'}},'compliance.json':{apiVersion:'ops.compliance-policy/v1alpha1',kind:'CompliancePolicy',organizations:[policy],sanctions:[]}})
+ const project=await fixtureProject({'configuration.json':{...docs['configuration.json'],complianceCatalog:{path:'compliance.json'}},'compliance.json':{apiVersion:'ops.compliance-policy/v1alpha1',kind:'CompliancePolicy',organizations:[policy],sanctions:[]}})
  render(<SourceCatalogs project={project} root="source" organization={org} page="compliance-source" />)
  expect(screen.getByText('1000.5 USD')).toBeInTheDocument();expect(screen.getByText('USD: 2450.5 (configured)')).toBeInTheDocument();expect(screen.getByText('Override: 0 USD')).toBeInTheDocument();expect(screen.getByText('Corporate override')).toBeInTheDocument();expect(screen.getByText('3600 seconds')).toBeInTheDocument();expect(screen.queryByRole('button',{name:/Add token|Edit compliance/})).not.toBeInTheDocument()
 })

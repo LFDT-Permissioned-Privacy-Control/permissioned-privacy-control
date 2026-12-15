@@ -73,7 +73,7 @@ func ssoSnapshot(t *testing.T, origin string, foreign bool) *policybundle.Catalo
 			write(name, map[string]any{"apiVersion": policybundle.DocumentAPIVersion, "kind": doc.kind, "organizationId": org.ID, "spec": doc.spec})
 		}
 	}
-	write("draft.json", draft)
+	write("configuration.json", draft)
 	write("identity.json", ids)
 	write("auth.json", auth)
 	if e := os.WriteFile(filepath.Join(dir, "role-context.json"), f.PrivadoContext, 0600); e != nil {

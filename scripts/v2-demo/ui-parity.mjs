@@ -101,7 +101,7 @@ async function configurationSnapshot(user, runtime) {
   const core = project.roots.find(root => root.id === 'core'); assert.ok(core);
   const files = new Map(core.files.map(file => [file.path, Buffer.from(file.dataBase64, 'base64')]));
   const read = name => { assert.ok(files.has(name), 'Referenced public source ' + name); return JSON.parse(files.get(name).toString('utf8')); };
-  const draft = read('draft.json');
+  const draft = read('configuration.json');
   return { project, files, read, draft };
 }
 
@@ -288,7 +288,7 @@ async function checkExactPreviewExecution({ user, runtime, output }) {
   assert.equal(response.status(), 200);
   const project = await response.json(), core = project.roots.find(root => root.id === 'core'); assert.ok(core);
   const documents = new Map(core.files.map(file => [file.path, JSON.parse(Buffer.from(file.dataBase64, 'base64').toString('utf8'))]));
-  const draft = documents.get('draft.json');
+  const draft = documents.get('configuration.json');
   const source = kind => documents.get(draft.documents.find(ref => ref.organizationId === runtime.organizationId && ref.kind === kind).path).spec;
   const groups = source('groups').groups, contracts = source('contract-registry').contracts;
   const binding = source('execution-rules').policy.bindings.find(binding => binding.allow.some(rule => rule.storageAddress?.toLowerCase() === runtime.targetContract.toLowerCase() && !['*', '0x'].includes(rule.selector)));

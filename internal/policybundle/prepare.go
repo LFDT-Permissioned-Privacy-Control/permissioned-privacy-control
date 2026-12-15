@@ -9,8 +9,8 @@ import (
 	"sort"
 )
 
-const DraftAPIVersion = "ops.policy-draft/v1alpha1"
-const DraftKind = "PolicyDraft"
+const DraftAPIVersion = "ops.configuration/v1alpha1"
+const DraftKind = "Configuration"
 
 type DraftSelection struct{ Directory string }
 
@@ -71,7 +71,7 @@ func (p *PreparedArtifact) Requirements() Requirements {
 	return Requirements{Capabilities: slices.Clone(p.required.Capabilities), SecretRefs: slices.Clone(p.required.SecretRefs)}
 }
 
-// PrepareDirectory reads draft.json and only its listed regular files. It
+// PrepareDirectory reads configuration.json and only its listed regular files. It
 // preserves their exact bytes, infers requirements through the same compiler as
 // LoadDirectory, and returns a detached proposal without writing or approval.
 func PrepareDirectory(ctx context.Context, selection DraftSelection, options Options) (*PreparedArtifact, error) {
@@ -80,62 +80,62 @@ func PrepareDirectory(ctx context.Context, selection DraftSelection, options Opt
 		return nil, err
 	}
 	if selection.Directory == "" {
-		return nil, fail(InvalidSelection, "", "", "directory", "draft directory is required")
+		return nil, fail(InvalidSelection, "", "", "directory", "configuration directory is required")
 	}
 	if err := canceled(ctx); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(selection.Directory)
 	if err != nil {
-		return nil, fail(ReadFailure, "", "", "directory", "cannot open draft source directory")
+		return nil, fail(ReadFailure, "", "", "directory", "cannot open configuration source directory")
 	}
 	defer root.Close()
-	raw, err := readRegular(ctx, root, "draft.json", min(options.Limits.MaxManifestBytes, options.Limits.MaxBundleBytes))
+	raw, err := readRegular(ctx, root, "configuration.json", min(options.Limits.MaxManifestBytes, options.Limits.MaxBundleBytes))
 	if err != nil {
 		return nil, err
 	}
 	var draft Draft
 	if err := decodeSource(raw, &draft, options.Limits.MaxJSONDepth); err != nil {
-		return nil, fail(InvalidSchema, "", "", "draft", err.Error())
+		return nil, fail(InvalidSchema, "", "", "configuration", err.Error())
 	}
 	if draft.APIVersion != DraftAPIVersion || draft.Kind != DraftKind || !boundedName(draft.Environment, 128) || !chainID(draft.ChainID) {
-		return nil, fail(InvalidSchema, "", "", "draft", "unsupported draft version/kind or invalid environment/chain")
+		return nil, fail(InvalidSchema, "", "", "configuration", "unsupported configuration version/kind or invalid environment/chain")
 	}
 	manifest := Manifest{APIVersion: BundleAPIVersion, Kind: BundleKind, Environment: draft.Environment, ChainID: draft.ChainID, EvaluatorVersion: draft.EvaluatorVersion, Profile: draft.Profile, SourceRevision: draft.SourceRevision, Organizations: slices.Clone(draft.Organizations), Documents: make([]DocumentRef, 0, len(draft.Documents)), RequiredCapabilities: []string{}}
 	for _, ref := range draft.Documents {
-		if ref.Path == "draft.json" {
-			return nil, fail(InvalidSchema, ref.Kind, ref.OrganizationID, "path", "document collides with draft.json")
+		if ref.Path == "configuration.json" {
+			return nil, fail(InvalidSchema, ref.Kind, ref.OrganizationID, "path", "document collides with configuration.json")
 		}
 		manifest.Documents = append(manifest.Documents, DocumentRef{Kind: ref.Kind, OrganizationID: ref.OrganizationID, Path: ref.Path, SHA256: RawDigest(nil)})
 	}
 	if draft.IdentityCatalog != nil {
-		if draft.IdentityCatalog.Path == "draft.json" {
-			return nil, fail(InvalidSchema, "", "", "identityCatalog", "identity source collides with draft.json")
+		if draft.IdentityCatalog.Path == "configuration.json" {
+			return nil, fail(InvalidSchema, "", "", "identityCatalog", "identity source collides with configuration.json")
 		}
 		manifest.IdentityCatalog = &IdentityCatalogRef{Path: draft.IdentityCatalog.Path, SHA256: RawDigest(nil)}
 	}
 	if draft.RuntimeCatalog != nil {
-		if draft.RuntimeCatalog.Path == "draft.json" {
-			return nil, fail(InvalidSchema, "", "", "runtimeCatalog", "runtime source collides with draft.json")
+		if draft.RuntimeCatalog.Path == "configuration.json" {
+			return nil, fail(InvalidSchema, "", "", "runtimeCatalog", "runtime source collides with configuration.json")
 		}
 		manifest.RuntimeCatalog = &RuntimeCatalogRef{Path: draft.RuntimeCatalog.Path, SHA256: RawDigest(nil)}
 	}
 	if draft.DisclosureCatalog != nil {
-		if draft.DisclosureCatalog.Path == "draft.json" {
-			return nil, fail(InvalidSchema, "", "", "disclosureCatalog", "disclosure source collides with draft.json")
+		if draft.DisclosureCatalog.Path == "configuration.json" {
+			return nil, fail(InvalidSchema, "", "", "disclosureCatalog", "disclosure source collides with configuration.json")
 		}
 		manifest.DisclosureCatalog = &DisclosureCatalogRef{Path: draft.DisclosureCatalog.Path, SHA256: RawDigest(nil)}
 	}
 	selected := Selection{ExpectedManifestDigest: RawDigest(nil), ExpectedEnvironment: draft.Environment, ExpectedChainID: draft.ChainID}
 	if draft.ComplianceCatalog != nil {
-		if draft.ComplianceCatalog.Path == "draft.json" {
-			return nil, fail(InvalidSchema, "", "", "complianceCatalog", "compliance source collides with draft.json")
+		if draft.ComplianceCatalog.Path == "configuration.json" {
+			return nil, fail(InvalidSchema, "", "", "complianceCatalog", "compliance source collides with configuration.json")
 		}
 		manifest.ComplianceCatalog = &ComplianceCatalogRef{Path: draft.ComplianceCatalog.Path, SHA256: RawDigest(nil)}
 	}
 	if draft.AuthCatalog != nil {
-		if draft.AuthCatalog.Path == "draft.json" {
-			return nil, fail(InvalidSchema, "", "", "authCatalog", "auth source collides with draft.json")
+		if draft.AuthCatalog.Path == "configuration.json" {
+			return nil, fail(InvalidSchema, "", "", "authCatalog", "auth source collides with configuration.json")
 		}
 		manifest.AuthCatalog = &AuthCatalogRef{Path: draft.AuthCatalog.Path, SHA256: RawDigest(nil)}
 	}
@@ -149,7 +149,7 @@ func PrepareDirectory(ctx context.Context, selection DraftSelection, options Opt
 		return nil, err
 	}
 	refs = append(refs, pinned...)
-	if err := checkEntriesNamed(ctx, root, refs, options.Limits.MaxDocuments, "draft.json"); err != nil {
+	if err := checkEntriesNamed(ctx, root, refs, options.Limits.MaxDocuments, "configuration.json"); err != nil {
 		return nil, err
 	}
 	files := map[string][]byte{}
@@ -177,7 +177,7 @@ func PrepareDirectory(ctx context.Context, selection DraftSelection, options Opt
 			budget = min(budget, int64(brokerpolicy.MaxSourceBytes))
 		}
 		if budget <= 0 {
-			return nil, fail(LimitExceeded, ref.Kind, ref.OrganizationID, ref.Path, "draft bundle byte budget exceeded")
+			return nil, fail(LimitExceeded, ref.Kind, ref.OrganizationID, ref.Path, "configuration bundle byte budget exceeded")
 		}
 		bytes, err := readRegular(ctx, root, ref.Path, budget)
 		if err != nil {
@@ -210,7 +210,7 @@ func PrepareDirectory(ctx context.Context, selection DraftSelection, options Opt
 	snapshot, err := compileSourceSet(ctx, manifest, RawDigest(nil), int64(len(raw)), options, methods, func(name string, budget int64) ([]byte, error) {
 		bytes, ok := files[name]
 		if !ok {
-			return nil, fail(ReadFailure, "", "", name, "draft source file is missing")
+			return nil, fail(ReadFailure, "", "", name, "configuration source file is missing")
 		}
 		if int64(len(bytes)) > budget {
 			return nil, fail(LimitExceeded, "", "", name, "source file exceeds remaining byte budget")

@@ -129,7 +129,7 @@ func selectedSnapshot(t testing.TB, rules []p.RuleSource, environment, chain str
 	} else {
 		write("compliance.json", *compliance)
 	}
-	write("draft.json", draft)
+	write("configuration.json", draft)
 	options, _, err := policyprofiles.Options(draft.Profile)
 	if err != nil {
 		t.Fatal(err)

@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 const allowed = new Set([
-  ...['draft', 'groups', 'registry', 'execution', 'identity', 'runtime', 'compliance', 'disclosure'].map(x => 'core/' + x + '.json'),
-  ...['draft', 'groups', 'registry', 'execution', 'identity', 'auth', 'role-context'].map(x => 'broker/' + x + '.json'),
+  ...['configuration', 'groups', 'registry', 'execution', 'identity', 'runtime', 'compliance', 'disclosure'].map(x => 'core/' + x + '.json'),
+  ...['configuration', 'groups', 'registry', 'execution', 'identity', 'auth', 'role-context'].map(x => 'broker/' + x + '.json'),
 ]);
 try {
   assert.ok(process.argv[2], 'Supply a new output directory');

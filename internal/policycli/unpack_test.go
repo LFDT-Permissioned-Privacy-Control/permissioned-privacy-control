@@ -52,9 +52,9 @@ func TestBrowserPackageUnpacksExactBytesIntoNewSourceRoot(t *testing.T) {
 
 func TestBrowserPackageRejectsDuplicateTraversalOrInvalidEncodingBeforeWriting(t *testing.T) {
 	for _, test := range []struct{ name, body string }{
-		{"traversal", `{"apiVersion":"ops.ui-source-package/v1","roots":[{"id":"core","files":[{"path":"../draft.json","dataBase64":"e30="}]}]}`},
-		{"duplicate", `{"apiVersion":"ops.ui-source-package/v1","roots":[{"id":"core","files":[{"path":"draft.json","dataBase64":"e30="},{"path":"draft.json","dataBase64":"e30="}]}]}`},
-		{"encoding", `{"apiVersion":"ops.ui-source-package/v1","roots":[{"id":"core","files":[{"path":"draft.json","dataBase64":"***"}]}]}`},
+		{"traversal", `{"apiVersion":"ops.ui-source-package/v1","roots":[{"id":"core","files":[{"path":"../configuration.json","dataBase64":"e30="}]}]}`},
+		{"duplicate", `{"apiVersion":"ops.ui-source-package/v1","roots":[{"id":"core","files":[{"path":"configuration.json","dataBase64":"e30="},{"path":"configuration.json","dataBase64":"e30="}]}]}`},
+		{"encoding", `{"apiVersion":"ops.ui-source-package/v1","roots":[{"id":"core","files":[{"path":"configuration.json","dataBase64":"***"}]}]}`},
 		{"duplicateJSON", `{"apiVersion":"ops.ui-source-package/v1","apiVersion":"ops.ui-source-package/v1","roots":[]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

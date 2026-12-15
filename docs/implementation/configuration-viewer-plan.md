@@ -49,7 +49,7 @@ whole project; there is no misleading promise to redact a global broker or
 identity file for a single tenant. Shared roots require deliberate deployment
 audiences. Newly appearing children inherit only their preauthorized namespace.
 
-Use `draft.json` plus its referenced public JSON files initially. Support a
+Use `configuration.json` plus its referenced public JSON files initially. Support a
 flat root or named roots within each candidate, preserving `core`/`broker`
 inspection. Strip the candidate directory prefix before reusing the current
 bounded document decoder. Do not create an artifact-to-draft converter or

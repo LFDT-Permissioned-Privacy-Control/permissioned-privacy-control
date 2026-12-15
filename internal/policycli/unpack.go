@@ -105,8 +105,8 @@ func unpackSource(ctx context.Context, args []string, stdout, stderr io.Writer) 
 			remaining -= len(data)
 			decoded = append(decoded, decodedFile{root.ID, file.Path, data})
 		}
-		if !names["draft.json"] {
-			return reportError(stderr, "unpack", errors.New("each source root needs draft.json"), 1)
+		if !names["configuration.json"] {
+			return reportError(stderr, "unpack", errors.New("each source root needs configuration.json"), 1)
 		}
 	}
 	if err := ctx.Err(); err != nil {

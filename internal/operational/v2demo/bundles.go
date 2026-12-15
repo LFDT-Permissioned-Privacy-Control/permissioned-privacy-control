@@ -131,7 +131,7 @@ func prepare(ctx context.Context, s State, name string, draft policybundle.Draft
 			return nil, vs.Selection{}, e
 		}
 	}
-	if _, e := writeJSON(filepath.Join(source, "draft.json"), draft); e != nil {
+	if _, e := writeJSON(filepath.Join(source, "configuration.json"), draft); e != nil {
 		return nil, vs.Selection{}, e
 	}
 	artifact, e := policybundle.PrepareDirectory(ctx, policybundle.DraftSelection{Directory: source}, options)

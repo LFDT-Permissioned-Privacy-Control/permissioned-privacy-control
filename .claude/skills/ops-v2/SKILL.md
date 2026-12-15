@@ -15,7 +15,7 @@ profile's evaluator version and validation-only status. Do not infer implemented
 runtime handlers from a successful source check or a method's catalog membership.
 
 Start from `examples/ops-v2-policy/` or the customer's existing source directory.
-It contains `draft.json` and exactly its referenced regular JSON files. Edit
+It contains `configuration.json` and exactly its referenced regular JSON files. Edit
 the approved-source model; do not create users, membership rows, SQL revisions
 or bytecode artifacts. External verified facts map to configured groups; unknown
 facts grant nothing. Keep credential values out of files: use supported secret

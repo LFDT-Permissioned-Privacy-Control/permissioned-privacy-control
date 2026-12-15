@@ -41,9 +41,9 @@ it('shows trace and transaction capabilities as recognized methods without hidin
 const org = '11111111-1111-1111-1111-111111111111', groupID = '33333333-3333-3333-3333-333333333333'
 async function sourceProject(patch: JSONObject = {}) {
   const group = { id: groupID, slug: 'readers', name: 'Readers', description: 'Native proposal', isOrgAdmin: false, isOrgReadonlyAdmin: false, verboseErrors: false, allowedMethods: ['eth_call', 'custom_rpc', 'eth_newFilter'], claims: ['deploy', 'future-claim'], rpcCredential: { fromEnv: 'BANK_RPC', futureReference: { preserved: true } }, futureGroup: true, ...patch }
-  const draft = { apiVersion: 'ops.policy-draft/v1alpha1', kind: 'PolicyDraft', sourceRevision: 'proposal', environment: 'local', chainId: '31337', evaluatorVersion: 'policycore/native-v1alpha4', profile: 'catalog-runtime-creation-observed/v1', organizations: [{ id: org, slug: 'bank', name: 'Bank' }], documents: [{ kind: 'groups', organizationId: org, path: 'groups.json' }] }
+  const draft = { apiVersion: 'ops.configuration/v1alpha1', kind: 'Configuration', sourceRevision: 'proposal', environment: 'local', chainId: '31337', evaluatorVersion: 'policycore/native-v1alpha4', profile: 'catalog-runtime-creation-observed/v1', organizations: [{ id: org, slug: 'bank', name: 'Bank' }], documents: [{ kind: 'groups', organizationId: org, path: 'groups.json' }] }
   const groups = { apiVersion: 'ops.policy-document/v1alpha1', kind: 'groups', organizationId: org, spec: { groups: [group] } }
-  return loadSourceProject([['draft.json', draft], ['groups.json', groups]].map(([path, value]) => { const raw = JSON.stringify(value); return { path: String(path), size: raw.length, read: async () => raw } }))
+  return loadSourceProject([['configuration.json', draft], ['groups.json', groups]].map(([path, value]) => { const raw = JSON.stringify(value); return { path: String(path), size: raw.length, read: async () => raw } }))
 }
 it('uses the same selection states from the real source inspection dialog while keeping the imported proposal unchanged', async () => {
   const project = await sourceProject({ allowedMethods: [...networkReader, 'custom_rpc'], claims: ['admin'] })

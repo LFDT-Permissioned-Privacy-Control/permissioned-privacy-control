@@ -80,7 +80,7 @@ func snapshot(t testing.TB, identities identity.SourceCatalog, broker any, profi
 	}
 	write("identity.json", identities)
 	write("auth.json", broker)
-	write("draft.json", draft)
+	write("configuration.json", draft)
 	for name, raw := range extra {
 		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
 			t.Fatal(err)

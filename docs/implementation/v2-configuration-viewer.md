@@ -48,14 +48,14 @@ it does not fall back to the approved runtime bundle or browser file uploads.
 Choose the layout explicitly:
 
 ```text
-single: /etc/ops/public-configurations/draft.json
-    or: /etc/ops/public-configurations/core/draft.json
-        /etc/ops/public-configurations/broker/draft.json
+single: /etc/ops/public-configurations/configuration.json
+    or: /etc/ops/public-configurations/core/configuration.json
+        /etc/ops/public-configurations/broker/configuration.json
 
-folders: /etc/ops/public-configurations/current/core/draft.json
-         /etc/ops/public-configurations/current/broker/draft.json
-         /etc/ops/public-configurations/proposed/core/draft.json
-         /etc/ops/public-configurations/proposed/broker/draft.json
+folders: /etc/ops/public-configurations/current/core/configuration.json
+         /etc/ops/public-configurations/current/broker/configuration.json
+         /etc/ops/public-configurations/proposed/core/configuration.json
+         /etc/ops/public-configurations/proposed/broker/configuration.json
 ```
 
 With `folders`, each immediate child is a configuration tab. Named `core` and
@@ -65,7 +65,7 @@ files offer a root selector when there is more than one root. Structured views
 select the relevant source automatically, offering a choice when several
 sources can provide the requested information. Settings can expose both core
 runtime policy and broker sign-in settings.
-The viewer reads `draft.json` and exactly its referenced public JSON documents,
+The viewer reads `configuration.json` and exactly its referenced public JSON documents,
 including explicitly pinned broker contexts. Compiled runtime `manifest.json`
 artifacts are a separate format and are not a fallback. There is no recursive
 Git discovery, branch cloning or Git connection.

@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 export const previewID = 'ui-parity-preview';
 const publicFiles = {
-  core: ['draft', 'groups', 'registry', 'execution', 'identity', 'runtime', 'compliance', 'disclosure'],
-  broker: ['draft', 'groups', 'registry', 'execution', 'identity', 'auth', 'role-context'],
+  core: ['configuration', 'groups', 'registry', 'execution', 'identity', 'runtime', 'compliance', 'disclosure'],
+  broker: ['configuration', 'groups', 'registry', 'execution', 'identity', 'auth', 'role-context'],
 };
 const absent = async target => {
   try { await lstat(target); return false; } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
@@ -55,7 +55,7 @@ export async function publishPreview(directory, action, { inspectABI = nativeABI
         let raw = await readFile(input);
         assert.ok(raw.length <= 1 << 20);
         const value = JSON.parse(raw.toString('utf8'));
-        if (name === 'draft') {
+        if (name === 'configuration') {
           value.organizations[0].name = action === 'update' ? 'Demo Bank refreshed' : 'Demo Bank preview';
           raw = Buffer.from(JSON.stringify(value, null, 2) + '\n');
         } else if (name === 'groups') {
