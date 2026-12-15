@@ -91,14 +91,16 @@ privacy-scoped view never shows them:
 
 Organization-pinned View-as shows public block statistics only.
 
-### Transaction lists
+### Transaction and block lists
 
-A transaction's logs, token transfers and internal transactions are returned
-whole, then privacy-filtered for the viewer. If the Indexer prunes old history
-(`PRUNE_RETAIN_BLOCKS` on the Indexer), these lists are empty for a
-transaction whose block it no longer keeps. When `INDEXER_URL` is set, a
-transaction with more than 20,000 rows of one kind returns an error instead of
-part of the list.
+A transaction's logs, token transfers and internal transactions, and a
+block's transactions and internal transactions, are returned whole, then
+privacy-filtered for the viewer. If the Indexer prunes old history
+(`PRUNE_RETAIN_BLOCKS` on the Indexer), these lists are empty for a block it
+no longer keeps and for that block's transactions. When `INDEXER_URL` is set,
+a transaction or block with more than 20,000 rows of one kind returns an error
+instead of part of the list. Block views still show such a block; a
+transaction count filtered for the viewer shows 0 for it.
 
 ## Identity Forwarding
 

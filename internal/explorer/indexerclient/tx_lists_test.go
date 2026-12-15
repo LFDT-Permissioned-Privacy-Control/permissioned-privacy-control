@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	indexerv1 "privacy-proxy/gen/go/chain_indexer/v1"
+	"privacy-proxy/internal/explorer"
 )
 
 // txListFake serves one transaction's logs, token transfers and internal
@@ -66,6 +67,12 @@ type txListFake struct {
 	// countShort: total_count reads this many rows fewer than the list has.
 	countShort int
 
+	// The block itself (GetBlock), as read after a block list's walk.
+	blockGone    bool  // NotFound: the block disappeared (a reorg)
+	blockRetimed bool  // another timestamp: the block was replaced (a reorg)
+	blockErr     error // any other answer
+	blockCalls   int
+
 	calls []*indexerv1.PageRequest
 }
 
@@ -97,12 +104,16 @@ const txListTime = 1_700_000_000
 
 // window returns the rows [start, end) the request gets, the next cursor, the
 // total_count and the rows' block.
-func (f *txListFake) window(hash string, page *indexerv1.PageRequest) (txListWindow, error) {
+//
+// A block list (byBlock) names its block explicitly, so it follows the
+// indexer's rules for explicit targets: HISTORY_PRUNED only when the block is
+// below the floor, and no terminal cursor on a retained block.
+func (f *txListFake) window(hash string, byBlock bool, page *indexerv1.PageRequest) (txListWindow, error) {
 	n := f.n
 	if m, ok := f.nByHash[hash]; ok {
 		n = m
 	}
-	w, err := f.serve(n, page)
+	w, err := f.serve(n, byBlock, page)
 	if err != nil {
 		return w, err
 	}
@@ -125,7 +136,7 @@ func (f *txListFake) window(hash string, page *indexerv1.PageRequest) (txListWin
 	return w, nil
 }
 
-func (f *txListFake) serve(n int, page *indexerv1.PageRequest) (txListWindow, error) {
+func (f *txListFake) serve(n int, byBlock bool, page *indexerv1.PageRequest) (txListWindow, error) {
 	f.calls = append(f.calls, page)
 	call := len(f.calls)
 	if f.failAt == call {
@@ -143,8 +154,9 @@ func (f *txListFake) serve(n int, page *indexerv1.PageRequest) (txListWindow, er
 	cursor := page.GetCursor()
 	pruned := f.floor > 0
 	if f.reorgAt > 0 && call >= f.reorgAt {
-		// No rows left; on a pruned database an empty page is pruned history.
-		if pruned {
+		// No rows left; on a pruned database an empty by-transaction page is
+		// pruned history.
+		if pruned && !byBlock {
 			return txListWindow{}, historyPrunedErr(f.floor)
 		}
 		return txListWindow{}, nil
@@ -152,7 +164,7 @@ func (f *txListFake) serve(n int, page *indexerv1.PageRequest) (txListWindow, er
 	if cursor == terminalCursor {
 		return txListWindow{}, historyPrunedErr(f.floor)
 	}
-	if pruned && (f.block < f.floor || n == 0) {
+	if pruned && (f.block < f.floor || (!byBlock && n == 0)) {
 		return txListWindow{}, historyPrunedErr(f.floor)
 	}
 	size := page.GetPageSize()
@@ -176,14 +188,14 @@ func (f *txListFake) serve(n int, page *indexerv1.PageRequest) (txListWindow, er
 		next = strconv.Itoa(int(size))
 	case end < n:
 		next = strconv.Itoa(end)
-	case pruned:
+	case pruned && !byBlock:
 		next = terminalCursor
 	}
 	return txListWindow{start: start, end: end, next: next}, nil
 }
 
 func (f *txListFake) ListLogs(_ context.Context, req *indexerv1.ListLogsRequest, _ ...grpc.CallOption) (*indexerv1.ListLogsResponse, error) {
-	w, err := f.window(req.GetByTxHash(), req.GetPage())
+	w, err := f.window(req.GetByTxHash(), false, req.GetPage())
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +207,7 @@ func (f *txListFake) ListLogs(_ context.Context, req *indexerv1.ListLogsRequest,
 }
 
 func (f *txListFake) ListTokenTransfers(_ context.Context, req *indexerv1.ListTokenTransfersRequest, _ ...grpc.CallOption) (*indexerv1.ListTokenTransfersResponse, error) {
-	w, err := f.window(req.GetByTxHash(), req.GetPage())
+	w, err := f.window(req.GetByTxHash(), false, req.GetPage())
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +219,7 @@ func (f *txListFake) ListTokenTransfers(_ context.Context, req *indexerv1.ListTo
 }
 
 func (f *txListFake) ListInternalTransactions(_ context.Context, req *indexerv1.ListInternalTransactionsRequest, _ ...grpc.CallOption) (*indexerv1.ListInternalTransactionsResponse, error) {
-	w, err := f.window(req.GetByTxHash(), req.GetPage())
+	w, err := f.window(req.GetByTxHash(), req.GetByBlock() != nil, req.GetPage())
 	if err != nil {
 		return nil, err
 	}
@@ -217,6 +229,50 @@ func (f *txListFake) ListInternalTransactions(_ context.Context, req *indexerv1.
 	}
 	return &indexerv1.ListInternalTransactionsResponse{InternalTransactions: rows, Page: &indexerv1.PageResponse{NextCursor: w.next}, TotalCount: w.count}, nil
 }
+
+func (f *txListFake) ListTransactions(_ context.Context, req *indexerv1.ListTransactionsRequest, _ ...grpc.CallOption) (*indexerv1.ListTransactionsResponse, error) {
+	if req.GetByBlock().GetNumber() != f.block {
+		return &indexerv1.ListTransactionsResponse{Page: &indexerv1.PageResponse{}}, nil
+	}
+	w, err := f.window("", true, req.GetPage())
+	if err != nil {
+		return nil, err
+	}
+	// ListTransactionsResponse has no total_count.
+	var rows []*indexerv1.Transaction
+	for i := w.start; i < w.end; i++ {
+		rows = append(rows, &indexerv1.Transaction{Hash: "0x" + strconv.FormatInt(int64(i), 16), BlockNumber: w.block, TransactionIndex: uint32(i), BlockTimestamp: w.time, From: txListSender})
+	}
+	return &indexerv1.ListTransactionsResponse{Transactions: rows, Page: &indexerv1.PageResponse{NextCursor: w.next}}, nil
+}
+
+func (f *txListFake) GetBlock(_ context.Context, req *indexerv1.GetBlockRequest, _ ...grpc.CallOption) (*indexerv1.Block, error) {
+	f.blockCalls++
+	switch {
+	case f.blockErr != nil:
+		return nil, f.blockErr
+	case f.blockGone || req.GetNumber() != f.block || (f.reorgAt > 0 && len(f.calls) >= f.reorgAt):
+		return nil, status.Error(codes.NotFound, "block not found")
+	}
+	ts := int64(txListTime)
+	if f.blockRetimed || (f.reincludeAt > 0 && len(f.calls) >= f.reincludeAt && !f.reincludeSameTime) {
+		ts += 12
+	}
+	return &indexerv1.Block{Number: f.block, Timestamp: timestamppb.New(time.Unix(ts, 0))}, nil
+}
+
+func (f *txListFake) BatchGetBlockTransactionCounts(_ context.Context, req *indexerv1.BatchGetBlockTransactionCountsRequest, _ ...grpc.CallOption) (*indexerv1.BatchGetBlockTransactionCountsResponse, error) {
+	out := map[uint64]uint32{}
+	for _, b := range req.GetBlockNumbers() {
+		if b == f.block {
+			out[b] = uint32(f.n)
+		}
+	}
+	return &indexerv1.BatchGetBlockTransactionCountsResponse{Counts: out}, nil
+}
+
+// txListSender sends every transaction of the fake's block.
+const txListSender = "0x00000000000000000000000000000000000000aa"
 
 const txListHash = "0x00000000000000000000000000000000000000000000000000000000000a0130"
 
@@ -551,5 +607,215 @@ func TestGetLogsByTransactions_OversizedTransactionContributesNone(t *testing.T)
 	failing := txListFake{n: 130, block: 500, clamp: 100, failAt: 2, failErr: status.Error(codes.Unavailable, "down")}
 	if _, err := (&Backend{client: &failing}).GetLogsByTransactions(context.Background(), []string{txListHash}); err == nil {
 		t.Fatal("an indexer failure must still fail the batch")
+	}
+}
+
+// blockListKinds reads one of a block's lists through the Backend and returns
+// each row's position (transaction index, or trace address for internal
+// transactions) in the order received.
+var blockListKinds = []struct {
+	name string
+	read func(context.Context, *Backend, uint64) ([]int, error)
+}{
+	{"block transactions", func(ctx context.Context, b *Backend, block uint64) ([]int, error) {
+		rows, err := b.GetTransactionsByBlock(ctx, block)
+		out := []int{}
+		for _, r := range rows {
+			out = append(out, r.TxIndex)
+		}
+		return out, err
+	}},
+	{"block internal", func(ctx context.Context, b *Backend, block uint64) ([]int, error) {
+		rows, err := b.GetInternalTransactionsByBlock(ctx, block)
+		out := []int{}
+		for _, r := range rows {
+			i, convErr := strconv.Atoi(r.TraceAddress)
+			if convErr != nil {
+				return nil, convErr
+			}
+			out = append(out, i)
+		}
+		return out, err
+	}},
+}
+
+// A block's transactions and internal transactions are read whole as well,
+// past the indexer's first page and from an indexer before #93. A block is an
+// explicit target, so a retained block on a pruned indexer has no terminal
+// cursor to stop before.
+func TestBlockLists_ReadWhole(t *testing.T) {
+	cases := []struct {
+		name      string
+		fake      txListFake
+		want      []int
+		wantCalls int
+	}{
+		{"130 rows in pages of 100", txListFake{n: 130, block: 500, clamp: 100}, seq(130), 2},
+		{"server cap below the requested page", txListFake{n: 130, block: 500, clamp: 7}, seq(130), 19},
+		{"exactly one full page", txListFake{n: 100, block: 500, clamp: 100}, seq(100), 1},
+		{"no rows", txListFake{n: 0, block: 500, clamp: 100}, []int{}, 1},
+		{"indexer before #93: everything, no cursor", txListFake{n: 130, block: 500, clamp: 100, unpaged: true}, seq(130), 1},
+		{"pruned indexer, retained block", txListFake{n: 130, block: 1500, clamp: 100, floor: 1000}, seq(130), 2},
+		{"pruned indexer, retained block without rows", txListFake{n: 0, block: 1500, clamp: 100, floor: 1000}, []int{}, 1},
+	}
+	for _, kind := range blockListKinds {
+		for _, tc := range cases {
+			t.Run(kind.name+"/"+tc.name, func(t *testing.T) {
+				fake := tc.fake
+				got, err := kind.read(context.Background(), &Backend{client: &fake}, fake.block)
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if !equalInts(got, tc.want) {
+					t.Fatalf("read %d rows %v, want %d", len(got), got, len(tc.want))
+				}
+				if len(fake.calls) != tc.wantCalls {
+					t.Fatalf("made %d calls, want %d", len(fake.calls), tc.wantCalls)
+				}
+				for i, p := range fake.calls {
+					if p.GetPageSize() != txListPageSize {
+						t.Fatalf("call %d asked for page size %d, want %d", i+1, p.GetPageSize(), txListPageSize)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestBlockLists_RowCap(t *testing.T) {
+	for _, kind := range blockListKinds {
+		t.Run(kind.name+"/at the cap", func(t *testing.T) {
+			fake := txListFake{n: MaxTxListRows, block: 500, clamp: 100}
+			got, err := kind.read(context.Background(), &Backend{client: &fake}, fake.block)
+			if err != nil || len(got) != MaxTxListRows {
+				t.Fatalf("read %d rows, err %v; want %d rows", len(got), err, MaxTxListRows)
+			}
+		})
+		for name, fake := range map[string]txListFake{
+			"paged":              {n: MaxTxListRows + 1, block: 500, clamp: 100},
+			"indexer before #93": {n: MaxTxListRows + 1, block: 500, clamp: 100, unpaged: true},
+		} {
+			t.Run(kind.name+"/over the cap/"+name, func(t *testing.T) {
+				got, err := kind.read(context.Background(), &Backend{client: &fake}, fake.block)
+				if !errors.Is(err, ErrTxListTooLarge) {
+					t.Fatalf("err = %v, want ErrTxListTooLarge", err)
+				}
+				if len(got) != 0 {
+					t.Fatalf("returned %d rows with the error, want none", len(got))
+				}
+			})
+		}
+	}
+}
+
+// A block below the retention floor, or one pruned while it is read, has an
+// empty list: never part of one, and not an error.
+func TestBlockLists_HistoryPruned(t *testing.T) {
+	for _, kind := range blockListKinds {
+		for name, fake := range map[string]txListFake{
+			"block below the floor": {n: 130, block: 500, clamp: 100, floor: 1000},
+			"pruned between pages":  {n: 130, block: 1500, clamp: 100, pruneAt: 2, pruneFloor: 1501},
+		} {
+			t.Run(kind.name+"/"+name, func(t *testing.T) {
+				got, err := kind.read(context.Background(), &Backend{client: &fake}, fake.block)
+				if err != nil {
+					t.Fatalf("pruned history must not be an error, got %v", err)
+				}
+				if len(got) != 0 {
+					t.Fatalf("read %d rows, want none", len(got))
+				}
+			})
+		}
+	}
+}
+
+// A block list that changes while it is read fails instead of returning part
+// of it: rows removed by a reorg after the first page (whether or not the
+// indexer prunes history), or the block re-included with another timestamp.
+func TestBlockLists_ChangedBetweenPages(t *testing.T) {
+	for _, kind := range blockListKinds {
+		for name, fake := range map[string]txListFake{
+			"rows gone after the first page":                 {n: 130, block: 1500, clamp: 100, reorgAt: 2},
+			"rows gone after the first page, pruned indexer": {n: 130, block: 1500, clamp: 100, floor: 1000, reorgAt: 2},
+			"block re-included at the same height":           {n: 300, block: 1500, clamp: 100, reincludeAt: 2},
+			"repeated cursor":                                {n: 300, block: 1500, clamp: 100, repeatCursor: true},
+			"empty page with token":                          {n: 300, block: 1500, clamp: 100, emptyWithToken: true},
+		} {
+			t.Run(kind.name+"/"+name, func(t *testing.T) {
+				got, err := kind.read(context.Background(), &Backend{client: &fake}, fake.block)
+				if err == nil {
+					t.Fatalf("no error; read %d rows", len(got))
+				}
+				if len(got) != 0 {
+					t.Fatalf("returned %d rows with the error, want none", len(got))
+				}
+			})
+		}
+	}
+}
+
+// The indexer sends no total_count with transaction lists, so a block read in
+// more than one page is checked against the block itself once the walk ends.
+// A block read in one page is a single snapshot and needs no check.
+func TestGetTransactionsByBlock_ChecksTheBlockAfterAWalk(t *testing.T) {
+	ctx := context.Background()
+	t.Run("one page: no block read", func(t *testing.T) {
+		fake := txListFake{n: 100, block: 1500, clamp: 100}
+		if _, err := (&Backend{client: &fake}).GetTransactionsByBlock(ctx, fake.block); err != nil {
+			t.Fatal(err)
+		}
+		if fake.blockCalls != 0 {
+			t.Fatalf("read the block %d times, want 0", fake.blockCalls)
+		}
+	})
+	t.Run("several pages: the block is read once", func(t *testing.T) {
+		fake := txListFake{n: 130, block: 1500, clamp: 100}
+		rows, err := (&Backend{client: &fake}).GetTransactionsByBlock(ctx, fake.block)
+		if err != nil || len(rows) != 130 {
+			t.Fatalf("read %d rows, err %v; want 130", len(rows), err)
+		}
+		if fake.blockCalls != 1 {
+			t.Fatalf("read the block %d times, want 1", fake.blockCalls)
+		}
+	})
+	for name, fake := range map[string]txListFake{
+		"block gone after the walk":     {n: 130, block: 1500, clamp: 100, blockGone: true},
+		"block replaced after the walk": {n: 130, block: 1500, clamp: 100, blockRetimed: true},
+		"block read fails":              {n: 130, block: 1500, clamp: 100, blockErr: status.Error(codes.Unavailable, "down")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows, err := (&Backend{client: &fake}).GetTransactionsByBlock(ctx, fake.block)
+			if err == nil || len(rows) != 0 {
+				t.Fatalf("read %d rows, err %v; want an error and no rows", len(rows), err)
+			}
+		})
+	}
+	t.Run("block pruned after the walk", func(t *testing.T) {
+		fake := txListFake{n: 130, block: 1500, clamp: 100, blockErr: historyPrunedErr(1501)}
+		rows, err := (&Backend{client: &fake}).GetTransactionsByBlock(ctx, fake.block)
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("read %d rows, err %v; want an empty list", len(rows), err)
+		}
+	})
+}
+
+// A block over the row cap counts 0 visible transactions instead of failing:
+// the block pages fail safe to 0 for a count they cannot establish, and the
+// blocks list must not fail for one oversized block. Other errors still fail.
+func TestGetBlockTransactionCountFiltered_OverCapCountsZero(t *testing.T) {
+	filter := &explorer.VisibilityFilter{AllPrivate: true, VisibleAddresses: []string{txListSender}}
+	ctx := context.Background()
+	fake := txListFake{n: MaxTxListRows + 1, block: 500, clamp: 100}
+	n, err := (&Backend{client: &fake}).GetBlockTransactionCountFiltered(ctx, fake.block, filter)
+	if err != nil || n != 0 {
+		t.Fatalf("count %d, err %v; want 0 and no error", n, err)
+	}
+	under := txListFake{n: 130, block: 500, clamp: 100}
+	if n, err := (&Backend{client: &under}).GetBlockTransactionCountFiltered(ctx, under.block, filter); err != nil || n != 130 {
+		t.Fatalf("count %d, err %v; want all 130 visible transactions of the block", n, err)
+	}
+	failing := txListFake{n: 130, block: 500, clamp: 100, failAt: 1, failErr: status.Error(codes.Unavailable, "down")}
+	if _, err := (&Backend{client: &failing}).GetBlockTransactionCountFiltered(ctx, failing.block, filter); err == nil {
+		t.Fatal("an indexer failure must still fail the count")
 	}
 }

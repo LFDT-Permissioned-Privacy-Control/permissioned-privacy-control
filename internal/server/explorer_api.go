@@ -459,7 +459,7 @@ func clampExplorerOffset(offset int) int {
 // getExplorerBlocks returns a page of recent blocks, newest first.
 //
 // @Summary      List recent blocks
-// @Description  Returns a page of blocks, newest first. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: each block's transactionCount reflects only transactions the viewer may see.
+// @Description  Returns a page of blocks, newest first. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: each block's transactionCount reflects only transactions the viewer may see. When INDEXER_URL is set, a privacy-filtered transactionCount is 0 for a block with more than 20,000 transactions.
 // @Tags         Explorer
 // @Produce      json
 // @Param        limit query int false "Max blocks to return" default(25)
@@ -498,7 +498,7 @@ func (s *Server) getExplorerBlocks(c *gin.Context) {
 // getExplorerBlock returns a single block by its number.
 //
 // @Summary      Get block by number
-// @Description  Returns a single block by number. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see.
+// @Description  Returns a single block by number. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, when INDEXER_URL is set, for a block with more than 20,000 transactions).
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
@@ -546,7 +546,7 @@ func (s *Server) getExplorerBlock(c *gin.Context) {
 // getExplorerBlockByHash returns a single block by its hash.
 //
 // @Summary      Get block by hash
-// @Description  Returns a single block by its hash. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see.
+// @Description  Returns a single block by its hash. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, when INDEXER_URL is set, for a block with more than 20,000 transactions).
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Block hash (0x-prefixed)"
@@ -1382,13 +1382,13 @@ func (s *Server) indexExplorerBlock(c *gin.Context) {
 // getExplorerBlockTransactions returns the transactions in a block.
 //
 // @Summary      Transactions in a block
-// @Description  Returns the transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transactions the viewer cannot see are dropped and surviving rows are redacted per the viewer's visibility. A transaction may also be kept because of one of its token transfers (for example a transfer into a contract the viewer manages); such a row shows no address the viewer could not already see.
+// @Description  Returns the transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transactions the viewer cannot see are dropped and surviving rows are redacted per the viewer's visibility. A transaction may also be kept because of one of its token transfers (for example a transfer into a contract the viewer manages); such a row shows no address the viewer could not already see. The list covers every transaction of the block, and is empty when the Indexer has pruned the block from its history. When INDEXER_URL is set, a block with more than 20,000 transactions answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
 // @Success      200 {array} explorer.Transaction
 // @Failure      400 {object} apimodels.APIError "invalid block number"
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 transactions"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/blocks/{number}/transactions [get]
 func (s *Server) getExplorerBlockTransactions(c *gin.Context) {
@@ -1430,13 +1430,13 @@ func (s *Server) getExplorerBlockTransactions(c *gin.Context) {
 // getExplorerBlockInternalTxs returns the internal transactions in a block.
 //
 // @Summary      Internal transactions in a block
-// @Description  Returns the internal (trace) transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames fully hidden from the viewer are dropped and surviving rows are redacted per the viewer's visibility.
+// @Description  Returns the internal (trace) transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames fully hidden from the viewer are dropped and surviving rows are redacted per the viewer's visibility. The list covers every frame of the block, and is empty when the Indexer has pruned the block from its history. When INDEXER_URL is set, a block with more than 20,000 frames answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
 // @Success      200 {array} explorer.InternalTransaction
 // @Failure      400 {object} apimodels.APIError "invalid block number"
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 frames"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/blocks/{number}/internal [get]
 func (s *Server) getExplorerBlockInternalTxs(c *gin.Context) {

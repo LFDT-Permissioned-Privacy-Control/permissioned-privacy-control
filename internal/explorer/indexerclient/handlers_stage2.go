@@ -110,20 +110,64 @@ func (b *Backend) GetTransactionsByAddress(ctx context.Context, address string, 
 	return mapTransactions(resp.GetTransactions()), resp.GetPage().GetNextCursor(), nil
 }
 
-// GetTransactionsByBlock — indexer ListTransactions with block filter.
+// GetTransactionsByBlock reads every transaction of a block (collectTxList):
+// the whole list, an empty list for a block the indexer has pruned, or an
+// error. The indexer sends no total_count with transaction lists, so a block
+// read in more than one page is checked against the block itself once the
+// walk ends: a block that disappeared or was replaced meanwhile (a reorg)
+// fails the read instead of returning part of it.
 func (b *Backend) GetTransactionsByBlock(ctx context.Context, blockNumber uint64) ([]explorer.Transaction, error) {
-	req := &indexerv1.ListTransactionsRequest{
-		Filter: &indexerv1.ListTransactionsRequest_ByBlock{
-			ByBlock: &indexerv1.ListTransactionsRequest_BlockFilter{
-				Selector: &indexerv1.ListTransactionsRequest_BlockFilter_Number{Number: blockNumber},
+	pages := 0
+	rows, err := collectTxList(func(page *indexerv1.PageRequest) (txListPage[*indexerv1.Transaction], error) {
+		pages++
+		resp, err := b.client.ListTransactions(ctx, &indexerv1.ListTransactionsRequest{
+			Page: page,
+			Filter: &indexerv1.ListTransactionsRequest_ByBlock{
+				ByBlock: &indexerv1.ListTransactionsRequest_BlockFilter{
+					Selector: &indexerv1.ListTransactionsRequest_BlockFilter_Number{Number: blockNumber},
+				},
 			},
-		},
-	}
-	resp, err := b.client.ListTransactions(ctx, req)
+		})
+		if err != nil {
+			return txListPage[*indexerv1.Transaction]{}, err
+		}
+		return txListPage[*indexerv1.Transaction]{rows: resp.GetTransactions(), next: resp.GetPage().GetNextCursor()}, nil
+	}, txBlock)
 	if err != nil {
 		return nil, err
 	}
-	return mapTransactions(resp.GetTransactions()), nil
+	if pages > 1 && len(rows) > 0 {
+		pruned, err := b.checkBlockUnchanged(ctx, blockNumber, txBlock(rows[0]))
+		if err != nil {
+			return nil, err
+		}
+		if pruned {
+			return nil, nil
+		}
+	}
+	return mapTransactions(rows), nil
+}
+
+// checkBlockUnchanged reads the block after a walk over its transactions and
+// confirms it is the block the rows came from: it must still exist with the
+// rows' timestamp. A block pruned since reports pruned, like a list that
+// reaches pruned history.
+func (b *Backend) checkBlockUnchanged(ctx context.Context, number uint64, seen txListBlock) (pruned bool, err error) {
+	blk, err := b.client.GetBlock(ctx, &indexerv1.GetBlockRequest{
+		Selector: &indexerv1.GetBlockRequest_Number{Number: number},
+	})
+	switch {
+	case isHistoryPruned(err):
+		return true, nil
+	case isNotFound(err):
+		return false, errTxListChanged
+	case err != nil:
+		return false, err
+	}
+	if t := blk.GetTimestamp().GetSeconds(); t != 0 && seen.time != 0 && t != seen.time {
+		return false, errTxListChanged
+	}
+	return false, nil
 }
 
 // ----- Logs -----
@@ -322,16 +366,25 @@ func (b *Backend) GetInternalTransactionsByAddress(ctx context.Context, address 
 	return rows, int64(len(rows)), nil
 }
 
+// GetInternalTransactionsByBlock reads every internal transaction of a block
+// (collectTxList), like GetInternalTransactionsByTx.
 func (b *Backend) GetInternalTransactionsByBlock(ctx context.Context, blockNumber uint64) ([]explorer.InternalTransaction, error) {
-	resp, err := b.client.ListInternalTransactions(ctx, &indexerv1.ListInternalTransactionsRequest{
-		ByBlock: &indexerv1.ListInternalTransactionsRequest_BlockFilter{
-			Selector: &indexerv1.ListInternalTransactionsRequest_BlockFilter_Number{Number: blockNumber},
-		},
-	})
+	rows, err := collectTxList(func(page *indexerv1.PageRequest) (txListPage[*indexerv1.InternalTransaction], error) {
+		resp, err := b.client.ListInternalTransactions(ctx, &indexerv1.ListInternalTransactionsRequest{
+			Page: page,
+			ByBlock: &indexerv1.ListInternalTransactionsRequest_BlockFilter{
+				Selector: &indexerv1.ListInternalTransactionsRequest_BlockFilter_Number{Number: blockNumber},
+			},
+		})
+		if err != nil {
+			return txListPage[*indexerv1.InternalTransaction]{}, err
+		}
+		return txListPage[*indexerv1.InternalTransaction]{rows: resp.GetInternalTransactions(), next: resp.GetPage().GetNextCursor(), total: resp.GetTotalCount()}, nil
+	}, internalTxBlock)
 	if err != nil {
 		return nil, err
 	}
-	return mapInternalTxs(resp.GetInternalTransactions()), nil
+	return mapInternalTxs(rows), nil
 }
 
 // ----- Tokens -----

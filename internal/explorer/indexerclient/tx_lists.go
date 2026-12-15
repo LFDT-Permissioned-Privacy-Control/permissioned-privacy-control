@@ -11,37 +11,38 @@ import (
 	indexerv1 "privacy-proxy/gen/go/chain_indexer/v1"
 )
 
-// A transaction's logs, token transfers and internal transactions are read
-// whole. The indexer pages them (ops-indexer #93: 25 rows when no page is
-// sent), so the client asks for full pages and follows next_cursor. It does
-// not depend on the indexer answering an unpaged request with the complete
-// list, and it still reads an indexer from before #93, which returns every row
-// in one response without a cursor.
+// A transaction's logs, token transfers and internal transactions, and a
+// block's transactions and internal transactions, are read whole. The indexer
+// pages them (ops-indexer #93: 25 rows when no page is sent), so the client
+// asks for full pages and follows next_cursor. It does not depend on the
+// indexer answering an unpaged request with the complete list, and it still
+// reads an indexer from before #93, which returns every row in one response
+// without a cursor.
 
-// txListPageSize is the page size requested for a transaction's lists: the
+// txListPageSize is the page size requested for these lists: the
 // indexer's page-size cap (MaxPageSize, default 100; ops-indexer docs/API.md).
 // A server configured with a lower cap returns shorter pages, which the
 // cursor walk follows all the same.
 const txListPageSize = 100
 
-// MaxTxListRows bounds the rows of one kind read for a single transaction:
-// the bound ops-indexer's v2 API applies to each child list of a parent
+// MaxTxListRows bounds the rows of one kind read for a single transaction or
+// block: the bound ops-indexer's v2 API applies to each child list of a parent
 // (20,000; ops-indexer docs/API-v2.md). Its v1 lists have no bound of their
 // own. A longer list fails with ErrTxListTooLarge.
 const MaxTxListRows = 20000
 
-// ErrTxListTooLarge reports a transaction list longer than MaxTxListRows. The
-// read returns no rows with it: a partial list never reaches the redactor.
-var ErrTxListTooLarge = fmt.Errorf("indexerclient: transaction list exceeds %d rows", MaxTxListRows)
+// ErrTxListTooLarge reports a list longer than MaxTxListRows. The read
+// returns no rows with it: a partial list never reaches the redactor.
+var ErrTxListTooLarge = fmt.Errorf("indexerclient: list exceeds %d rows", MaxTxListRows)
 
 // errTxListCursor reports a page that did not advance: no rows but a cursor,
 // or the cursor of the previous page again.
 var errTxListCursor = errors.New("indexerclient: indexer returned a page cursor that does not advance")
 
-// errTxListChanged reports a transaction list that changed while its pages
-// were read, as a reorg between two pages does: rows went missing or came
-// back, came from another block, or the indexer's total_count changed.
-var errTxListChanged = errors.New("indexerclient: transaction list changed while it was read")
+// errTxListChanged reports a list that changed while its pages were read, as
+// a reorg between two pages does: rows went missing or came back, came from
+// another block, or the indexer's total_count changed.
+var errTxListChanged = errors.New("indexerclient: list changed while it was read")
 
 // historyPrunedReason is the ErrorInfo reason ops-indexer sets on the
 // OutOfRange status of a read that reaches history it has pruned
@@ -73,15 +74,15 @@ type txListPage[T any] struct {
 }
 
 // txListBlock identifies the block a row was read from: its number and
-// timestamp. All rows of one transaction share it; a transaction re-included
+// timestamp. All rows of one transaction or block share it; a block replaced
 // at the same height after a reorg usually differs in the timestamp.
 type txListBlock struct {
 	number uint64
 	time   int64
 }
 
-// collectTxList reads every page of one transaction's list. blockOf returns
-// the block a row was read from.
+// collectTxList reads every page of one transaction's or block's list.
+// blockOf returns the block a row was read from.
 //
 // The answer is the whole list, an empty list, or an error, never part of a
 // list:
@@ -90,10 +91,10 @@ type txListBlock struct {
 //     indexer puts on the last page of every list.
 //   - HISTORY_PRUNED is the end of the history that can be read, not a
 //     failure. On the first page it means the indexer holds no rows for the
-//     transaction (its block is below the retention floor, or, on a pruned
-//     indexer, it has no rows of this kind). Later it means the rows not yet
-//     read are gone. Either way the answer is an empty list, as the SQL store
-//     gives for pruned history.
+//     transaction or block (the block is below the retention floor, or, on a
+//     pruned indexer, a transaction has no rows of this kind). Later it means
+//     the rows not yet read are gone. Either way the answer is an empty list,
+//     as the SQL store gives for pruned history.
 //   - A list longer than MaxTxListRows fails with ErrTxListTooLarge; a page
 //     that does not advance fails; a list that changes between two pages
 //     (more or fewer rows than total_count, rows from another block, a
@@ -142,7 +143,7 @@ func collectTxList[T any](fetch func(page *indexerv1.PageRequest) (txListPage[T]
 }
 
 // sameBlock reports whether every row was read from one block, as the rows of
-// one transaction are.
+// one transaction or block are.
 func sameBlock[T any](rows []T, blockOf func(T) txListBlock) bool {
 	for _, r := range rows {
 		if blockOf(r) != blockOf(rows[0]) {
@@ -162,4 +163,8 @@ func transferBlock(t *indexerv1.TokenTransfer) txListBlock {
 
 func internalTxBlock(it *indexerv1.InternalTransaction) txListBlock {
 	return txListBlock{number: it.GetBlockNumber(), time: it.GetBlockTimestamp().GetSeconds()}
+}
+
+func txBlock(t *indexerv1.Transaction) txListBlock {
+	return txListBlock{number: t.GetBlockNumber(), time: t.GetBlockTimestamp().GetSeconds()}
 }
