@@ -12,7 +12,7 @@ export function ContractAddress({ address, compact = false }: { address: string;
 }
 
 export function ContractHeader({ name, address, children }: { name: string; address: string; children?: ReactNode }) {
-  return <div className="space-y-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-semibold text-neutral-900">{name}</h3><div className="mt-1"><ContractAddress address={address} /></div></div><span className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs text-neutral-600">Local proposal</span></div>{children}</div>
+  return <div className="space-y-3"><div><h3 className="text-lg font-semibold text-neutral-900">{name}</h3><div className="mt-1"><ContractAddress address={address} /></div></div>{children}</div>
 }
 
 export function ContractEmpty({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
