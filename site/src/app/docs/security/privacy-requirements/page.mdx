@@ -165,16 +165,39 @@ the unified-path contract.
 ### `ORG_ADMIN_VIEW_USER_TXS` admin flag
 
 When the deployment flag `ORG_ADMIN_VIEW_USER_TXS` is set AND the viewer
-is an org-admin, rows that would `drop` under the strict-privacy table
-above instead become **keep + `[PRIVATE]` with value preserved**. The
-goal of the flag is a volume / timing audit lens — counterparty addresses
-are NEVER revealed by the flag, only the existence and amount of the row.
+is an admin (an org admin, or a contract admin through the `admin` claim),
+rows **of an organization the viewer administers** that would `drop` under
+the strict-privacy table above instead become **keep + `[PRIVATE]` with
+value preserved**. The goal of the flag is a volume / timing audit lens —
+counterparty addresses are NEVER revealed by the flag, only the existence
+and amount of the row. Rows of any other organization are shown exactly as
+with the flag off.
+
+A row belongs to the admin's organization when:
+
+| Row | Belongs to the admin's organization when |
+|---|---|
+| Transaction | It calls or deploys a registered contract of that organization. A call to, or deployment of, another organization's contract never qualifies, even when the sender is the admin's member. Without a registered contract (a plain value transfer, a deployment of an unregistered contract), at least one party is a member's wallet and no party is a wallet of someone outside the admin's organizations |
+| Token transfer | The token is a registered contract of that organization. For an unregistered token, the parties decide as for a plain value transfer |
+| Internal call | Its transaction belongs to the organization, every registered contract the call touches does too, and no party is a wallet of someone outside the admin's organizations — unless the call moves value in or out of one of the organization's own contracts inside a transaction that calls the organization's contract |
+
+- An **org admin** administers every registered contract of their
+  organization and its members' wallets. A member's wallet counts only
+  when every user linked to it belongs to organizations the admin
+  administers and to no other. The default group every new user joins
+  does not count as an organization membership. An admin of several
+  organizations gets all of them.
+- A **contract admin** (`admin` claim on granted contracts) administers
+  only those contracts: rows that call them or transfer their tokens.
+  No member wallets.
+- **Read-only admins** do not get the view, and **View as** never shows
+  it.
 
 Under `PRIVACY_READ_PROFILE=strict` the flag has no effect: an org admin
 sees only transactions they participate in (see
 [Strict Read Profile](/docs/security/strict-read-profile)).
 
-| Row class | Flag off | `ORG_ADMIN_VIEW_USER_TXS` on (admin viewer) |
+| Row class (of the admin's organization) | Flag off | `ORG_ADMIN_VIEW_USER_TXS` on (admin viewer) |
 |---|---|---|
 | `bothHidden` tx (both `from` and `to` Hidden/Redacted to admin) | drop | keep + `[PRIVATE]` / `[PRIVATE]`, value preserved, timing visible |
 | `bothHidden` token transfer | drop | keep + `[PRIVATE]` / `[PRIVATE]`, amount preserved |
@@ -183,10 +206,10 @@ sees only transactions they participate in (see
 
 Field-level redaction from the earlier matrix still applies on top of the
 admin flag: addresses stay `[PRIVATE]`, calldata stays stripped, nonces
-stay zeroed. Every row kept ONLY because the flag was on increments
-`RedactStats.AdminUserTxsRevealed`, and the server emits one
-`rbac_audit_log` entry per request when the counter is non-zero so
-operators have a record of elevated views.
+stay zeroed. Every request that shows at least one row only because the
+flag was on writes one `rbac_audit_log` entry (admin, endpoint, row
+count, client IP), so operators have a record of elevated views. Rows of
+other organizations are never shown and never counted.
 
 The flag does not affect the field-rendering matrix above (`full` /
 `pseudonymous` / `redacted` substitutions are independent of the flag) —
@@ -232,6 +255,10 @@ any one of them is a privacy or UX regression:
    Previously the two drop predicates evaluated `bothHidden` on
    different address sets — `/transactions` on tx `from`/`to`,
    `/transfers` on transfer `from`/`to` — and disagreed.
+   Exception: under `ORG_ADMIN_VIEW_USER_TXS`, a transfer of a token
+   the admin administers stays visible inside a transaction that calls
+   another organization's contract, while that transaction stays
+   hidden; showing it would reveal the other organization's activity.
 2. **List ↔ by-hash agree on row survival**.
    If `/transactions` (list) contains a row for `X`, then
    `GET /transactions/:hash=X` returns 200 (not 404). And vice
@@ -241,8 +268,9 @@ any one of them is a privacy or UX regression:
    When `GET /transactions/:hash=X` returns 200, each row of
    `GET /transactions/:hash=X/transfers`, `/internal` and `/logs` is
    still decided by its own rules: a transfer or an internal call
-   with both sides private to the viewer is dropped (an org admin
-   with `ORG_ADMIN_VIEW_USER_TXS` keeps it, audited), and logs follow
+   with both sides private to the viewer is dropped (an admin with
+   `ORG_ADMIN_VIEW_USER_TXS` keeps it when it belongs to an
+   organization they administer, audited), and logs follow
    the event-rule and ABI gates. The parent being visible never
    widens what its derived rows show.
 4. **Field-rendering rules are independent of row-survival.**
@@ -266,8 +294,9 @@ any one of them is a privacy or UX regression:
    transaction is **keep + `[PRIVATE]`**: every address renders at the viewer's
    own visibility, so another user's wallet stays `[PRIVATE]` and
    calldata and nonce are cleared beside it. Value is cleared too,
-   except under `ORG_ADMIN_VIEW_USER_TXS` (counted in the audit log)
-   . That transfer follows the normal
+   except under `ORG_ADMIN_VIEW_USER_TXS` when the transaction belongs
+   to an organization the admin administers (counted in the audit
+   log). That transfer follows the normal
    rules; other transfers and the transaction's internal calls are
    not kept by it.
    Only a `visibleTo` share by the sender or the viewer's own participation reveals those

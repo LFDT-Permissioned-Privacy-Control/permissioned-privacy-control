@@ -388,9 +388,11 @@ type Config struct {
 	// Audit configuration
 	AuditLogParams bool // If true, log redacted request parameters in access_logs (default: false)
 
-	// OrgAdminViewUserTxs, when true, lets org admins see user↔user transaction
-	// rows (both-sides-private transfers, deploys, internal txs) in the explorer
-	// with value/amount preserved. Counterparty addresses still render as
+	// OrgAdminViewUserTxs, when true, lets admins see user↔user transaction
+	// rows (both-sides-private transfers, deploys, internal txs) of the
+	// organizations they administer in the explorer, with value/amount
+	// preserved; other organizations' rows are rendered as with the flag off
+	// (REDACTION_SPEC §3.8). Counterparty addresses still render as
 	// [PRIVATE] — this grants a volume/timing audit view, NOT real-address
 	// visibility (that is deferred to a dedicated compliance role). Default
 	// false = strict privacy (such rows are dropped). Every request that

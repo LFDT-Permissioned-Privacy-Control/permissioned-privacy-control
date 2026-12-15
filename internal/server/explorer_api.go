@@ -255,7 +255,7 @@ func (s *Server) buildRedactOptsForViewer(ctx context.Context, viewerDID string)
 	filter := s.buildVisibilityFilter(ctx, viewerDID, viewerIsAdmin)
 	opts := redactOptsFromFilter(filter)
 	opts.ViewerIsAdmin = viewerIsAdmin
-	s.applyAdminTxView(&opts)
+	s.applyAdminTxView(ctx, &opts)
 	return opts
 }
 
@@ -263,10 +263,18 @@ func (s *Server) buildRedactOptsForViewer(ctx context.Context, viewerDID string)
 // into RedactOpts and ensures a RedactStats is attached whenever any
 // audit-relevant code path may fire. Keeping this in one place means every
 // opts builder gets identical treatment.
-func (s *Server) applyAdminTxView(opts *explorer.RedactOpts) {
+func (s *Server) applyAdminTxView(ctx context.Context, opts *explorer.RedactOpts) {
 	// Strict wins (RD-1299): the audit view never applies under the strict
-	// read profile, whatever ORG_ADMIN_VIEW_USER_TXS says.
-	opts.OrgAdminViewUserTxs = s.orgAdminViewUserTxsEffective()
+	// read profile, whatever ORG_ADMIN_VIEW_USER_TXS says. View as never
+	// applies it either (RD-1711): it would show the target's audit scope —
+	// possibly another organization's rows — to the acting admin, and record
+	// the target as the actor.
+	opts.OrgAdminViewUserTxs = s.orgAdminViewUserTxsEffective() && !impersonatedRequest(ctx)
+	if opts.OrgAdminViewUserTxs && opts.AuditScopeCache == nil {
+		// One scope resolution per address per request, across every
+		// redaction pass the handler makes with these opts.
+		opts.AuditScopeCache = explorer.NewAdminAuditScopeCache()
+	}
 	if opts.Stats == nil {
 		opts.Stats = &explorer.RedactStats{}
 	}
@@ -867,7 +875,7 @@ func (s *Server) getExplorerTransactions(c *gin.Context) {
 	// stripping values, etc.) — the SQL filter only drops entire rows.
 	opts := redactOptsFromFilter(filter)
 	opts.ViewerIsAdmin = viewerIsAdmin
-	s.applyAdminTxView(&opts)
+	s.applyAdminTxView(c.Request.Context(), &opts)
 	redacted, err := s.explorerRedactor.RedactTransactions(c.Request.Context(), txs, viewerDID, opts)
 	if err != nil {
 		respondInternalErrorAndLog(c, "redaction failed",
@@ -1561,7 +1569,7 @@ func (s *Server) getExplorerTransactionsPaginated(c *gin.Context) {
 	// Field-level redaction still needed for address masking and value stripping.
 	pOpts := redactOptsFromFilter(filter)
 	pOpts.ViewerIsAdmin = viewerIsAdmin
-	s.applyAdminTxView(&pOpts)
+	s.applyAdminTxView(c.Request.Context(), &pOpts)
 	redacted, err := s.explorerRedactor.RedactTransactions(c.Request.Context(), txs, viewerDID, pOpts)
 	if err != nil {
 		respondInternalErrorAndLog(c, "redaction failed",

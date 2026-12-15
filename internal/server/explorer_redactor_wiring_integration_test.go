@@ -145,7 +145,7 @@ func TestExplorerRedactorWiring_FullStack(t *testing.T) {
 	// resolver-style setter to RedactionEngine without updating
 	// wireExplorerRedactor (and this list), this assertion fires —
 	// before the gap can ship as another silently-disabled resolver.
-	expectedSetters := []string{"SetABIResolver", "SetAdminContractsResolver", "SetDynamicPayloadAllowedResolver", "SetEventRuleChecker", "SetLogParticipantStore", "SetTxDataResolver", "SetVisibleToUnlockResolver"}
+	expectedSetters := []string{"SetABIResolver", "SetAdminAuditScopeResolver", "SetAdminContractsResolver", "SetDynamicPayloadAllowedResolver", "SetEventRuleChecker", "SetLogParticipantStore", "SetTxDataResolver", "SetVisibleToUnlockResolver"}
 	require.Equal(t, sortedStrings(expectedSetters), interfaceTypedSetters(engine),
 		"wireExplorerRedactor must wire every interface-typed Set* method on RedactionEngine; mismatch means a setter was added/removed without updating the helper. See wireExplorerRedactor doc-comment.")
 
@@ -193,6 +193,17 @@ func TestExplorerRedactorWiring_FullStack(t *testing.T) {
 		gotIDs[l.ID] = true
 	}
 	require.True(t, gotIDs[6], "org admin on contractNoABI — must bypass deny gate (RD-890)")
+
+	// RD-1711: the ORG_ADMIN_VIEW_USER_TXS scope resolver is wired. A plain
+	// transfer from a member of the admin's org to an unlinked address is
+	// kept for the org admin, value preserved; an unwired resolver would drop
+	// it (fail closed).
+	auditTx := []explorer.Transaction{{Hash: "0xaudit", From: viewerLinked, To: strPtrWiring("0x5555555555555555555555555555555555555555"), Value: "9"}}
+	auditOpts := explorer.RedactOpts{ViewerIsAdmin: true, OrgAdminViewUserTxs: true}
+	kept, err := engine.RedactTransactions(ctx, auditTx, "did:viewer:orgadmin", auditOpts)
+	require.NoError(t, err)
+	require.Len(t, kept, 1, "the admin audit view keeps an in-scope row through the wired resolver")
+	require.Equal(t, "9", string(kept[0].Value))
 
 	// Exercise the strict indexed-self decision through the same production
 	// resolver wiring. The regular viewer sees the event naming their linked
@@ -347,3 +358,5 @@ func (noopLogParticipantStore) GetTransaction(_ context.Context, _ string) (*exp
 func (noopLogParticipantStore) GetLogsByTransaction(_ context.Context, _ string) ([]explorer.Log, error) {
 	return nil, nil
 }
+
+func strPtrWiring(s string) *string { return &s }
