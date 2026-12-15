@@ -36,7 +36,7 @@ function SourceRecordsContent({ title, description, records, fields }: Props) {
 export function SourceFieldValue({ value, label }: { value: unknown; label: string }) {
   if (value === undefined || value === null || value === '') return <span className="text-sm text-neutral-400">Not set</span>
   if (typeof value === 'boolean') return <Badge variant={value ? 'info' : 'outline'}>{value ? 'Enabled' : 'Disabled'}</Badge>
-  if (Array.isArray(value) && value.every(item => typeof item === 'string')) return <div className="flex flex-wrap gap-1">{value.length ? value.map((item, index) => <Badge key={index} variant="outline">{item}</Badge>) : <span className="text-sm text-neutral-400">None</span>}</div>
+  if (Array.isArray(value) && value.every(item => typeof item === 'string')) return <div className="flex flex-wrap gap-1">{value.length ? value.map((item, index) => <Badge key={index} variant="outline" className="max-w-full break-all">{item}</Badge>) : <span className="text-sm text-neutral-400">None</span>}</div>
   if (typeof value === 'object') return <details><summary className="cursor-pointer text-sm text-primary">Show {label.toLowerCase()}</summary><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(value, null, 2)}</pre></details>
   const text = String(value)
   return <span className="flex min-w-0 items-start gap-1"><span className="break-all text-sm text-neutral-900">{text}</span><CopyValue value={text} label={'Copy ' + label.toLowerCase()} /></span>

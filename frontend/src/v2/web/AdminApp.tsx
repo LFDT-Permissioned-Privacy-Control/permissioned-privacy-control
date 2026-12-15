@@ -48,7 +48,7 @@ function SelectedAccount({ controller, state, viewer }: { controller: Controller
   ] }
   const signOut = () => controller.logout(), switchAccount = () => navigate('/login', { state: { switchAccount: true } })
   const menu = <AccountMenu userDID={self.actorId} providerLabel={provider} busy={state.busy} isAccountPage={account}
-    onAccount={() => navigate('/account')} onDashboard={admin ? () => navigate('/admin/rbac/organizations') : undefined} dashboardLabel="Admin dashboard" onSignOut={signOut} />
+    onAccount={() => navigate('/account')} onDashboard={admin && account ? () => navigate('/admin/rbac/organizations') : undefined} dashboardLabel="Admin dashboard" onSignOut={signOut} />
   const policySection = activeSection === 'compliance' || activeSection === 'disclosure' ? activeSection : null
   const policySource = sourcePage?.id === 'compliance-source' || sourcePage?.id === 'disclosure-source'
   return <AdminLayout accountMenu={menu} showNavigation={admin} navigation={navigation}>

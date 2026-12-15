@@ -53,5 +53,5 @@ export function SourceCatalogs({ project, root, organization, page }: Props) {
   </div>
 }
 function SourceSettings({ title, value, fields }: { title: string; value: JSONObject; fields: SourceField[] }) {
-  return <section className="space-y-3"><h3 className="text-sm font-medium">{title}</h3><dl className="grid gap-3 sm:grid-cols-2">{fields.map(field => <div key={field.key} className="rounded-lg border border-neutral-200 p-3"><dt className="text-xs text-neutral-500">{field.label}</dt><dd className="mt-2 min-w-0"><SourceFieldValue value={value[field.key]} label={field.label} /></dd></div>)}</dl></section>
+  return <section className="space-y-3"><h3 className="text-sm font-medium">{title}</h3><dl className="grid gap-3 sm:grid-cols-2">{fields.map(field => <div key={field.key} className="min-w-0 rounded-lg border border-neutral-200 p-3"><dt className="text-xs text-neutral-500">{field.label}</dt><dd className="mt-2 min-w-0"><SourceFieldValue value={value[field.key]} label={field.label} /></dd></div>)}</dl></section>
 }
