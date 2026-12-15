@@ -1083,8 +1083,8 @@ func (d *DB) GetLatestAccessLogHashForChain(ctx context.Context, chainName strin
 // If no rows match the cutoff, the anchor is left unchanged. If the row about
 // to be deleted has a NULL entry_hash (e.g. the row never received an
 // UpdateAccessLogHash because the process crashed between insert and update),
-// the anchor still records the row's id but uses the previous anchor hash —
-// that is the latest known good seed for downstream verification.
+// the anchor still records the row's id but uses the latest non-NULL hash at or
+// below it (see lastHashUpToTx).
 func (d *DB) CleanupAccessLogs(ctx context.Context, olderThan time.Time) (PruneResult, error) {
 	var res PruneResult
 	err := d.WithTx(ctx, func(wtx *Tx) error {
@@ -1114,6 +1114,12 @@ func (d *DB) CleanupAccessLogs(ctx context.Context, olderThan time.Time) (PruneR
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("failed to read prune cut for access_logs: %w", err)
 		}
+		anchorHash := lastHash.String
+		if lastID.Valid && anchorHash == "" {
+			if anchorHash, err = lastHashUpToTx(ctx, tx, lastID.Int64); err != nil {
+				return err
+			}
+		}
 
 		result, err := tx.ExecContext(ctx, `DELETE FROM access_logs WHERE created_at < $1`, olderThan)
 		if err != nil {
@@ -1126,18 +1132,6 @@ func (d *DB) CleanupAccessLogs(ctx context.Context, olderThan time.Time) (PruneR
 
 		res = PruneResult{Deleted: deleted}
 		if deleted > 0 && lastID.Valid {
-			anchorHash := lastHash.String
-			if !lastHash.Valid || anchorHash == "" {
-				// The row had no entry_hash — fall back to the previous anchor so
-				// downstream verifiers still have a valid seed. If there is no
-				// previous anchor either, write the empty string (chain restarts
-				// from genesis).
-				prev, perr := getAnchorHashTx(ctx, tx, ChainNameAccessLogs)
-				if perr != nil {
-					return perr
-				}
-				anchorHash = prev
-			}
 			if err := upsertAuditChainAnchorTx(ctx, tx, ChainNameAccessLogs, lastID.Int64, anchorHash); err != nil {
 				return err
 			}
@@ -1153,6 +1147,23 @@ func (d *DB) CleanupAccessLogs(ctx context.Context, olderThan time.Time) (PruneR
 		return PruneResult{}, err
 	}
 	return res, nil
+}
+
+// lastHashUpToTx returns the anchor hash for a cut row with no entry_hash: the
+// latest non-NULL hash at or below cutID (what the next hashed row chains on),
+// else the previous anchor, else "". Must run before the DELETE.
+func lastHashUpToTx(ctx context.Context, tx *sql.Tx, cutID int64) (string, error) {
+	var hash string
+	err := tx.QueryRowContext(ctx,
+		`SELECT entry_hash FROM access_logs WHERE id <= $1 AND entry_hash IS NOT NULL ORDER BY id DESC LIMIT 1`,
+		cutID).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return getAnchorHashTx(ctx, tx, ChainNameAccessLogs)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to read last hash before access_logs cut: %w", err)
+	}
+	return hash, nil
 }
 
 // getAnchorHashTx is a tx-scoped helper that returns the last_pruned_entry_hash
@@ -1237,6 +1248,12 @@ func (d *DB) TrimAccessLogsFIFOBatch(ctx context.Context, maxRows int64, batchSi
 			}
 			return fmt.Errorf("failed to read FIFO cut: %w", err)
 		}
+		anchorHash := cutHash.String
+		if anchorHash == "" {
+			if anchorHash, err = lastHashUpToTx(ctx, tx, cutID.Int64); err != nil {
+				return err
+			}
+		}
 
 		result, err := tx.ExecContext(ctx, `DELETE FROM access_logs WHERE id <= $1`, cutID.Int64)
 		if err != nil {
@@ -1249,14 +1266,6 @@ func (d *DB) TrimAccessLogsFIFOBatch(ctx context.Context, maxRows int64, batchSi
 
 		res = PruneResult{Deleted: deleted}
 		if deleted > 0 && cutID.Valid {
-			anchorHash := cutHash.String
-			if !cutHash.Valid || anchorHash == "" {
-				prev, perr := getAnchorHashTx(ctx, tx, ChainNameAccessLogs)
-				if perr != nil {
-					return perr
-				}
-				anchorHash = prev
-			}
 			if err := upsertAuditChainAnchorTx(ctx, tx, ChainNameAccessLogs, cutID.Int64, anchorHash); err != nil {
 				return err
 			}

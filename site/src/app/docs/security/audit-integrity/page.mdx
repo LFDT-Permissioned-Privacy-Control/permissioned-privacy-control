@@ -43,6 +43,7 @@ A read-only `Verifier` walks the chain in id order:
    - Recompute `SHA-256(prev || canonical_content)`.
    - Compare against the stored `entry_hash`.
    - On mismatch: stop, return the row id, the stored hash, and the expected hash.
+   - A row with no `entry_hash` is skipped and listed in `null_hash_ids` (first 100); the walk continues from the last verified hash. Any such row still fails the run.
 3. Cross-check the final tail hash against the writer's view of the chain head.
 
 The canonical content format is versioned per table (`hash_format_version` column). New columns mean a format bump — the verifier picks the matching builder by version.
