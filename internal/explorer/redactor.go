@@ -257,7 +257,7 @@ type RedactionEngine struct {
 	dynamicPayloadAllowedResolver DynamicPayloadAllowedResolver
 	logParticipantStore           LogParticipantStore
 	txDataResolver                TxDataResolver
-	adminAuditScopeResolver       AdminAuditScopeResolver
+	adminScopeResolver            AdminScopeResolver
 	pseudonymKey                  []byte // RD-1164 #8: HMAC key for address pseudonyms (nil = unkeyed HMAC, still non-reversible)
 
 	// readProfile is the deployment-wide read privacy profile (RD-1299),
@@ -670,9 +670,12 @@ type RedactOpts struct {
 	// address-scoped internal-tx handlers, which have no single parent tx.
 	ParentParticipants []string
 
-	// ViewerIsAdmin indicates the viewer has admin-level access (org admin
-	// or admin claim). Admins see all contract activity including txs from
-	// private users — G10 non-participant drop does not apply to admins.
+	// ViewerIsAdmin indicates the viewer holds admin rights somewhere (an org
+	// admin, or an admin claim, in any organization). It only enables the
+	// admin paths; each row is then checked against what the viewer
+	// administers (AdminScopeResolver): the G10 non-participant exemption and
+	// the event-access strips apply to rows of contracts the viewer
+	// administers (RD-1715), the audit view to their organizations (RD-1711).
 	ViewerIsAdmin bool
 
 	// OrgAdminViewUserTxs gates the elevated admin audit view. It is the
@@ -687,11 +690,12 @@ type RedactOpts struct {
 	// reproduces the strict privacy behaviour exactly.
 	OrgAdminViewUserTxs bool
 
-	// AuditScopeCache, when non-nil, carries the audit view's resolved scope
-	// across the redaction passes of one request (RD-1711), so each address is
-	// resolved at most once per request. The server sets it whenever the audit
-	// view is in effect; without it each pass resolves its own page.
-	AuditScopeCache *AdminAuditScopeCache
+	// AdminScopeCache, when non-nil, carries what an admin viewer's scope
+	// lookups resolved across the redaction passes of one request (RD-1711,
+	// RD-1715), so each address is resolved at most once per request and kind.
+	// The server sets it for every admin viewer outside the strict profile;
+	// without it each pass resolves its own page.
+	AdminScopeCache *AdminScopeCache
 
 	// Stats, when non-nil, accumulates redaction outcomes the caller cares
 	// about. It is mutated through the pointer so it survives RedactOpts
@@ -816,7 +820,31 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 			transactionScopeAddresses(set, &txs[i])
 		}
 		return set
-	}, ropts.AuditScopeCache)
+	}, ropts.AdminScopeCache)
+
+	// 2e. (RD-1715) The admin exemptions apply only to rows of contracts the
+	// viewer administers (the viewerAdminContracts set of JSON-RPC): G10 below
+	// when the row calls such a contract — rbac.DecideTxEnvelope's IsAdminOnTo
+	// — or is sent by one (a top-level sender is a wallet, so in practice this
+	// adds nothing JSON-RPC would not admit), the transfer-count strip when
+	// `to` is one. Resolved for the page when a row first needs it, for admins
+	// only.
+	adminContracts := r.lazyAdministeredContracts(ctx, viewerDID, func() map[string]bool {
+		set := make(map[string]bool)
+		for i := range txs {
+			addScopeAddress(set, txs[i].From)
+			if txs[i].HasRecipient() {
+				addScopeAddress(set, *txs[i].To)
+			}
+		}
+		return set
+	}, ropts.AdminScopeCache)
+	adminOfTo := func(to *string) bool {
+		return viewerIsAdmin && to != nil && *to != "" && adminContracts()[strings.ToLower(*to)]
+	}
+	adminOfRow := func(tx *Transaction) bool {
+		return adminOfTo(tx.To) || (viewerIsAdmin && tx.From != "" && adminContracts()[strings.ToLower(tx.From)])
+	}
 
 	// 3. Apply redactions
 	var redactedTxs []Transaction
@@ -934,12 +962,15 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 		// G10 fix: Non-participant, non-visibleTo txs where one side is hidden
 		// are dropped. This aligns explorer visibility with the RPC layer.
 		// Exceptions:
-		// - Admins see all contract activity (they need to audit the network)
+		// - An admin of the called (or sending) contract (RD-1715: that
+		//   contract's admins only, as rbac.DecideTxEnvelope's IsAdminOnTo —
+		//   not an admin of any organization)
+		// - A row the admin audit view keeps (§3.8)
 		// - Both sides Full = both identifiable, no information leak
-		if !viewerIsParticipant && !txVisibleToViewer && !viewerIsAdmin && !txKeptByUnion {
-			if isNonIdentifiable(fromLevel) || isNonIdentifiable(toLevel) {
-				continue
-			}
+		if !viewerIsParticipant && !txVisibleToViewer && !txKeptByUnion &&
+			(isNonIdentifiable(fromLevel) || isNonIdentifiable(toLevel)) &&
+			!adminOfRow(&tx) && !rowAudit() {
+			continue
 		}
 
 		redactedTx := tx
@@ -1058,11 +1089,16 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 
 	// Strip token transfer info from transactions where the viewer lacks event access
 	// to the target contract. Token transfers are derived from Transfer event logs,
-	// so they should only be visible when the viewer has event/log access.
-	if !viewerIsAdmin {
+	// so they should only be visible when the viewer has event/log access. An
+	// admin of the target contract keeps it (RD-1715: that contract's admins only;
+	// an administered contract renders unmasked, so redacted `to` is its address).
+	stripCandidate := func(tx *Transaction) bool {
+		return tx.TokenTransferCount > 0 && tx.HasRecipient() && !adminOfTo(tx.To)
+	}
+	{
 		tokenContractAddrs := make(map[string]bool)
 		for i := range redactedTxs {
-			if redactedTxs[i].TokenTransferCount > 0 && redactedTxs[i].HasRecipient() {
+			if stripCandidate(&redactedTxs[i]) {
 				tokenContractAddrs[strings.ToLower(*redactedTxs[i].To)] = true
 			}
 		}
@@ -1076,7 +1112,7 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 				return nil, err
 			}
 			for i := range redactedTxs {
-				if redactedTxs[i].TokenTransferCount > 0 && redactedTxs[i].HasRecipient() {
+				if stripCandidate(&redactedTxs[i]) {
 					toAddr := strings.ToLower(*redactedTxs[i].To)
 					if !eventAccess[toAddr] {
 						redactedTxs[i].TokenTransferCount = 0
@@ -1186,14 +1222,39 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 			addScopeAddress(set, transfers[i].To)
 		}
 		return set
-	}, ropts.AuditScopeCache)
+	}, ropts.AdminScopeCache)
+
+	// RD-1715: the admin exemptions (G10 below, the event-access strip) apply
+	// only to transfers of a token the viewer administers, or into or out of a
+	// contract they administer — not to every row for an admin of any
+	// organization. Resolved for the page when a row first needs it, for
+	// admins only.
+	adminContracts := r.lazyAdministeredContracts(ctx, viewerDID, func() map[string]bool {
+		set := make(map[string]bool)
+		for i := range transfers {
+			addScopeAddress(set, transfers[i].TokenAddress)
+			addScopeAddress(set, transfers[i].From)
+			addScopeAddress(set, transfers[i].To)
+		}
+		return set
+	}, ropts.AdminScopeCache)
 
 	var result []TokenTransfer
-	// exempt[i] marks result[i] as admitted by the strict event decision, which
-	// already covers event access; it is not re-filtered by GetBatchEventAccess.
+	// exempt[i] marks result[i] as needing no event-access check: admitted by
+	// the strict event decision (which already covers event access), a row of
+	// a contract the admin viewer administers, or a row the admin audit view
+	// keeps.
 	var exempt []bool
 	for _, t := range transfers {
 		rowAudit := func() bool { return adminAuditView && auditScope().coversTransfer(&t) }
+		rowAdmin := func() bool {
+			if !viewerIsAdminT {
+				return false
+			}
+			ac := adminContracts()
+			return ac[strings.ToLower(t.TokenAddress)] || ac[strings.ToLower(t.From)] || ac[strings.ToLower(t.To)]
+		}
+		adminExempt := func() bool { return viewerIsAdminT && (rowAdmin() || rowAudit()) }
 		viewerIsFrom := t.From != "" && viewerAddrs[strings.ToLower(t.From)]
 		viewerIsTo := t.To != "" && viewerAddrs[strings.ToLower(t.To)]
 		viewerIsParticipant := viewerIsFrom || viewerIsTo
@@ -1257,11 +1318,12 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 			ropts.recordAdminReveal()
 		}
 
-		// G10: non-participant, non-visibleTo, non-admin, one side hidden → drop.
-		if !viewerIsParticipant && !txVisibleToViewer && !viewerIsAdminT {
-			if isNonIdentifiable(fromLevel) || isNonIdentifiable(toLevel) {
-				continue
-			}
+		// G10: non-participant, non-visibleTo, one side hidden → drop, unless
+		// the row is an administered contract's or the audit view keeps it.
+		if !viewerIsParticipant && !txVisibleToViewer &&
+			(isNonIdentifiable(fromLevel) || isNonIdentifiable(toLevel)) &&
+			!adminExempt() {
+			continue
 		}
 
 		redacted := t
@@ -1304,7 +1366,7 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 				redacted.To = t.To
 			}
 			result = append(result, redacted)
-			exempt = append(exempt, false)
+			exempt = append(exempt, adminExempt())
 			continue
 		}
 
@@ -1315,14 +1377,14 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 		setMeta(t.To, baseToLevel)
 
 		result = append(result, redacted)
-		exempt = append(exempt, false)
+		exempt = append(exempt, adminExempt())
 	}
 
 	// Strip transfers where the viewer lacks event access to the token contract.
-	if !viewerIsAdminT && len(result) > 0 {
+	if len(result) > 0 {
 		tokenAddrs := make(map[string]bool)
-		for _, t := range result {
-			if t.TokenAddress != "" {
+		for i, t := range result {
+			if !exempt[i] && t.TokenAddress != "" {
 				tokenAddrs[strings.ToLower(t.TokenAddress)] = true
 			}
 		}
@@ -1505,7 +1567,7 @@ func (r *RedactionEngine) RedactInternalTransactions(ctx context.Context, itxs [
 			transactionScopeAddresses(set, p)
 		}
 		return set
-	}, ropts.AuditScopeCache)
+	}, ropts.AdminScopeCache)
 
 	addrMap := make(map[string]bool)
 	for _, t := range itxs {

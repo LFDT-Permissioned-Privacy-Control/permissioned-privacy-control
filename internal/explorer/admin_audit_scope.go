@@ -10,15 +10,23 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
-// AdminAuditScopeResolver resolves which of a batch of addresses fall inside
-// the organizations a viewer administers, for the ORG_ADMIN_VIEW_USER_TXS
-// audit view (REDACTION_SPEC §3.8, RD-1711). The redactors call it only while
-// the audit view is on, and only for addresses the request has not resolved
-// yet (AdminAuditScopeCache).
+// AdminScopeResolver resolves which of a batch of addresses fall inside what
+// a viewer administers. The redactors use it for an admin viewer only, and
+// only for addresses the request has not resolved yet (AdminScopeCache):
 //
-// Implementations must fail closed: an error makes the caller treat every row
-// as outside the scope (the flag-off behaviour).
-type AdminAuditScopeResolver interface {
+//   - ResolveAdministeredContracts: the registered contracts among the
+//     addresses, mapped to whether the viewer administers them — the admin set
+//     of the JSON-RPC layer (tier 2 org admin of the owning organization, or a
+//     tier 3 admin claim through a group of that organization holding a grant
+//     on it). The admin exemptions of the G10 drop and the event-access strip
+//     apply only to rows of such contracts (REDACTION_SPEC G10, RD-1715).
+//   - ResolveAdminAuditScope: those contracts plus the member addresses, for
+//     the ORG_ADMIN_VIEW_USER_TXS audit view (§3.8, RD-1711).
+//
+// Implementations must fail closed: on an error the caller treats every row
+// as not administered (the non-admin behaviour) and outside the audit view.
+type AdminScopeResolver interface {
+	ResolveAdministeredContracts(ctx context.Context, viewerDID string, addresses []string) (map[string]bool, error)
 	ResolveAdminAuditScope(ctx context.Context, viewerDID string, addresses []string) (AdminAuditScope, error)
 }
 
@@ -169,72 +177,90 @@ func addScopeAddress(set map[string]bool, a string) {
 	}
 }
 
-// AdminAuditScopeCache carries the audit scope resolved for one request across
-// its redaction passes (list handlers that count across pages redact many
-// pages per request), so each address is resolved at most once per request.
-// Created by the server only while the audit view is in effect; safe to share
-// between the copies of RedactOpts. A failed lookup withholds the audit view
-// for the rest of the request.
-type AdminAuditScopeCache struct {
-	mu        sync.Mutex
-	viewerDID string
-	failed    bool
-	scope     AdminAuditScope
-	seen      map[string]bool // addresses already resolved
+// AdminScopeCache carries what an admin viewer's scope lookups resolved for
+// one request across its redaction passes (list handlers that count across
+// pages redact many pages per request), so each address is resolved at most
+// once per request and kind. Created by the server for admin viewers; safe to
+// share between the copies of RedactOpts. A failed lookup withholds the admin
+// exemptions and the audit view for the rest of the request.
+type AdminScopeCache struct {
+	mu            sync.Mutex
+	viewerDID     string
+	failed        bool
+	scope         AdminAuditScope
+	seenContracts map[string]bool // addresses whose contract status is resolved
+	seenMembers   map[string]bool // addresses whose member status is resolved
 }
 
-// NewAdminAuditScopeCache returns an empty per-request scope cache.
-func NewAdminAuditScopeCache() *AdminAuditScopeCache {
-	return &AdminAuditScopeCache{}
+// NewAdminScopeCache returns an empty per-request scope cache.
+func NewAdminScopeCache() *AdminScopeCache {
+	return &AdminScopeCache{}
+}
+
+// usableLocked reports whether the cache may be used for viewerDID: not
+// failed and not started for another viewer. The caller holds c.mu.
+func (c *AdminScopeCache) usableLocked(viewerDID string) bool {
+	if c.viewerDID == "" {
+		c.viewerDID = viewerDID
+	}
+	if c.failed || c.viewerDID != viewerDID {
+		return false
+	}
+	if c.seenContracts == nil {
+		c.seenContracts = map[string]bool{}
+		c.seenMembers = map[string]bool{}
+		c.scope = AdminAuditScope{Contracts: map[string]bool{}, Members: map[string]bool{}}
+	}
+	return true
+}
+
+func (c *AdminScopeCache) mergeContracts(got map[string]bool, asked []string) {
+	for a, v := range got {
+		c.scope.Contracts[strings.ToLower(a)] = v
+	}
+	for _, a := range asked {
+		c.seenContracts[a] = true
+	}
 }
 
 // adminAuditScope resolves the audit scope over the addresses set returns,
 // reusing and extending the request's cache. It returns nil — every row out of
 // scope, the flag-off behaviour — when no resolver is wired, the request's
 // cache belongs to another viewer, or a lookup failed; set is not called then.
-func (r *RedactionEngine) adminAuditScope(ctx context.Context, viewerDID string, set func() map[string]bool, cache *AdminAuditScopeCache) *AdminAuditScope {
-	if r.adminAuditScopeResolver == nil || viewerDID == "" {
+func (r *RedactionEngine) adminAuditScope(ctx context.Context, viewerDID string, set func() map[string]bool, cache *AdminScopeCache) *AdminAuditScope {
+	if r.adminScopeResolver == nil || viewerDID == "" {
 		return nil
 	}
 	if cache == nil {
-		cache = NewAdminAuditScopeCache()
+		cache = NewAdminScopeCache()
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	if cache.viewerDID == "" {
-		cache.viewerDID = viewerDID
-	}
-	if cache.failed || cache.viewerDID != viewerDID {
+	if !cache.usableLocked(viewerDID) {
 		return nil
-	}
-	if cache.seen == nil {
-		cache.seen = map[string]bool{}
-		cache.scope = AdminAuditScope{Contracts: map[string]bool{}, Members: map[string]bool{}}
 	}
 	addrs := set()
 	var missing []string
 	for a := range addrs {
-		if !cache.seen[a] {
+		if !cache.seenMembers[a] || !cache.seenContracts[a] {
 			missing = append(missing, a)
 		}
 	}
 	if len(missing) > 0 {
-		got, err := r.adminAuditScopeResolver.ResolveAdminAuditScope(ctx, viewerDID, missing)
+		got, err := r.adminScopeResolver.ResolveAdminAuditScope(ctx, viewerDID, missing)
 		if err != nil {
 			cache.failed = true
-			slog.WarnContext(ctx, "explorer: admin audit scope lookup failed; audit view withheld for this request", "error", err)
+			slog.WarnContext(ctx, "explorer: admin scope lookup failed; admin exemptions and audit view withheld for this request", "error", err)
 			return nil
 		}
-		for a, v := range got.Contracts {
-			cache.scope.Contracts[strings.ToLower(a)] = v
-		}
+		cache.mergeContracts(got.Contracts, missing)
 		for a, v := range got.Members {
 			if v {
 				cache.scope.Members[strings.ToLower(a)] = true
 			}
 		}
 		for _, a := range missing {
-			cache.seen[a] = true
+			cache.seenMembers[a] = true
 		}
 	}
 	scope := AdminAuditScope{Contracts: make(map[string]bool, len(addrs)), Members: make(map[string]bool, len(addrs))}
@@ -249,17 +275,68 @@ func (r *RedactionEngine) adminAuditScope(ctx context.Context, viewerDID string,
 	return &scope
 }
 
+// administeredContracts resolves which addresses set returns are contracts
+// the viewer administers (true entries only), reusing and extending the
+// request's cache. It returns nil — nothing administered, the non-admin
+// behaviour — when no resolver is wired, the cache belongs to another viewer,
+// or a lookup failed; set is not called then.
+func (r *RedactionEngine) administeredContracts(ctx context.Context, viewerDID string, set func() map[string]bool, cache *AdminScopeCache) map[string]bool {
+	if r.adminScopeResolver == nil || viewerDID == "" {
+		return nil
+	}
+	if cache == nil {
+		cache = NewAdminScopeCache()
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if !cache.usableLocked(viewerDID) {
+		return nil
+	}
+	addrs := set()
+	var missing []string
+	for a := range addrs {
+		if !cache.seenContracts[a] {
+			missing = append(missing, a)
+		}
+	}
+	if len(missing) > 0 {
+		got, err := r.adminScopeResolver.ResolveAdministeredContracts(ctx, viewerDID, missing)
+		if err != nil {
+			cache.failed = true
+			slog.WarnContext(ctx, "explorer: admin scope lookup failed; admin exemptions and audit view withheld for this request", "error", err)
+			return nil
+		}
+		cache.mergeContracts(got, missing)
+	}
+	out := make(map[string]bool, len(addrs))
+	for a := range addrs {
+		if cache.scope.Contracts[a] {
+			out[a] = true
+		}
+	}
+	return out
+}
+
 // lazyAdminAuditScope defers adminAuditScope until a row first needs an audit
 // decision, so a pass in which no row reaches one issues no lookup.
-func (r *RedactionEngine) lazyAdminAuditScope(ctx context.Context, viewerDID string, set func() map[string]bool, cache *AdminAuditScopeCache) func() *AdminAuditScope {
+func (r *RedactionEngine) lazyAdminAuditScope(ctx context.Context, viewerDID string, set func() map[string]bool, cache *AdminScopeCache) func() *AdminAuditScope {
 	return sync.OnceValue(func() *AdminAuditScope {
 		return r.adminAuditScope(ctx, viewerDID, set, cache)
 	})
 }
 
-// SetAdminAuditScopeResolver wires the ORG_ADMIN_VIEW_USER_TXS scope resolver
-// (RD-1711). Without it the audit view keeps and reveals nothing: every row
-// gets the flag-off treatment. Production server startup wires it.
-func (r *RedactionEngine) SetAdminAuditScopeResolver(resolver AdminAuditScopeResolver) {
-	r.adminAuditScopeResolver = resolver
+// lazyAdministeredContracts defers administeredContracts until a row first
+// needs an admin-exemption decision.
+func (r *RedactionEngine) lazyAdministeredContracts(ctx context.Context, viewerDID string, set func() map[string]bool, cache *AdminScopeCache) func() map[string]bool {
+	return sync.OnceValue(func() map[string]bool {
+		return r.administeredContracts(ctx, viewerDID, set, cache)
+	})
+}
+
+// SetAdminScopeResolver wires the admin scope resolver (RD-1711, RD-1715).
+// Without it an admin gets no admin exemption and the audit view keeps and
+// reveals nothing: every row gets the non-admin, flag-off treatment.
+// Production server startup wires it.
+func (r *RedactionEngine) SetAdminScopeResolver(resolver AdminScopeResolver) {
+	r.adminScopeResolver = resolver
 }

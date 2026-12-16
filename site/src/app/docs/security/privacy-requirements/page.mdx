@@ -204,6 +204,10 @@ sees only transactions they participate in (see
 | `bothHidden` internal tx | drop | keep + `[PRIVATE]` / `[PRIVATE]`, value preserved |
 | Contract deployment by Hidden deployer | drop | keep + `[PRIVATE]` deployer, contract address `[PRIVATE]` (unless the admin has org access to it), value preserved |
 
+A transaction row the flag keeps shows its token-transfer count only when
+the admin administers (or has event access to) the token it calls; the
+admin's in-scope transfers are listed with the transaction's transfers.
+
 Field-level redaction from the earlier matrix still applies on top of the
 admin flag: addresses stay `[PRIVATE]`, calldata stays stripped, nonces
 stay zeroed. Every request that shows at least one row only because the
@@ -287,10 +291,10 @@ any one of them is a privacy or UX regression:
    and grant accesses are audited separately.
 6. **A row kept for coherence reveals nothing new.**
    When a viewer gets a transaction only because of one of its token
-   transfers (for an org admin, a transfer involving any org contract;
-   for anyone else, a transfer involving their own wallet, or a transfer whose two sides
-   they both see — such as a mint into a contract they hold a
-   grant on — on a token their grant gives event access to), the
+   transfers — a transfer involving their own wallet, a transfer whose two sides
+   they both see (such as a mint into a contract they hold a
+   grant on) on a token their grant gives event access to, and, for an
+   admin, also a transfer involving a contract they administer — the
    transaction is **keep + `[PRIVATE]`**: every address renders at the viewer's
    own visibility, so another user's wallet stays `[PRIVATE]` and
    calldata and nonce are cleared beside it. Value is cleared too,

@@ -270,10 +270,11 @@ func (s *Server) applyAdminTxView(ctx context.Context, opts *explorer.RedactOpts
 	// possibly another organization's rows — to the acting admin, and record
 	// the target as the actor.
 	opts.OrgAdminViewUserTxs = s.orgAdminViewUserTxsEffective() && !impersonatedRequest(ctx)
-	if opts.OrgAdminViewUserTxs && opts.AuditScopeCache == nil {
-		// One scope resolution per address per request, across every
+	if opts.ViewerIsAdmin && !s.readProfile().Strict() && opts.AdminScopeCache == nil {
+		// An admin's rows are checked against what they administer (RD-1711,
+		// RD-1715): one resolution per address per request, across every
 		// redaction pass the handler makes with these opts.
-		opts.AuditScopeCache = explorer.NewAdminAuditScopeCache()
+		opts.AdminScopeCache = explorer.NewAdminScopeCache()
 	}
 	if opts.Stats == nil {
 		opts.Stats = &explorer.RedactStats{}
@@ -741,17 +742,26 @@ func (s *Server) resolveVisibilityFilter(ctx context.Context, viewerDID string, 
 	// redactOptsFromFilter) keeps the redactor's bothHidden branch from dropping
 	// the row across the list / by-hash / internal / logs surfaces.
 	//
-	// Admins use all Full addresses as transfer-union drivers. Other viewers
-	// use their own addresses; the bounded both-sides-visible scan below
-	// separately preserves coherence for transfers they can already see.
-	unionDrivers := fullVisible
-	if len(fullVisible) > 0 && !viewerIsAdmin {
-		unionDrivers = make([]string, 0, len(fullVisible))
-		for addr, meta := range visMapDetailed {
-			if meta.Level == explorer.VisibilityFull &&
-				meta.Reason == explorer.ReasonOwnAddress {
-				unionDrivers = append(unionDrivers, addr)
-			}
+	// Drivers are the viewer's own addresses, plus, for an admin, the
+	// contracts they administer (RD-1715: not every Full address — a contract
+	// an admin only sees through a plain grant drives no union, as for any
+	// other grant holder). The bounded both-sides-visible scan below
+	// separately preserves coherence for transfers the viewer can already see.
+	var administered map[string]bool
+	if len(fullVisible) > 0 && viewerIsAdmin {
+		if resolved, err := s.db.ResolveAdministeredContracts(ctx, viewerDID, fullVisible); err != nil {
+			lookupErrs = append(lookupErrs, fmt.Errorf("administered contracts: %w", err))
+		} else {
+			administered = resolved
+		}
+	}
+	unionDrivers := make([]string, 0, len(fullVisible))
+	for addr, meta := range visMapDetailed {
+		if meta.Level != explorer.VisibilityFull {
+			continue
+		}
+		if meta.Reason == explorer.ReasonOwnAddress || administered[addr] {
+			unionDrivers = append(unionDrivers, addr)
 		}
 	}
 
@@ -781,7 +791,7 @@ func (s *Server) resolveVisibilityFilter(ctx context.Context, viewerDID string, 
 			lookupErrs = append(lookupErrs, fmt.Errorf("transfer participants: %w", err))
 		}
 	}
-	if remaining := transferParticipantUnionLimit - unionAdded; remaining > 0 && len(fullVisible) > 0 && !viewerIsAdmin {
+	if remaining := transferParticipantUnionLimit - unionAdded; remaining > 0 && len(fullVisible) > 0 {
 		// Event access needs a contract grant, and a grant makes the contract
 		// Full, so the viewer's event-access tokens are among fullVisible.
 		if access, err := s.db.GetBatchEventAccess(ctx, viewerDID, fullVisible); err != nil {

@@ -64,7 +64,11 @@ func rd1316Engine(extra map[string]AddressVisibility) *RedactionEngine {
 	for k, v := range extra {
 		detailed[k] = v
 	}
-	return &RedactionEngine{db: &rd1316DB{detailed: detailed}, readProfile: rbac.ReadProfileStandard}
+	e := &RedactionEngine{db: &rd1316DB{detailed: detailed}, readProfile: rbac.ReadProfileStandard}
+	// RD-1715: the vault is the admin's org contract; the token and callee are
+	// another organization's.
+	e.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{rd1316Vault: true, rd1316Token: false, rd1316Callee: false}})
+	return e
 }
 
 // unionOpts is what redactOptsFromFilter produces for a hash that is in the
@@ -323,7 +327,7 @@ func TestRedactTransactions_UnionRowUnderAdminView_CountsReveal_RD1316(t *testin
 					opts.OrgAdminViewUserTxs = flag
 					opts.Stats = stats
 					e := rd1316Engine(nil)
-					e.SetAdminAuditScopeResolver(&stubAuditScope{contracts: map[string]bool{rd1316Token: administered, rd1316Callee: administered}})
+					e.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{rd1316Token: administered, rd1316Callee: administered}})
 					got, err := e.RedactTransactions(context.Background(), []Transaction{tc.tx}, "did:admin", opts)
 					if err != nil {
 						t.Fatal(err)
@@ -362,7 +366,7 @@ func TestRedactInternalTransactions_UnionFramesUnderAdminView_CountsReveal_RD131
 	}
 	engine := func(administered bool) *RedactionEngine {
 		e := rd1316Engine(nil)
-		e.SetAdminAuditScopeResolver(&stubAuditScope{contracts: map[string]bool{
+		e.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{
 			rd1316Token: administered, rd1316Callee: administered, rd1316Vault: true,
 		}})
 		e.SetTxDataResolver(parentTxData(rd1316Tx()))

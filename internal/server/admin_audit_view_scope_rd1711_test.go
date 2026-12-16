@@ -600,6 +600,10 @@ func TestAdminAuditView_ContractScopeMatchesRPCAdminSet_RD1711(t *testing.T) {
 			assert.True(t, registered, "%s: %s is registered", viewer, c)
 			assert.Equal(t, want[c], administered, "%s: %s administered", viewer, c)
 		}
+		// The contracts-only lookup (RD-1715 admin exemptions) is the same set.
+		only, err := f.db.ResolveAdministeredContracts(ctx, f.viewers[viewer], contracts)
+		require.NoError(t, err)
+		assert.Equal(t, scope.Contracts, only, "%s: contracts-only lookup", viewer)
 	}
 }
 

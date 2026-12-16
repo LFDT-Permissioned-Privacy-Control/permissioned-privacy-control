@@ -1549,6 +1549,9 @@ func setupTestServerForExplorerTransactions(t *testing.T) (*Server, *db.DB, *sql
 		explorerStore:     explorerStore,
 		explorerRedactor:  explorer.NewRedactionEngine(explorerStore, database, rbac.ReadProfileStandard),
 	}
+	// As in production (wireExplorerRedactor): admin rows are checked against
+	// what the viewer administers (RD-1711, RD-1715).
+	srv.explorerRedactor.SetAdminScopeResolver(database)
 
 	t.Cleanup(func() {
 		srv.rbacAccessCtrl.Stop()

@@ -428,11 +428,11 @@ func TestBuildVisibilityFilter_BothSidesVisibleTransfers_RD1316(t *testing.T) {
 	assert.Empty(t, filter.ListedTxHashes, "the union never becomes a listing")
 }
 
-// GAP G28: a derived row can survive while its parent tx does not. Case (2)
-// predates RD-1316; case (1) predates it for txs with no visible transfer party,
-// and RD-1316's narrower non-admin union extends it to this transfer-linked tx.
-// These tests pin the current behaviour so the fix cannot land (or the gap
-// widen) silently.
+// GAP G28: a derived row can survive while its parent tx does not. Case (1)
+// predates RD-1316 for txs with no visible transfer party, and RD-1316's
+// narrower non-admin union extends it to this transfer-linked tx. This test
+// pins it so the fix cannot land (or the gap widen) silently. Case (2) is
+// resolved by RD-1715 and pinned as fixed.
 func TestExplorer_DerivedRowWithoutParent_GAP_G28(t *testing.T) {
 	f := setupRD1316Fixture(t)
 
@@ -450,11 +450,10 @@ func TestExplorer_DerivedRowWithoutParent_GAP_G28(t *testing.T) {
 	assert.Equal(t, "[PRIVATE]", frames[0].From)
 	requireNoForeignIdentity(t, rr.Body.String(), "grant holder /internal")
 
-	// GAP G28 (2): an admin's /transfers keeps a mint to a private wallet on
-	// another org's token (the zero address is public; admins skip G10 and the
-	// event-access strip — G13), but the zero address does not drive the admin
-	// union, so the parent (a private wallet calling another org's token) is
-	// dropped. Desired: the mint row and its parent agree — fix before release.
+	// G28 (2), resolved by RD-1715: a mint to a private wallet on another
+	// org's token. The admin exemptions (G10, the event-access strip) now cover
+	// only contracts the admin administers, so the mint row is dropped like its
+	// parent — the same answer as eth_getLogs, which denies that token's logs.
 	const otherWallet = "0x7777777777777777777777777777777777771316"
 	f.addWalletUser(t, "did:privado:rd1316_mint_recipient", otherWallet)
 	block := seedExplorerBlock(t, f.conn)
@@ -467,10 +466,9 @@ func TestExplorer_DerivedRowWithoutParent_GAP_G28(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	var transfers []explorer.TokenTransfer
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &transfers))
-	require.Len(t, transfers, 1, "GAP G28: the admin sees the mint: %s", rr.Body.String())
-	assert.Equal(t, "[PRIVATE]", transfers[0].To)
+	assert.Empty(t, transfers, "another org's mint is not the admin's: %s", rr.Body.String())
 	rr = f.get(t, rd1316AdminDID, "/transactions/"+mintHash)
-	assert.Equal(t, http.StatusNotFound, rr.Code, "GAP G28: the mint's parent is dropped for the admin: %s", rr.Body.String())
+	assert.Equal(t, http.StatusNotFound, rr.Code, "the mint's parent is dropped too: %s", rr.Body.String())
 }
 
 // Positive control: a genuine visibleTo share of the same tx still reveals the
