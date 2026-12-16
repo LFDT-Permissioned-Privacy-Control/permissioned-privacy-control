@@ -167,7 +167,7 @@ Then update the proxy's `DATABASE_URL` to use `privacy_proxy_app`. The admin rol
 
 ## Storage anchor (preserves chain across pruning)
 
-`access_logs` retention prunes rows by age and by FIFO row cap. The `audit_chain_anchor` table records the last-pruned row's id and hash so the verifier can pick up the chain seed across prune cuts. This is automatic; no operator action required.
+`access_logs` retention prunes rows by age and by FIFO row cap. For each `chain_name`, the `audit_chain_anchor` table records the last-pruned row's id and the chain's last hash at or below it, so the verifier can pick up the chain seed across prune cuts. The age prune only removes the contiguous oldest id range of each chain, so a row older than the cutoff that follows a newer row is kept until that row ages out. This is automatic; no operator action required.
 
 `rbac_audit_log` does not prune by default (it's forever-append), but the anchor mechanism is wired and ready if you change the policy.
 

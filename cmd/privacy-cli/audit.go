@@ -176,7 +176,7 @@ func (r *cliSeedReader) latestHash(ctx context.Context, table, chainName string)
 	}
 	var hash sql.NullString
 	q := fmt.Sprintf(
-		`SELECT entry_hash FROM %s WHERE entry_hash IS NOT NULL ORDER BY id DESC LIMIT 1`,
+		`SELECT entry_hash FROM %s WHERE entry_hash <> '' ORDER BY id DESC LIMIT 1`,
 		table,
 	)
 	err := r.conn.QueryRowContext(ctx, q).Scan(&hash)

@@ -385,3 +385,47 @@ func TestAuditIntegrity_NullEntryHash_WalkContinues(t *testing.T) {
 		t.Fatalf("expected hash_mismatch at id=%d with 1 gap, got reason=%s id=%d gaps=%d", lastID, res.FirstMismatchReason, res.FirstMismatchID, res.NullHashRows)
 	}
 }
+
+// TestAuditIntegrity_EmptyHashHead_NoAnchorMismatch pins that a newest row
+// with an empty entry_hash is a gap, not the chain head: the seed lookup skips
+// it, so the run reports null_entry_hash instead of anchor_mismatch.
+func TestAuditIntegrity_EmptyHashHead_NoAnchorMismatch(t *testing.T) {
+	database := setupIntegrityTestDB(t)
+	ctx := context.Background()
+	database.SetRBACAuditChain(audit.NewHashChain(""))
+	write := func() *rbac.AuditLogEntry {
+		e := &rbac.AuditLogEntry{ActorExternalID: "did:admin:alice", Action: "create", ResourceType: "group"}
+		if err := database.CreateAuditLog(ctx, e); err != nil {
+			t.Fatalf("CreateAuditLog: %v", err)
+		}
+		return e
+	}
+	pruned := write()
+	write()
+	gap := write()
+
+	var prunedHash string
+	if err := database.Conn().QueryRowContext(ctx, `SELECT entry_hash FROM rbac_audit_log WHERE id = $1`, pruned.ID).Scan(&prunedHash); err != nil {
+		t.Fatalf("read pruned hash: %v", err)
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE rbac_audit_log SET entry_hash = '' WHERE id = $1`, []any{gap.ID}},
+		{`DELETE FROM rbac_audit_log WHERE id = $1`, []any{pruned.ID}},
+		{`INSERT INTO audit_chain_anchor (chain_name, last_pruned_id, last_pruned_entry_hash, last_pruned_at) VALUES ('rbac_audit_log', $1, $2, NOW())`, []any{pruned.ID, prunedHash}},
+	} {
+		if _, err := database.Conn().ExecContext(ctx, q.sql, q.args...); err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+	}
+
+	res, err := audit.NewVerifier(database.Conn(), database).Verify(ctx, audit.ChainRBACAuditLog)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if res.FirstMismatchReason != audit.ReasonNullEntryHash || res.FirstMismatchID != gap.ID {
+		t.Fatalf("expected null_entry_hash at id=%d, got reason=%s id=%d", gap.ID, res.FirstMismatchReason, res.FirstMismatchID)
+	}
+}
