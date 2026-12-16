@@ -276,8 +276,8 @@ func (e *MetadataEngine) QueryObserved(ctx context.Context, assertion MetadataAs
 		if assertion.kind != 2 {
 			return r.fail(UnauthenticatedCompletion, -32001, activityreasondata.AuthRequired)
 		}
-		// Chain metadata reads accept the Explorer read token; the HTTP
-		// route gate limits which methods it may call.
+		// Chain metadata reads accept the Explorer read token. The HTTP route
+		// gate and the check below limit it to the shared Explorer method list.
 		view, err := e.factory.BuildAllowingExplorer(assertion.token)
 		if err != nil {
 			return r.fail(UnauthenticatedCompletion, -32001, activityreasondata.AuthRequired)

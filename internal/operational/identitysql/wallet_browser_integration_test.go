@@ -19,8 +19,10 @@ import (
 )
 
 // Both built UIs cross the real broker, restricted app session store and native
-// wallet service/SQL. The injected provider produces real EIP191 signatures;
-// it does not supply a wallet ownership verdict to the server.
+// wallet service/SQL. Wallet links are made in the OPS account page; the
+// Explorer, holding a read-only token, only lists them. The injected provider
+// produces real EIP191 signatures; it does not supply a wallet ownership
+// verdict to the server.
 func TestActualBuiltWalletAzureCentralAndExplorer(t *testing.T) {
 	if os.Getenv("OPS_BROWSER_INTEGRATION") != "1" || os.Getenv("OPS_E2B_EXPLORER_ROOT") == "" {
 		t.Skip("owned cross-repository built wallet flags required")
@@ -102,8 +104,10 @@ func TestActualBuiltWalletAzureCentralAndExplorer(t *testing.T) {
 		t.Fatal("actual SQL proof/revocation or held-signature outcome", rows, active, proof, err)
 	}
 	var outstanding int
-	if err := wallet.Owner.QueryRow(t.Context(), `SELECT count(*) FROM ops_wallet_v2.wallet_challenges WHERE namespace=$1`, wallet.Namespace[:]).Scan(&outstanding); err != nil || outstanding != 2 {
-		t.Fatal("held signatures were consumed or action retried", outstanding, err)
+	// One challenge stays outstanding: the held OPS proof that a same-pair
+	// renewal cleared before it could be verified.
+	if err := wallet.Owner.QueryRow(t.Context(), `SELECT count(*) FROM ops_wallet_v2.wallet_challenges WHERE namespace=$1`, wallet.Namespace[:]).Scan(&outstanding); err != nil || outstanding != 1 {
+		t.Fatal("held signature was consumed or action retried", outstanding, err)
 	}
 	if _, err := wallet.Owner.Exec(t.Context(), `UPDATE ops_wallet_v2.wallet_links SET message=message||decode('00','hex') WHERE namespace=$1`, wallet.Namespace[:]); err == nil {
 		t.Fatal("immutable proof trigger stopped enforcing")
