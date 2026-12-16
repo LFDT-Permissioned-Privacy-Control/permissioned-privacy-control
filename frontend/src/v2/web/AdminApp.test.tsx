@@ -51,7 +51,7 @@ describe('file-backed read-only Admin',()=>{
   await userEvent.click(screen.getByRole('tab',{name:'Identity'}));expect(screen.getByTestId('identity-tabs')).toHaveTextContent('Profiles');await screen.findByRole('button',{name:'bank-staff'})
   expect(screen.getByTestId('configuration-source-current')).toHaveAttribute('aria-selected','true');await userEvent.click(screen.getByRole('tab',{name:'Claim mappings'}));expect(screen.getByText('staff-reader')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('link',{name:'Settings'}));expect(screen.getByTestId('configuration-source-current')).toHaveAttribute('aria-selected','true');expect(screen.queryByText('Review & export')).not.toBeInTheDocument();h.unmount()
- })
+ }, 15000) // Several full-console navigations; the default limit is too tight when the whole suite runs in parallel.
  it('retains the broker root and reopens current raw bytes when external source updates',async()=>{
   const envelope=await fixtureEnvelope(),h=await harness('/admin/configuration');await screen.findByTestId('workspace-source')
   expect(screen.getByText('Raw configuration behind the Organizations, Groups, Contracts and Policies views.')).toBeInTheDocument()

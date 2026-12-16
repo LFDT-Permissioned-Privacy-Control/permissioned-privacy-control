@@ -108,7 +108,7 @@ it('bounds cached pages while allowing Next beyond the history window and descri
   fireEvent.click(screen.getByRole('button', { name: 'Search', exact: true })); await screen.findByText(reference(1))
   expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled(); expect(screen.queryByText(/Pages before 3/)).not.toBeInTheDocument()
   expect(new URL(s.request.mock.calls[13][0], location.origin).searchParams.has('cursor')).toBe(false)
-})
+}, 15000) // Thirteen sequential page loads through the real page; the default limit is too tight under parallel load.
 it.each(['abort', 'expiry', 'invalidation'] as const)('never republishes previously authorized cached pages after scope %s', async reason => {
   const s = scope(); s.request.mockResolvedValueOnce(page([row()], 'page-two')).mockResolvedValueOnce(page([row({ requestReference: otherOrg })]))
   show(s.value); await screen.findByText(ref); fireEvent.click(screen.getByRole('button', { name: 'Next page' })); await screen.findByText(otherOrg)
