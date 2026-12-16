@@ -24,16 +24,15 @@ var _ explorer.AdminAuditScopeResolver = (*DB)(nil)
 //     member of a group of that same organization whose claims include admin
 //     and which holds a grant on it (tier 3, per contract — the admin set the
 //     JSON-RPC layer uses for the event-rule bypass).
-//   - Linked: every address among them linked (not revoked) to a user, marked
-//     as the viewer's organizations' own when every user it is linked to has a
-//     membership in an administered organization and none in any other
-//     organization. The default landing group and system groups are not
-//     memberships here. Tier 3 adds no members.
+//   - Members: the addresses among them linked (not revoked) to a user with a
+//     membership in an administered organization. A user of several
+//     organizations is a member of each. The default landing group and system
+//     groups are not memberships here. Tier 3 adds no members.
 //
 // Under an organization view scope (RD-1308) only that organization counts;
 // an empty scope administers nothing. Three queries, none per address.
 func (d *DB) ResolveAdminAuditScope(ctx context.Context, viewerDID string, addresses []string) (explorer.AdminAuditScope, error) {
-	scope := explorer.AdminAuditScope{Contracts: map[string]bool{}, Linked: map[string]bool{}}
+	scope := explorer.AdminAuditScope{Contracts: map[string]bool{}, Members: map[string]bool{}}
 	if viewerDID == "" || len(addresses) == 0 {
 		return scope, nil
 	}
@@ -103,35 +102,29 @@ func (d *DB) ResolveAdminAuditScope(ctx context.Context, viewerDID string, addre
 		return scope, fmt.Errorf("admin audit scope: contracts: %w", err)
 	}
 
-	// An address can be linked to several users (migration 027): every one of
-	// them must belong only to administered organizations. A link whose DID has
-	// no user row never qualifies.
-	if err := d.scanAddressFlags(ctx, scope.Linked, `
-		WITH owners AS (
-		  SELECT LOWER(l.eth_address) AS addr, u.id AS user_id
-		  FROM eth_address_links l
-		  LEFT JOIN users u ON u.external_id = l.did
-		  WHERE LOWER(l.eth_address) = ANY($1::text[])
-		    AND l.revoked = false
-		),
-		member_orgs AS (
-		  SELECT DISTINCT m.user_id, g.org_id::text AS org_id
-		  FROM user_memberships m
-		  JOIN groups g ON g.id = m.group_id
-		  WHERE m.user_id IN (SELECT user_id FROM owners WHERE user_id IS NOT NULL)
-		    AND g.id::text <> $3
-		    AND g.is_system = false
-		    AND (m.expires_at IS NULL OR m.expires_at > NOW())
-		)
-		SELECT o.addr,
-		       BOOL_AND(
-		         o.user_id IS NOT NULL
-		         AND EXISTS (SELECT 1 FROM member_orgs x WHERE x.user_id = o.user_id AND x.org_id = ANY($2::text[]))
-		         AND NOT EXISTS (SELECT 1 FROM member_orgs x WHERE x.user_id = o.user_id AND NOT (x.org_id = ANY($2::text[])))
-		       )
-		FROM owners o
-		GROUP BY o.addr`, addrs, adminOrgs, rbac.DefaultGroupID); err != nil {
-		return scope, fmt.Errorf("admin audit scope: linked addresses: %w", err)
+	if len(adminOrgs) == 0 {
+		return scope, nil
+	}
+	// A member address is linked to at least one member of an administered
+	// organization; an address linked to several users (migration 027)
+	// qualifies through any of them.
+	members, err := queryStrings(ctx, d, `
+		SELECT DISTINCT LOWER(l.eth_address)
+		FROM eth_address_links l
+		JOIN users u ON u.external_id = l.did
+		JOIN user_memberships m ON m.user_id = u.id
+		JOIN groups g ON g.id = m.group_id
+		WHERE LOWER(l.eth_address) = ANY($1::text[])
+		  AND l.revoked = false
+		  AND g.org_id::text = ANY($2::text[])
+		  AND g.id::text <> $3
+		  AND g.is_system = false
+		  AND (m.expires_at IS NULL OR m.expires_at > NOW())`, addrs, adminOrgs, rbac.DefaultGroupID)
+	if err != nil {
+		return scope, fmt.Errorf("admin audit scope: members: %w", err)
+	}
+	for _, a := range members {
+		scope.Members[a] = true
 	}
 	return scope, nil
 }

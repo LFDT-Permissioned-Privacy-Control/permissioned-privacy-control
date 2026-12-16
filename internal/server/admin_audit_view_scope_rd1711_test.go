@@ -380,10 +380,14 @@ func r1711FlagOnExpectations() map[string]map[string]r1711Expect {
 			transfers: []r1711Row{{r1711P, r1711P, "50"}},
 			internals: []r1711Row{{r1711SRouter, r1711P, "3"}},
 		},
-		// txCA: carol is S's member, but the contract is A's. txCB: the payee
-		// is A's member. txDCA: the created contract is A's. txSU: sam is also
-		// A's member. txXU: X is also bob's. All none.
+		// txCA: carol is S's member, but the contract is A's; txDCA: the created
+		// contract is A's. Both none: a registered contract decides alone.
 		r1711TxDC: {tx: r1711RowPtr(r1711P, "", "6")},
+		// At least one party is S's member: the payee's organization does not
+		// matter (a missing row would reveal it).
+		r1711TxCB: {tx: r1711RowPtr(r1711P, r1711P, "11")},
+		r1711TxSU: {tx: r1711RowPtr(r1711P, r1711P, "15")}, // sam is in S and A: a member of each
+		r1711TxXU: {tx: r1711RowPtr(r1711P, r1711P, "16")}, // X is linked to carol (S) and bob (A)
 		// Kept by the transfer union (a transfer into the S router) but the
 		// transaction is A's: no audit view, value cleared.
 		r1711TxA2: {
@@ -402,7 +406,10 @@ func r1711FlagOnExpectations() map[string]map[string]r1711Expect {
 			internals: []r1711Row{{r1711ARouter, r1711P, "5"}},
 		},
 		r1711TxCA:  {tx: r1711RowPtr(r1711P, r1711ARouter, "4")},
+		r1711TxCB:  {tx: r1711RowPtr(r1711P, r1711P, "11")},
 		r1711TxBE:  {tx: r1711RowPtr(r1711P, r1711P, "12")},
+		r1711TxSU:  {tx: r1711RowPtr(r1711P, r1711P, "15")},
+		r1711TxXU:  {tx: r1711RowPtr(r1711P, r1711P, "16")},
 		r1711TxDCA: {tx: r1711RowPtr(r1711P, "", "6")},
 		r1711TxA2: {
 			tx:        r1711RowPtr(r1711P, r1711ARouter, "8"),
@@ -597,7 +604,8 @@ func TestAdminAuditView_ContractScopeMatchesRPCAdminSet_RD1711(t *testing.T) {
 }
 
 // ResolveAdminAuditScope edge cases: an organization view scope, an expired
-// membership, a link whose DID has no user, membership in a system group.
+// membership, a link whose DID has no user, membership in a system group (not
+// an organization membership: sys stays S's member only).
 func TestAdminAuditView_ResolverEdgeCases_RD1711(t *testing.T) {
 	f := setupR1711Fixture(t)
 	ctx := context.Background()
@@ -630,22 +638,19 @@ func TestAdminAuditView_ResolverEdgeCases_RD1711(t *testing.T) {
 	addrs := []string{r1711Carol, r1711Dave, r1711U, gone, ghost, sys, r1711SRouter, r1711ARouter}
 	scope, err := f.db.ResolveAdminAuditScope(ctx, f.viewers["admin_sb"], addrs)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{r1711Carol: true, r1711Dave: true, gone: false, ghost: false, sys: true}, scope.Linked)
+	assert.Equal(t, map[string]bool{r1711Carol: true, r1711Dave: true, sys: true}, scope.Members)
 	assert.Equal(t, map[string]bool{r1711SRouter: true, r1711ARouter: false}, scope.Contracts)
 
-	// Pinned to S: B no longer counts, so dave is another organization's.
+	// Pinned to S: B no longer counts, so dave is not a member.
 	scope, err = f.db.ResolveAdminAuditScope(viewscope.WithOrg(ctx, f.orgS), f.viewers["admin_sb"], addrs)
 	require.NoError(t, err)
-	assert.False(t, scope.Linked[r1711Dave])
-	assert.True(t, scope.Linked[r1711Carol])
+	assert.Equal(t, map[string]bool{r1711Carol: true, sys: true}, scope.Members)
 	assert.True(t, scope.Contracts[r1711SRouter])
 
 	// An empty scope administers nothing.
 	scope, err = f.db.ResolveAdminAuditScope(viewscope.WithOrg(ctx, ""), f.viewers["admin_sb"], addrs)
 	require.NoError(t, err)
-	for a, v := range scope.Linked {
-		assert.False(t, v, "empty scope: %s", a)
-	}
+	assert.Empty(t, scope.Members)
 	for a, v := range scope.Contracts {
 		assert.False(t, v, "empty scope: %s", a)
 	}

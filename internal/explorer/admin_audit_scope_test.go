@@ -13,12 +13,12 @@ import (
 )
 
 // stubAuditScope is an AdminAuditScopeResolver for unit tests. all=true makes
-// every requested address a member's address (every row in scope); linked maps
-// an address to member (true) or another organization's user (false).
+// every requested address that is not a contract a member's address (every
+// row in scope); members lists member addresses.
 type stubAuditScope struct {
 	all       bool
 	contracts map[string]bool
-	linked    map[string]bool
+	members   map[string]bool
 	err       error
 	calls     int
 	requested []string
@@ -30,17 +30,15 @@ func (s *stubAuditScope) ResolveAdminAuditScope(_ context.Context, _ string, add
 	if s.err != nil {
 		return AdminAuditScope{}, s.err
 	}
-	out := AdminAuditScope{Contracts: map[string]bool{}, Linked: map[string]bool{}}
+	out := AdminAuditScope{Contracts: map[string]bool{}, Members: map[string]bool{}}
 	for _, a := range addrs {
 		a = strings.ToLower(a)
 		if adm, ok := s.contracts[a]; ok {
 			out.Contracts[a] = adm
 			continue
 		}
-		if member, ok := s.linked[a]; ok {
-			out.Linked[a] = member
-		} else if s.all {
-			out.Linked[a] = true
+		if s.all || s.members[a] {
+			out.Members[a] = true
 		}
 	}
 	return out, nil
@@ -68,7 +66,7 @@ func parentTxData(parents ...Transaction) *countingBatchTxData {
 const (
 	auditEOA1     = "0xa0d1000000000000000000000000000000000001"
 	auditEOA2     = "0xa0d1000000000000000000000000000000000002" // unlinked (neutral)
-	auditEOA3     = "0xa0d1000000000000000000000000000000000003" // another organization's user
+	auditEOA3     = "0xa0d1000000000000000000000000000000000003" // another organization's user (neutral)
 	auditOwnC     = "0xa0d10000000000000000000000000000000000c1" // a contract of the viewer's org
 	auditOtherC   = "0xa0d10000000000000000000000000000000000c2" // another org's contract
 	auditOwnToken = "0xa0d10000000000000000000000000000000000e1"
@@ -96,12 +94,12 @@ func auditEngine(resolver AdminAuditScopeResolver) *RedactionEngine {
 var auditFlagOn = RedactOpts{ViewerIsAdmin: true, OrgAdminViewUserTxs: true}
 
 // The scope decides per row: a registered contract decides alone (another
-// org's contract is out even when a party is a member); otherwise no party may
-// be another organization's and at least one must be a member's address.
+// org's contract is out even when a party is a member); otherwise at least one
+// party must be a member's address.
 func TestAdminAuditScope_Transactions_RD1711(t *testing.T) {
 	scope := &stubAuditScope{
 		contracts: map[string]bool{auditOwnC: true, auditOtherC: false},
-		linked:    map[string]bool{auditEOA1: true, auditEOA3: false},
+		members:   map[string]bool{auditEOA1: true},
 	}
 	created := strings.ToLower(crypto.CreateAddress(common.HexToAddress(auditEOA1), 9).Hex())
 	nonce := uint64(9)
@@ -114,7 +112,7 @@ func TestAdminAuditScope_Transactions_RD1711(t *testing.T) {
 		{Hash: "0x06", From: auditEOA1, Value: "6", Nonce: &nonce},                        // member deploys unregistered contract: in
 		{Hash: "0x07", From: auditEOA1, Value: "7"},                                       // deploy, created contract unknown: out
 		{Hash: "0x08", From: auditEOA1, Value: "8", ContractAddress: strPtr(auditOtherC)}, // creates another org's contract: out
-		{Hash: "0x09", From: auditEOA1, To: strPtr(auditEOA3), Value: "9"},                // member pays another org's user: out
+		{Hash: "0x09", From: auditEOA1, To: strPtr(auditEOA3), Value: "9"},                // member pays another org's user: in
 	}
 	stats := &RedactStats{}
 	opts := auditFlagOn
@@ -127,7 +125,7 @@ func TestAdminAuditScope_Transactions_RD1711(t *testing.T) {
 	for _, tx := range got {
 		gotValues[tx.Hash] = string(tx.Value)
 	}
-	want := map[string]string{"0x01": "1", "0x03": "3", "0x04": "4", "0x06": "6"}
+	want := map[string]string{"0x01": "1", "0x03": "3", "0x04": "4", "0x06": "6", "0x09": "9"}
 	if len(gotValues) != len(want) {
 		t.Fatalf("rows = %v, want %v", gotValues, want)
 	}
@@ -136,8 +134,8 @@ func TestAdminAuditScope_Transactions_RD1711(t *testing.T) {
 			t.Errorf("%s: value = %q, want %q (all rows: %v)", h, gotValues[h], v, gotValues)
 		}
 	}
-	if stats.AdminUserTxsRevealed != 3 {
-		t.Errorf("AdminUserTxsRevealed = %d, want 3 (0x03, 0x04, 0x06; 0x01 was visible anyway)", stats.AdminUserTxsRevealed)
+	if stats.AdminUserTxsRevealed != 4 {
+		t.Errorf("AdminUserTxsRevealed = %d, want 4 (0x03, 0x04, 0x06, 0x09; 0x01 was visible anyway)", stats.AdminUserTxsRevealed)
 	}
 	if scope.calls != 1 {
 		t.Errorf("scope resolved %d times, want once per pass", scope.calls)
@@ -150,7 +148,7 @@ func TestAdminAuditScope_Transactions_RD1711(t *testing.T) {
 func TestAdminAuditScope_Transfers_RD1711(t *testing.T) {
 	scope := &stubAuditScope{
 		contracts: map[string]bool{auditOwnToken: true, auditOthToken: false},
-		linked:    map[string]bool{auditEOA1: true, auditEOA3: false},
+		members:   map[string]bool{auditEOA1: true},
 	}
 	unregistered := auditUnregC
 	transfers := []TokenTransfer{
@@ -159,7 +157,7 @@ func TestAdminAuditScope_Transfers_RD1711(t *testing.T) {
 		{ID: 3, TokenAddress: unregistered, From: auditEOA1, To: auditEOA2, Value: "3"},  // unregistered token, member: in
 		{ID: 4, TokenAddress: unregistered, From: auditEOA2, To: auditEOA2, Value: "4"},  // unregistered token, no member: out
 		{ID: 5, TokenAddress: auditOthToken, From: auditEOA2, To: auditOwnC, Value: "5"}, // into own contract, other org's token: kept (visible side), amount cleared
-		{ID: 6, TokenAddress: unregistered, From: auditEOA1, To: auditEOA3, Value: "6"},  // unregistered token, to another org's user: out
+		{ID: 6, TokenAddress: unregistered, From: auditEOA1, To: auditEOA3, Value: "6"},  // unregistered token, member to another org's user: in
 	}
 	stats := &RedactStats{}
 	opts := auditFlagOn
@@ -172,7 +170,7 @@ func TestAdminAuditScope_Transfers_RD1711(t *testing.T) {
 	for _, tr := range got {
 		gotValues[tr.ID] = string(tr.Value)
 	}
-	want := map[int64]string{1: "1", 3: "3", 5: ""}
+	want := map[int64]string{1: "1", 3: "3", 5: "", 6: "6"}
 	if len(gotValues) != len(want) {
 		t.Fatalf("rows = %v, want %v", gotValues, want)
 	}
@@ -181,19 +179,17 @@ func TestAdminAuditScope_Transfers_RD1711(t *testing.T) {
 			t.Errorf("transfer %d: value = %q, want %q", id, gotValues[id], v)
 		}
 	}
-	if stats.AdminUserTxsRevealed != 2 {
-		t.Errorf("AdminUserTxsRevealed = %d, want 2", stats.AdminUserTxsRevealed)
+	if stats.AdminUserTxsRevealed != 3 {
+		t.Errorf("AdminUserTxsRevealed = %d, want 3", stats.AdminUserTxsRevealed)
 	}
 }
 
 // An internal call is in scope only when its parent is, and when every
-// registered contract the call touches is administered. Under a parent that no
-// contract decided, no party of the call may be another organization's user.
-// Unknown parent: out.
+// registered contract the call touches is administered. Unknown parent: out.
 func TestAdminAuditScope_InternalCalls_RD1711(t *testing.T) {
 	scope := &stubAuditScope{
 		contracts: map[string]bool{auditOwnC: true, auditOtherC: false},
-		linked:    map[string]bool{auditEOA1: true, auditEOA3: false},
+		members:   map[string]bool{auditEOA1: true},
 	}
 	ownParent := Transaction{Hash: "0xaa", From: auditEOA2, To: strPtr(auditOwnC)}     // decided by the own contract
 	otherParent := Transaction{Hash: "0xbb", From: auditEOA1, To: strPtr(auditOtherC)} // another org's contract
@@ -205,10 +201,10 @@ func TestAdminAuditScope_InternalCalls_RD1711(t *testing.T) {
 		{ID: 4, TxHash: "0xaa", From: auditOtherC, To: strPtr(auditEOA2), Value: "4"},   // own parent, other org's call: out
 		{ID: 5, TxHash: "0xbb", From: auditEOA1, To: strPtr(auditEOA2), Value: "5"},     // other org's parent: out
 		{ID: 6, TxHash: "0xcc", From: auditEOA1, To: strPtr(auditEOA2), Value: "6"},     // unknown parent: out
-		{ID: 7, TxHash: "0xdd", From: auditEOA2, To: strPtr(auditEOA3), Value: "7"},     // member parent, pays another org's user: out
+		{ID: 7, TxHash: "0xdd", From: auditEOA2, To: strPtr(auditEOA3), Value: "7"},     // member parent, pays another org's user: in
 		{ID: 8, TxHash: "0xdd", From: auditEOA2, To: strPtr(auditEOA1), Value: "8"},     // member parent, pays a member: in
 		{ID: 9, TxHash: "0xaa", From: auditOwnC, To: strPtr(auditEOA3), Value: "9"},     // own contract pays anyone: its own ledger, in
-		{ID: 10, TxHash: "0xaa", From: auditUnregC, To: strPtr(auditEOA3), Value: "10"}, // own parent, but not the own contract paying another org's user: out
+		{ID: 10, TxHash: "0xaa", From: auditUnregC, To: strPtr(auditEOA3), Value: "10"}, // own parent, no registered contract: in
 	}
 	e := auditEngine(scope)
 	data := parentTxData(ownParent, otherParent, memberParent)
@@ -224,7 +220,7 @@ func TestAdminAuditScope_InternalCalls_RD1711(t *testing.T) {
 	for _, itx := range got {
 		gotValues[itx.ID] = string(itx.Value)
 	}
-	want := map[int64]string{1: "1", 2: "2", 3: "", 8: "8", 9: "9"}
+	want := map[int64]string{1: "1", 2: "2", 3: "", 7: "7", 8: "8", 9: "9", 10: "10"}
 	if len(gotValues) != len(want) {
 		t.Fatalf("rows = %v, want %v", gotValues, want)
 	}
@@ -233,8 +229,8 @@ func TestAdminAuditScope_InternalCalls_RD1711(t *testing.T) {
 			t.Errorf("call %d: value = %q, want %q", id, gotValues[id], v)
 		}
 	}
-	if stats.AdminUserTxsRevealed != 2 {
-		t.Errorf("AdminUserTxsRevealed = %d, want 2", stats.AdminUserTxsRevealed)
+	if stats.AdminUserTxsRevealed != 4 {
+		t.Errorf("AdminUserTxsRevealed = %d, want 4 (calls 1, 7, 8, 10)", stats.AdminUserTxsRevealed)
 	}
 	if data.batchTxs != 1 || data.perTx != 0 {
 		t.Errorf("parents looked up %d batched + %d single, want one batch", data.batchTxs, data.perTx)

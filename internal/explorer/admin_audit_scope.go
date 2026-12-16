@@ -24,19 +24,18 @@ type AdminAuditScopeResolver interface {
 
 // AdminAuditScope is the viewer's audit scope over a batch of addresses. Keys
 // are lowercase addresses; an address in neither map is neutral (an
-// unregistered contract or an unlinked EOA).
+// unregistered contract, an unlinked EOA, or another user's address).
 type AdminAuditScope struct {
 	// Contracts holds every registered contract among the addresses, mapped to
 	// whether the viewer administers it: org admin of its owning organization,
 	// or an admin claim through a group of that organization holding a grant on
 	// it.
 	Contracts map[string]bool
-	// Linked holds every address linked (not revoked) to a user, mapped to
-	// whether it belongs to the viewer's organizations: every user it is linked
-	// to is a member of an organization the viewer is an org admin of, and of no
-	// other organization. The default landing group and system groups do not
-	// count as memberships.
-	Linked map[string]bool
+	// Members holds the addresses linked (not revoked) to a member of an
+	// organization the viewer is an org admin of. A user of several
+	// organizations is a member of each; the default landing group and system
+	// groups are not memberships.
+	Members map[string]bool
 }
 
 // anchored reports whether any of addrs is a registered contract, and whether
@@ -56,10 +55,11 @@ func (s *AdminAuditScope) anchored(addrs ...string) (anchored, administered bool
 }
 
 // partiesInScope reports whether a row with no deciding contract belongs to
-// the viewer's organizations: no party is another organization's (a contract
-// the viewer does not administer, or an address of someone outside the
-// viewer's organizations), and at least one party is the viewer's
-// organizations' own (an administered contract or a member's address).
+// the viewer's organizations: at least one party is the viewer's own (a
+// member's address or an administered contract) and no party is a contract
+// of another organization. Other users' addresses are neutral: rejecting them
+// would reveal, by the missing row, that the counterparty is outside the
+// viewer's organizations.
 func (s *AdminAuditScope) partiesInScope(addrs ...string) bool {
 	own := false
 	for _, a := range addrs {
@@ -74,10 +74,7 @@ func (s *AdminAuditScope) partiesInScope(addrs ...string) bool {
 			own = true
 			continue
 		}
-		if member, ok := s.Linked[a]; ok {
-			if !member {
-				return false
-			}
+		if s.Members[a] {
 			own = true
 		}
 	}
@@ -89,14 +86,8 @@ func (s *AdminAuditScope) partiesInScope(addrs ...string) bool {
 // that contract decides; otherwise its parties do (partiesInScope). A
 // deployment whose created contract cannot be determined is out of scope.
 func (s *AdminAuditScope) coversTransaction(tx *Transaction) bool {
-	inScope, _ := s.transactionScope(tx)
-	return inScope
-}
-
-// transactionScope is coversTransaction plus whether a contract decided it.
-func (s *AdminAuditScope) transactionScope(tx *Transaction) (inScope, contractAnchored bool) {
 	if s == nil || tx == nil {
-		return false, false
+		return false
 	}
 	to := ""
 	if tx.HasRecipient() {
@@ -106,14 +97,14 @@ func (s *AdminAuditScope) transactionScope(tx *Transaction) (inScope, contractAn
 	if tx.IsContractCreation() {
 		created := createdContract(tx)
 		if created == "" {
-			return false, false
+			return false
 		}
 		anchors = append(anchors, created)
 	}
 	if anchored, administered := s.anchored(anchors...); anchored {
-		return administered, true
+		return administered
 	}
-	return s.partiesInScope(tx.From, to), false
+	return s.partiesInScope(tx.From, to)
 }
 
 // coversTransfer reports whether a token transfer belongs to an organization
@@ -130,17 +121,11 @@ func (s *AdminAuditScope) coversTransfer(t *TokenTransfer) bool {
 }
 
 // coversInternal reports whether an internal call belongs to an organization
-// the viewer administers: its parent transaction is in scope, every
-// registered contract the call touches is administered, and no party of the
-// call is another organization's address — unless a contract decided the
-// parent and the call itself moves value in or out of an administered
-// contract (that contract's own ledger). An unknown parent is out of scope.
+// the viewer administers: its parent transaction is in scope and every
+// registered contract the call touches is administered. An unknown parent is
+// out of scope.
 func (s *AdminAuditScope) coversInternal(t *InternalTransaction, parent *Transaction) bool {
-	if s == nil || t == nil {
-		return false
-	}
-	parentInScope, contractAnchored := s.transactionScope(parent)
-	if !parentInScope {
+	if s == nil || t == nil || !s.coversTransaction(parent) {
 		return false
 	}
 	to := ""
@@ -148,17 +133,7 @@ func (s *AdminAuditScope) coversInternal(t *InternalTransaction, parent *Transac
 		to = *t.To
 	}
 	anchored, administered := s.anchored(t.From, to)
-	if anchored && !administered {
-		return false
-	}
-	if !contractAnchored || !anchored {
-		for _, a := range []string{t.From, to} {
-			if member, ok := s.Linked[strings.ToLower(a)]; ok && !member {
-				return false
-			}
-		}
-	}
-	return true
+	return !anchored || administered
 }
 
 // createdContract is the contract a top-level deployment created: the
@@ -234,7 +209,7 @@ func (r *RedactionEngine) adminAuditScope(ctx context.Context, viewerDID string,
 	}
 	if cache.seen == nil {
 		cache.seen = map[string]bool{}
-		cache.scope = AdminAuditScope{Contracts: map[string]bool{}, Linked: map[string]bool{}}
+		cache.scope = AdminAuditScope{Contracts: map[string]bool{}, Members: map[string]bool{}}
 	}
 	addrs := set()
 	var missing []string
@@ -253,20 +228,22 @@ func (r *RedactionEngine) adminAuditScope(ctx context.Context, viewerDID string,
 		for a, v := range got.Contracts {
 			cache.scope.Contracts[strings.ToLower(a)] = v
 		}
-		for a, v := range got.Linked {
-			cache.scope.Linked[strings.ToLower(a)] = v
+		for a, v := range got.Members {
+			if v {
+				cache.scope.Members[strings.ToLower(a)] = true
+			}
 		}
 		for _, a := range missing {
 			cache.seen[a] = true
 		}
 	}
-	scope := AdminAuditScope{Contracts: make(map[string]bool, len(addrs)), Linked: make(map[string]bool, len(addrs))}
+	scope := AdminAuditScope{Contracts: make(map[string]bool, len(addrs)), Members: make(map[string]bool, len(addrs))}
 	for a := range addrs {
 		if v, ok := cache.scope.Contracts[a]; ok {
 			scope.Contracts[a] = v
 		}
-		if v, ok := cache.scope.Linked[a]; ok {
-			scope.Linked[a] = v
+		if cache.scope.Members[a] {
+			scope.Members[a] = true
 		}
 	}
 	return &scope
