@@ -1,4 +1,7 @@
-import { useEffect, useState, useMemo } from 'react';
+import { ContractShareButton, ContractSharePopover } from './ContractShareControl';
+import { AdminExtensionSurface, type ContractShareInfo, useAdminTabExtensions } from '@/admin/extensions';
+import { useEffect, useRef, useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { rbacApi } from '@/api/rbac';
 import type { Contract, ContractSyncCheckResponse, ContractSyncStatus } from '@/types/rbac';
 
@@ -23,13 +26,14 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ConfirmDialog, AlertDialog } from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
 import { Input } from '@/components/ui/input';
-import { FileCode2, Plus, Pencil, Trash2, Loader2, Copy, Check, RefreshCw, AlertTriangle, Shield, ArrowRight, X, Search, Eye } from 'lucide-react';
+import { FileCode2, Plus, Pencil, Trash2, Loader2, Copy, Check, RefreshCw, AlertTriangle, Shield, ArrowRight, X, Search, Eye, Share2 } from 'lucide-react';
 import {
   Tooltip,
   TooltipContent,
@@ -43,6 +47,61 @@ export default function ContractList() {
   const { selectedOrg } = useOrgContext();
   const { isReadonlyAdmin } = useAdmin();
   const orgId = selectedOrg?.id || '';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const sharedOnly = searchParams.get('shared') === '1';
+  function setSharedOnly(checked: boolean) {
+    const next = new URLSearchParams(searchParams);
+    if (checked) next.set('shared', '1');
+    else next.delete('shared');
+    setSearchParams(next);
+  }
+  const extensions = useAdminTabExtensions();
+  const contractExtensions = extensions.filter(({ config }) => config.placement === 'contracts');
+  const [sharing, setSharing] = useState<{
+    extensionId: string;
+    address: string;
+    name?: string;
+    anchor?: HTMLButtonElement;
+    received?: boolean;
+  }>();
+  const sharingExtension = contractExtensions.find(({ config }) => config.id === sharing?.extensionId);
+  const closeSharing = () => setSharing(undefined);
+  const [shareSummary, setShareSummary] = useState<{
+    orgId: string;
+    byExtension: Record<string, Record<string, ContractShareInfo> | null>;
+  }>();
+
+  useEffect(() => {
+    if (!orgId || sharing) return;
+    let active = true;
+    setShareSummary(undefined);
+    const loaders = extensions.filter(({ config, loadContractShares }) =>
+      config.placement === 'contracts' && loadContractShares);
+    Promise.all(loaders.map(async ({ config, loadContractShares }) => {
+      try {
+        return [config.id, await loadContractShares!(orgId)] as const;
+      } catch {
+        return [config.id, null] as const;
+      }
+    })).then((results) => {
+      if (active) setShareSummary({ orgId, byExtension: Object.fromEntries(results) });
+    });
+    return () => { active = false; };
+  }, [extensions, orgId, sharing]);
+
+  const sharedAddresses = useMemo(() => {
+    if (!sharedOnly || shareSummary?.orgId !== orgId) return undefined;
+    const summaries = Object.values(shareSummary.byExtension);
+    if (!summaries.length || summaries.some((summary) => summary === null)) return null;
+    const addresses = new Set<string>();
+    for (const summary of summaries) {
+      for (const [address, info] of Object.entries(summary || {})) {
+        if (info.status === 'shared') addresses.add(address);
+      }
+    }
+    return addresses;
+  }, [orgId, sharedOnly, shareSummary]);
+  const latestListRequest = useRef(0);
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
@@ -64,7 +123,18 @@ export default function ContractList() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Date filter state
+  const receivedContracts = contractExtensions.flatMap(({ config }) => {
+    const summary = shareSummary?.orgId === orgId ? shareSummary.byExtension[config.id] : undefined;
+    const query = debouncedSearch.trim().toLowerCase();
+    return Object.entries(summary || {}).flatMap(([address, info]) => {
+      if (info.status !== 'shared' || !info.received) return [];
+      const { name, issuers } = info.received;
+      if (query && ![name, address, ...issuers].some(value => value.toLowerCase().includes(query))) return [];
+      return [{ address, name, issuers, info: info.received.scope || info, extensionId: config.id }];
+    });
+  });
+
+  // Registration dates apply only to the organization's registry.
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
@@ -108,42 +178,63 @@ export default function ContractList() {
   // Clear selection when org changes
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [orgId]);
+    setSharing(undefined);
+  }, [orgId, sharedOnly]);
 
   // reason: intentional reload when the listed filter keys change.
   // loadContracts is a non-memoised helper that reads current state via closure;
   // adding it to deps would require useCallback and risk a refetch loop.
   useEffect(() => {
-    if (orgId) {
+    if (orgId && (!sharedOnly || sharedAddresses instanceof Set)) {
       loadContracts(0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId, debouncedSearch, dateFrom, dateTo]);
+  }, [orgId, debouncedSearch, dateFrom, dateTo, sharedOnly, sharedAddresses]);
 
   const loadContracts = async (newOffset: number = offset) => {
     if (!orgId) return;
+    const requestId = ++latestListRequest.current;
     try {
       setLoading(true);
       const params: { limit: number; offset: number; search?: string; created_after?: string; created_before?: string } = { limit: PAGE_SIZE, offset: newOffset };
       if (debouncedSearch) params.search = debouncedSearch;
       if (dateFrom) params.created_after = dateFrom + 'T00:00:00Z';
       if (dateTo) params.created_before = dateTo + 'T23:59:59Z';
-      const response = await rbacApi.contracts.list(orgId, params);
-      const page = response.data;
-      setContracts(page.data || []);
-      setTotal(page.total);
+      const list = (limit: number, offset: number) =>
+        rbacApi.contracts.list(orgId, { ...params, limit, offset }).then(({ data }) => data);
+      if (sharedOnly) {
+        const matches: Contract[] = [];
+        for (let pageOffset = 0; sharedAddresses?.size; ) {
+          const page = await list(100, pageOffset);
+          if (requestId !== latestListRequest.current) return;
+          const rows = page.data || [];
+          matches.push(...rows.filter((contract) => sharedAddresses.has(getContractAddress(contract).toLowerCase())));
+          pageOffset += rows.length;
+          if (!rows.length || pageOffset >= page.total || matches.length >= sharedAddresses.size) break;
+        }
+        setContracts(matches.slice(newOffset, newOffset + PAGE_SIZE));
+        setTotal(matches.length);
+      } else {
+        const page = await list(PAGE_SIZE, newOffset);
+        if (requestId !== latestListRequest.current) return;
+        setContracts(page.data || []);
+        setTotal(page.total);
+      }
       setOffset(newOffset);
       try {
         const summaryRes = await rbacApi.contracts.grantSummary(orgId);
-        setGrantSummary(summaryRes.data || {});
+        if (requestId === latestListRequest.current) setGrantSummary(summaryRes.data || {});
       } catch {
-        setGrantSummary({});
+        if (requestId === latestListRequest.current) setGrantSummary({});
       }
     } catch (error) {
       console.error('Failed to load contracts:', error);
-      setContracts([]);
+      if (requestId === latestListRequest.current) {
+        setContracts([]);
+        setTotal(0);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === latestListRequest.current) setLoading(false);
     }
   };
 
@@ -276,7 +367,7 @@ export default function ContractList() {
           />
         </div>
         <div className="flex items-center gap-1.5">
-          <span className="text-xs text-neutral-500">From</span>
+          <span className="text-xs text-neutral-500">{receivedContracts.length ? 'Registered from' : 'From'}</span>
           <Input
             type="date"
             value={dateFrom}
@@ -293,8 +384,14 @@ export default function ContractList() {
             className="w-[140px] text-xs"
           />
         </div>
-        {(searchQuery || dateFrom || dateTo) && (
-          <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(''); setDateFrom(''); setDateTo(''); }} className="text-neutral-500">
+        {contractExtensions.length > 0 && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-neutral-700">
+            <Checkbox checked={sharedOnly} onCheckedChange={checked => setSharedOnly(checked === true)} />
+            Shared only
+          </label>
+        )}
+        {(searchQuery || dateFrom || dateTo || sharedOnly) && (
+          <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(''); setDateFrom(''); setDateTo(''); if (sharedOnly) setSharedOnly(false); }} className="text-neutral-500">
             Clear
           </Button>
         )}
@@ -338,13 +435,17 @@ export default function ContractList() {
         <div className="flex items-center justify-center py-12">
           <Loader2 className="w-6 h-6 text-neutral-400 animate-spin" />
         </div>
-      ) : contracts.length === 0 ? (
+      ) : sharedOnly && sharedAddresses == null ? (
+        <p className="py-8 text-center text-sm text-neutral-500" role="status">
+          {sharedAddresses === undefined ? 'Loading sharing status…' : 'Sharing status is unavailable for this organization.'}
+        </p>
+      ) : contracts.length === 0 && receivedContracts.length > 0 ? null : contracts.length === 0 ? (
         <div className="text-center py-12">
           <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-neutral-100 flex items-center justify-center">
             <FileCode2 className="w-8 h-8 text-neutral-400" />
           </div>
-          <p className="text-neutral-500 mb-4">No contracts registered</p>
-          {!isReadonlyAdmin && (
+          <p className="text-neutral-500 mb-4">{sharedOnly ? 'No shared contracts match these filters.' : 'No contracts registered'}</p>
+          {!isReadonlyAdmin && !sharedOnly && (
             <Button
               variant="outline"
               onClick={() => setShowForm(true)}
@@ -480,6 +581,26 @@ export default function ContractList() {
                     >
                       <Shield className="w-4 h-4" />
                     </Button>
+                    {!isReadonlyAdmin && contractExtensions.map(({ config, status, loadContractShares }) => {
+                      const address = getContractAddress(contract).toLowerCase();
+                      const summary = shareSummary?.orgId === orgId ? shareSummary.byExtension[config.id] : undefined;
+                      const info = summary?.[address];
+                      const checking = status === 'loading' || (!!loadContractShares && summary === undefined);
+                      const manage = !!info || (!!loadContractShares && summary === null);
+                      const open = !sharing?.received && sharing?.address === address && sharing.extensionId === config.id;
+                      const toggle = (anchor: HTMLButtonElement) => open ? closeSharing() : setSharing({
+                        extensionId: config.id, address, name: contract.name || undefined, anchor: manage ? anchor : undefined,
+                      });
+                      if (info) return <ContractShareButton key={config.id} info={info} open={open} disabled={checking} onToggle={toggle} />;
+                      return (
+                        <Button key={config.id} size="sm" variant="outline" className="gap-1.5"
+                          disabled={checking} aria-haspopup="dialog" aria-expanded={open}
+                          aria-controls={open && manage ? 'contract-sharing-popover' : undefined}
+                          onClick={event => toggle(event.currentTarget)}>
+                          {manage && <Share2 className="h-3.5 w-3.5" aria-hidden="true" />}{manage ? 'Sharing' : config.label}
+                        </Button>
+                      );
+                    })}
                     {!isReadonlyAdmin && (
                       <>
                         <Button
@@ -510,6 +631,56 @@ export default function ContractList() {
       )}
 
       <Pagination total={total} limit={PAGE_SIZE} offset={offset} onPageChange={(newOffset) => loadContracts(newOffset)} />
+
+      {receivedContracts.length > 0 && (
+        <section aria-label="Shared with you" className="space-y-2">
+          <h3 className="text-sm font-semibold text-neutral-800">Shared with you</h3>
+          <Table>
+            <TableHeader><TableRow>
+              <TableHead>Contract</TableHead><TableHead>Address</TableHead><TableHead>Shared by</TableHead>
+              <TableHead className="text-right">Access</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {receivedContracts.map(({ address, name, issuers, info, extensionId }) => (
+                <TableRow key={extensionId + ':' + address}>
+                  <TableCell className="font-medium">{name}</TableCell>
+                  <TableCell><button type="button" className="break-all text-left font-mono text-xs"
+                    aria-label={'Copy address ' + address} onClick={() => copyToClipboard(address, address)}>
+                    {address}{copiedId === address && <Check className="ml-1 inline h-3 w-3 text-success" />}
+                  </button></TableCell>
+                  <TableCell>{issuers.join(', ')}</TableCell>
+                  <TableCell className="text-right">
+                    <ContractShareButton info={info} open={sharing?.address === address && sharing.extensionId === extensionId && sharing.received === true}
+                      onToggle={anchor => {
+                        if (sharing?.anchor === anchor) closeSharing();
+                        else setSharing({ extensionId, address, name, anchor, received: true });
+                      }} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </section>
+      )}
+
+      {sharingExtension && sharing?.anchor && (
+        <ContractSharePopover config={sharingExtension.config} openingAnchor={sharing.anchor} orgId={orgId}
+          address={sharing.address} name={sharing.name} closeSharing={closeSharing} />
+      )}
+
+      <Dialog open={!!sharingExtension && !sharing?.anchor} onOpenChange={(open) => { if (!open) closeSharing(); }}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{sharingExtension?.config.label}</DialogTitle>
+            <DialogDescription className="sr-only">Review and manage access for the selected contract.</DialogDescription>
+          </DialogHeader>
+          {sharingExtension && sharing && (
+            <AdminExtensionSurface key={sharingExtension.config.id + ':' + sharing.address}
+              config={sharingExtension.config} placement="contract-wizard" orgId={orgId}
+              contract={sharing.address} contractName={sharing.name} onRequestClose={closeSharing} />
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Create Contract Dialog */}
       <Dialog open={showForm} onOpenChange={setShowForm}>
