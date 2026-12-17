@@ -2471,6 +2471,14 @@ func (s *Server) getMyAdminStatus(c *gin.Context) {
 		return
 	}
 
+	// Banned users are refused exactly as the stock admin surface refuses
+	// them: a still-valid access token must not keep an admin answer working
+	// after a ban.
+	if user.Banned {
+		c.JSON(http.StatusForbidden, gin.H{"error": "user is banned"})
+		return
+	}
+
 	isOrgAdmin, orgIDs, err := s.db.IsOrgAdmin(c.Request.Context(), user.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check admin status"})
