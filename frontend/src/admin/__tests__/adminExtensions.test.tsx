@@ -1,8 +1,10 @@
+import { AdminExtensionSurface } from '@/admin/AdminExtensionSurface';
 // Focused checks for the optional admin tab/route registration seam:
 // absent, installed, unavailable, direct-link (authorized) and unauthorized.
 // Fixture data only — synthetic org, node and token values.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
+import { evaluateExtensionScript } from '@/test/adminExtensionScript';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -12,12 +14,9 @@ import { RequireAuth } from '@/components/auth/RequireAuth';
 import { RequireAdmin } from '@/components/auth/RequireAdmin';
 import AdminApp from '@/App';
 import {
-  AdminExtensionSurface,
   extensionForPath,
   readAdminTabExtensionConfigs,
-  registerAdminTabExtension,
   __resetAdminTabExtensionsForTests,
-  __setExtensionLoaderForTests,
 } from '../extensions';
 
 const ORG_ID = '11111111-2222-4333-8444-555555555555';
@@ -26,7 +25,7 @@ const FIXTURE_ID = 'fixture-tab';
 const FIXTURE_CONFIG = {
   id: FIXTURE_ID,
   label: 'Fixture Tab',
-  routePath: '/admin/asrn-nodes',
+  routePath: '/admin/reports-daily',
   scriptUrl: '/extensions/fixture.js',
 };
 
@@ -65,7 +64,7 @@ function TestGoto() {
   return (
     <div>
       <button data-testid="goto-rbac" onClick={() => navigate('/admin/rbac')} />
-      <button data-testid="goto-asrn" onClick={() => navigate('/admin/asrn-nodes')} />
+      <button data-testid="goto-reports" onClick={() => navigate('/admin/reports-daily')} />
     </div>
   );
 }
@@ -91,7 +90,7 @@ function renderAdminAt(path: string) {
             <Route index element={<div data-testid="stock-landing">stock landing</div>} />
             <Route path="rbac" element={<div data-testid="stock-rbac">stock rbac</div>} />
             <Route
-              path="asrn-nodes"
+              path="reports-daily"
               element={<AdminExtensionSurface config={FIXTURE_CONFIG} />}
             />
           </Route>
@@ -119,10 +118,38 @@ describe('optional admin tab/route registration seam', () => {
     expect(readAdminTabExtensionConfigs()).toEqual([]);
     renderAdminAt('/admin');
     await screen.findByTestId('nav-rbac');
+    expect(window.registerAdminTabExtension).toBeUndefined();
     expect(screen.getByTestId('nav-diagnostics')).toBeInTheDocument();
     expect(screen.queryByTestId('nav-extension-fixture-tab')).not.toBeInTheDocument();
     expect(screen.queryByTestId('admin-extension-surface-fixture-tab')).not.toBeInTheDocument();
     expect(extensionScriptsInjected()).toBe(0);
+  });
+
+  it('reads the stock image runtime strings and ignores malformed JSON', () => {
+    const config = { ...FIXTURE_CONFIG, scriptUrl: '/plugins/reports.js' };
+    vi.stubGlobal('__runtimeConfig', {
+      VITE_ADMIN_EXTENSION_ASSET_PREFIX: '/plugins/',
+      VITE_ADMIN_EXTENSIONS: JSON.stringify([config]),
+    });
+    expect(readAdminTabExtensionConfigs()).toEqual([config]);
+    vi.stubGlobal('__runtimeConfig', { VITE_ADMIN_EXTENSIONS: '{' });
+    expect(readAdminTabExtensionConfigs()).toEqual([]);
+  });
+
+  it('accepts a registration only from the script loaded for that id', async () => {
+    const other = { id: 'other', label: 'Other', routePath: '/admin/other', scriptUrl: '/extensions/other.js' };
+    vi.stubGlobal('__runtimeConfig', { adminExtensions: [other, FIXTURE_CONFIG] });
+    renderAdminAt(FIXTURE_CONFIG.routePath);
+    expect(await screen.findByTestId('nav-extension-fixture-tab')).toBeInTheDocument();
+    const ignored = { id: FIXTURE_ID, render: vi.fn() };
+    await evaluateExtensionScript(other.scriptUrl, () => window.registerAdminTabExtension!(ignored));
+    window.registerAdminTabExtension!(ignored);
+    await evaluateExtensionScript(FIXTURE_CONFIG.scriptUrl, () => window.registerAdminTabExtension!({
+      id: FIXTURE_ID,
+      render: container => { container.textContent = 'Configured script registered'; },
+    }));
+    expect(await screen.findByText('Configured script registered')).toBeInTheDocument();
+    expect(ignored.render).not.toHaveBeenCalled();
   });
 
   it('strict config: malformed, non-admin, absolute-URL and duplicate entries are ignored', () => {
@@ -141,16 +168,16 @@ describe('optional admin tab/route registration seam', () => {
     expect(configs.map((item) => item.id)).toEqual(['ok-1', 'ok-2']);
   });
 
-  it('installed: an eligible admin sees the registered tab and its mounted surface, with no script injected when the bundle is already registered', async () => {
+  it('installed: an eligible admin sees the registered tab and its mounted surface, after its bundle registers during evaluation', async () => {
     vi.stubGlobal('__runtimeConfig', { adminExtensions: [FIXTURE_CONFIG] });
-    registerAdminTabExtension({
+    const register = () => window.registerAdminTabExtension!({
       id: FIXTURE_ID,
       render: (container) => {
         container.innerHTML = `<div data-testid="fixture-extension-content">fixture surface for ${NODE_ID}</div>`;
       },
     });
-    __setExtensionLoaderForTests(async () => 'available');
-    renderAdminAt('/admin/asrn-nodes');
+    renderAdminAt('/admin/reports-daily');
+    await evaluateExtensionScript(FIXTURE_CONFIG.scriptUrl, register);
     expect(await screen.findByTestId('nav-extension-fixture-tab')).toBeInTheDocument();
     expect(await screen.findByTestId('fixture-extension-content')).toHaveTextContent(NODE_ID);
     expect(screen.getByTestId('admin-extension-surface-fixture-tab')).toBeInTheDocument();
@@ -159,8 +186,8 @@ describe('optional admin tab/route registration seam', () => {
 
   it('unavailable: a temporary outage keeps the installed tab visible with an explicit unavailable state', async () => {
     vi.stubGlobal('__runtimeConfig', { adminExtensions: [FIXTURE_CONFIG] });
-    __setExtensionLoaderForTests(async () => 'unavailable');
-    renderAdminAt('/admin/asrn-nodes');
+    renderAdminAt('/admin/reports-daily');
+    await evaluateExtensionScript(FIXTURE_CONFIG.scriptUrl);
     expect(await screen.findByTestId('nav-extension-fixture-tab')).toBeInTheDocument();
     expect(await screen.findByTestId('admin-extension-unavailable-fixture-tab')).toBeInTheDocument();
     expect(screen.queryByTestId('admin-extension-surface-fixture-tab')).not.toBeInTheDocument();
@@ -169,14 +196,14 @@ describe('optional admin tab/route registration seam', () => {
 
   it('direct link, authorized: a bookmarked extension route renders the surface inside the stock admin gate', async () => {
     vi.stubGlobal('__runtimeConfig', { adminExtensions: [FIXTURE_CONFIG] });
-    registerAdminTabExtension({
+    const register = () => window.registerAdminTabExtension!({
       id: FIXTURE_ID,
       render: (container) => {
         container.innerHTML = '<div data-testid="fixture-extension-content">fixture surface</div>';
       },
     });
-    __setExtensionLoaderForTests(async () => 'available');
-    renderAdminAt('/admin/asrn-nodes');
+    renderAdminAt('/admin/reports-daily');
+    await evaluateExtensionScript(FIXTURE_CONFIG.scriptUrl, register);
     await screen.findByTestId('admin-app');
     expect(await screen.findByTestId('fixture-extension-content')).toBeInTheDocument();
     expect(screen.queryByTestId('admin-denied-back-btn')).not.toBeInTheDocument();
@@ -184,16 +211,10 @@ describe('optional admin tab/route registration seam', () => {
 
   it('direct link, unauthorized: the stock gate refuses before any extension surface or script exists', async () => {
     vi.stubGlobal('__runtimeConfig', { adminExtensions: [FIXTURE_CONFIG] });
-    registerAdminTabExtension({
-      id: FIXTURE_ID,
-      render: (container) => {
-        container.innerHTML = '<div data-testid="fixture-extension-content">must not render</div>';
-      },
-    });
-    __setExtensionLoaderForTests(async () => 'available');
     mockAdminStatus(false);
-    renderAdminAt('/admin/asrn-nodes');
+    renderAdminAt('/admin/reports-daily');
     expect(await screen.findByTestId('admin-denied-back-btn')).toBeInTheDocument();
+    expect(window.registerAdminTabExtension).toBeUndefined();
     expect(screen.queryByTestId('fixture-extension-content')).not.toBeInTheDocument();
     expect(screen.queryByTestId('nav-extension-fixture-tab')).not.toBeInTheDocument();
     expect(extensionScriptsInjected()).toBe(0);
@@ -219,7 +240,7 @@ describe('route and bundle isolation (review fixes)', () => {
         { id: 'conflict-eq', label: 'Equal', routePath: '/admin/logs', scriptUrl: '/extensions/a.js' },
         { id: 'conflict-child', label: 'Child', routePath: '/admin/rbac/organizations', scriptUrl: '/extensions/b.js' },
         { id: 'conflict-parent', label: 'Parent', routePath: '/admin/rbac', scriptUrl: '/extensions/c.js' },
-        { id: 'clean', label: 'Clean', routePath: '/admin/asrn-nodes', scriptUrl: '/extensions/d.js' },
+        { id: 'clean', label: 'Clean', routePath: '/admin/reports-daily', scriptUrl: '/extensions/d.js' },
       ],
     });
     const configs = readAdminTabExtensionConfigs();
@@ -256,14 +277,14 @@ describe('route and bundle isolation (review fixes)', () => {
     expect(configs[0].scriptUrl).toBe('/extensions/with-query.js?v=1');
   });
 
-  it('active-tab matching is exact or segment-boundary: /admin/asrn never claims /admin/asrn-nodes', () => {
+  it('active-tab matching is exact or segment-boundary: /admin/reports never claims /admin/reports-daily', () => {
     const extensions = [
-      { config: { id: 'short', label: 'Short', routePath: '/admin/asrn', scriptUrl: '/extensions/s.js' }, status: 'available' as const, render: () => undefined },
+      { config: { id: 'short', label: 'Short', routePath: '/admin/reports', scriptUrl: '/extensions/s.js' }, status: 'available' as const, render: () => undefined },
     ];
-    expect(extensionForPath(extensions, '/admin/asrn')?.config.id).toBe('short');
-    expect(extensionForPath(extensions, '/admin/asrn/sub')?.config.id).toBe('short');
-    expect(extensionForPath(extensions, '/admin/asrn-nodes')).toBeUndefined();
-    expect(extensionForPath([], '/admin/asrn')).toBeUndefined();
+    expect(extensionForPath(extensions, '/admin/reports')?.config.id).toBe('short');
+    expect(extensionForPath(extensions, '/admin/reports/sub')?.config.id).toBe('short');
+    expect(extensionForPath(extensions, '/admin/reports-daily')).toBeUndefined();
+    expect(extensionForPath([], '/admin/reports')).toBeUndefined();
   });
 
   it('the fixture extension unmounts on tab switch and logout, and remounts cleanly on re-entry', async () => {
@@ -271,7 +292,7 @@ describe('route and bundle isolation (review fixes)', () => {
       adminExtensions: [FIXTURE_CONFIG],
     });
     const calls: string[] = [];
-    registerAdminTabExtension({
+    const register = () => window.registerAdminTabExtension!({
       id: FIXTURE_ID,
       render: (container) => {
         calls.push('render');
@@ -280,18 +301,16 @@ describe('route and bundle isolation (review fixes)', () => {
       },
       unmount: () => calls.push('unmount'),
     });
-    __setExtensionLoaderForTests(async () => 'available');
-    const root = renderAdminAt('/admin/asrn-nodes');
+    const root = renderAdminAt('/admin/reports-daily');
+    await evaluateExtensionScript(FIXTURE_CONFIG.scriptUrl, register);
     await screen.findByTestId('fixture-extension-content');
-    console.log('[phase] initial mount ok', JSON.stringify(calls));
-    console.log('[phase] testids:', Array.from(document.querySelectorAll('[data-testid]')).map((el) => el.getAttribute('data-testid')).join(','));
     // Tab switch: stock navigation wins, the extension is torn down.
     await userEvent.click(screen.getByTestId('goto-rbac'));
     await screen.findByTestId('stock-rbac');
     expect(calls.filter((c) => c === 'dispose')).toHaveLength(1);
     expect(calls.filter((c) => c === 'unmount')).toHaveLength(1);
     // Re-entry mounts cleanly again.
-    await userEvent.click(screen.getByTestId('goto-asrn'));
+    await userEvent.click(screen.getByTestId('goto-reports'));
     expect(await screen.findByTestId('fixture-extension-content')).toBeInTheDocument();
     expect(calls.filter((c) => c === 'render')).toHaveLength(2);
     // Logout teardown: the console unmounting on logout disposes the

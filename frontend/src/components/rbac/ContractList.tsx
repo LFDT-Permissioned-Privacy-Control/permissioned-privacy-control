@@ -1,5 +1,6 @@
+import { AdminExtensionSurface } from '@/admin/AdminExtensionSurface';
 import { ContractShareButton, ContractSharePopover } from './ContractShareControl';
-import { AdminExtensionSurface, type ContractShareInfo, useAdminTabExtensions } from '@/admin/extensions';
+import { type ContractShareInfo, useAdminTabExtensions } from '@/admin/extensions';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { rbacApi } from '@/api/rbac';

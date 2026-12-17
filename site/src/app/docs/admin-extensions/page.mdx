@@ -1,0 +1,45 @@
+export const metadata = {
+  title: "Admin Console Extensions",
+  description: "Configure and serve a trusted operator extension in the admin console.",
+};
+
+# Admin console extensions
+
+An operator can add a tab to the admin console by serving a JavaScript bundle alongside the frontend and declaring its route. **The bundle runs in the console with the signed-in administrator's session and permissions.** Only deploy code you trust with that access. Each backend endpoint used by an extension must enforce its own authorization.
+
+## Configure the frontend
+
+For the stock frontend image built with extension support, add the following settings to the `proxy-frontend` service in your production Compose deployment (`docker-compose.prod.yml`) and recreate that service. Put the bundle on the host at `./extensions/reports.js`.
+
+```yaml
+services:
+  proxy-frontend:
+    environment:
+      VITE_ADMIN_EXTENSIONS: '[{"id":"reports","label":"Reports","routePath":"/admin/reports","scriptUrl":"/extensions/reports.js"}]'
+    volumes:
+      - ./extensions:/usr/share/nginx/html/extensions:ro
+```
+
+The image writes environment values to `/config.js` at startup. Supply the extension list as a **single-line JSON array**. These settings are public to browsers. Keep credentials out of them.
+
+The default asset prefix is `/extensions/`. To serve bundles under another directory, set `VITE_ADMIN_EXTENSION_ASSET_PREFIX` to a path such as `/plugins/`, mount the files at `/usr/share/nginx/html/plugins`, and update each `scriptUrl`. The URL must share the console's origin and fall under that prefix. Deployments that generate their own `window.__runtimeConfig` can set `adminExtensions` as an array and `adminExtensionAssetPrefix` as a string directly.
+
+Use up to four extensions. Give each a distinct ID of 1–40 lowercase letters, digits, or hyphens, a label of 1–40 characters, and a distinct route under `/admin/`. Stock admin routes and their subroutes are reserved.
+
+## Register the bundle
+
+Save this example as `reports.js`. The console loads it as a classic script. Call the registration function synchronously during evaluation, using the same ID as the configuration.
+
+```js
+window.registerAdminTabExtension({
+  id: "reports",
+  render(container) {
+    const heading = document.createElement("h2");
+    heading.textContent = "Operator reports";
+    container.appendChild(heading);
+    return () => heading.remove();
+  },
+});
+```
+
+Sign in as an administrator and open **Reports** at `/admin/reports`. The console calls `render` when the tab opens and runs the returned cleanup function when the operator leaves it. If the tab shows as unavailable, check that its script URL serves the expected JavaScript and that it registers the configured ID before evaluation finishes. To disable the extension, remove its configuration entry and recreate the frontend service.

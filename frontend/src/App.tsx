@@ -64,8 +64,8 @@ function App() {
   const getActiveTab = (): Tab => {
     // Registered admin tab extensions claim their configured route first;
     // with none registered this loop never matches (stock behavior only).
-    // Exact or segment-boundary match only: /admin/asrn must never claim
-    // /admin/asrn-nodes.
+    // Exact or segment-boundary match only: /admin/reports must never claim
+    // /admin/reports-daily.
     const extension = extensionForPath(extensions, location.pathname);
     if (extension) return extension.config.placement === 'contracts' ? 'rbac' : `ext:${extension.config.id}`;
     if (location.pathname.includes('/account')) return 'none';

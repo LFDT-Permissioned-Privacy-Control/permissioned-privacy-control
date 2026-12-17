@@ -1,7 +1,7 @@
 // Generic optional admin tab/route registration for the OPS admin console.
 //
 // Registered extensions come ONLY from trusted deploy-time configuration:
-// `window.__runtimeConfig.adminExtensions`, written by the deployment's own
+// `window.__runtimeConfig` (VITE_ADMIN_EXTENSIONS or typed adminExtensions), written by the
 // container entrypoint next to the served SPA (the same trusted channel as
 // the rest of the runtime config). The console never accepts registrations
 // from network responses, query parameters, or browser storage. With no
@@ -28,14 +28,14 @@
 // extension. Which extensions exist, what they are called, and where their
 // bundles live is deployment configuration.
 
-import { useEffect, useReducer, useRef } from 'react';
+import { useSyncExternalStore } from 'react';
 
 export interface AdminTabExtensionConfig {
   /** Stable machine id, [a-z0-9-]{1,40}; joins config to registration. */
   id: string;
   /** Tab label shown in the console navigation. */
   label: string;
-  /** Absolute admin route path claimed by the extension, e.g. /admin/asrn-nodes. */
+  /** Absolute admin route path claimed by the extension, e.g. /admin/reports-daily. */
   routePath: string;
   /** Same-origin URL of the separately built extension bundle. */
   scriptUrl: string;
@@ -93,14 +93,23 @@ const listeners = new Set<() => void>();
 let extensionState: AdminTabExtension[] = [];
 let started = false;
 
-/** Loader override for focused tests; production code never sets it. */
-let loaderOverride: ((config: AdminTabExtensionConfig) => Promise<AdminTabExtensionStatus>) | null = null;
+declare global {
+  interface Window {
+    registerAdminTabExtension?: (registration: Registration) => void;
+  }
+}
 
-/** Test-only seam: replace the script loader with a stubbed resolver. */
-export function __setExtensionLoaderForTests(
-  loader: ((config: AdminTabExtensionConfig) => Promise<AdminTabExtensionStatus>) | null,
-): void {
-  loaderOverride = loader;
+const loadingScripts = new WeakMap<HTMLScriptElement, AdminTabExtensionConfig>();
+
+interface ExtensionSettings {
+  adminExtensions?: unknown;
+  adminExtensionAssetPrefix?: unknown;
+  VITE_ADMIN_EXTENSIONS?: string;
+  VITE_ADMIN_EXTENSION_ASSET_PREFIX?: string;
+}
+
+function settings(): ExtensionSettings {
+  return (window as Window & { __runtimeConfig?: ExtensionSettings }).__runtimeConfig ?? {};
 }
 
 /** Test-only seam: reset all module state between focused tests. */
@@ -109,7 +118,7 @@ export function __resetAdminTabExtensionsForTests(): void {
   extensionState = [];
   registrations.clear();
   listeners.clear();
-  loaderOverride = null;
+  delete window.registerAdminTabExtension;
 }
 
 /** True when two /admin-relative paths overlap by whole segments. */
@@ -119,8 +128,8 @@ function segmentsOverlap(a: string, b: string): boolean {
 
 /** The deploy-owned static asset prefix extension bundles must live under. */
 function assetPrefix(): string {
-  const runtime = (window as unknown as { __runtimeConfig?: { adminExtensionAssetPrefix?: unknown } }).__runtimeConfig;
-  const raw = runtime?.adminExtensionAssetPrefix;
+  const runtime = settings();
+  const raw = runtime.adminExtensionAssetPrefix ?? runtime.VITE_ADMIN_EXTENSION_ASSET_PREFIX;
   if (typeof raw !== 'string' || !raw.startsWith('/') || raw.length < 2 || raw.endsWith('/') === false || raw.includes('..')) {
     return DEFAULT_ASSET_PREFIX;
   }
@@ -148,8 +157,15 @@ function validScriptUrl(scriptUrl: string): boolean {
  * other; anything else is ignored so ordinary stock navigation always wins.
  */
 export function readAdminTabExtensionConfigs(): AdminTabExtensionConfig[] {
-  const runtime = (window as unknown as { __runtimeConfig?: { adminExtensions?: unknown } }).__runtimeConfig;
-  const raw = runtime?.adminExtensions;
+  const runtime = settings();
+  let raw = runtime.adminExtensions;
+  if (raw === undefined && typeof runtime.VITE_ADMIN_EXTENSIONS === 'string') {
+    try {
+      raw = JSON.parse(runtime.VITE_ADMIN_EXTENSIONS);
+    } catch {
+      return [];
+    }
+  }
   if (!Array.isArray(raw)) return [];
   const configs: AdminTabExtensionConfig[] = [];
   for (const item of raw) {
@@ -186,7 +202,7 @@ export function readAdminTabExtensionConfigs(): AdminTabExtensionConfig[] {
 /**
  * Exact or segment-boundary match: the active extension is the one whose
  * route path equals the pathname or is a whole-segment prefix of it. A route
- * like /admin/asrn never claims /admin/asrn-nodes.
+ * like /admin/reports never claims /admin/reports-daily.
  */
 export function extensionForPath(
   extensions: ReadonlyArray<AdminTabExtension>,
@@ -203,49 +219,29 @@ export function extensionForPath(
  * must call this synchronously while its script evaluates. Exposed on window
  * below so a bundle that knows nothing of this module can reach it.
  */
-export function registerAdminTabExtension(registration: Registration): void {
-  if (
-    registration &&
-    typeof registration.id === 'string' &&
-    registrations.has(registration.id) === false &&
-    typeof registration.render === 'function'
-  ) {
-    registrations.set(registration.id, registration);
-    // A late registration upgrades an already-listed extension.
-    extensionState = extensionState.map((item) =>
-      item.config.id === registration.id && item.status === 'unavailable'
-        ? {
-            ...item, status: 'available',
-            loadContractShares: typeof registration.loadContractShares === 'function' ? registration.loadContractShares : undefined,
-            render: (container: HTMLElement) => registration.render(container) ?? undefined,
-          }
-        : item,
-    );
-    notify();
-  }
+function registerAdminTabExtension(registration: Registration): void {
+  const script = document.currentScript;
+  if (!(script instanceof HTMLScriptElement)) return;
+  const config = loadingScripts.get(script);
+  if (!config || registration?.id !== config.id || registrations.has(config.id)) return;
+  if (script.src !== new URL(config.scriptUrl, window.location.origin).href) return;
+  if (typeof registration.render === 'function') registrations.set(config.id, registration);
 }
-
-// The registration entry point is intentionally global: separately built
-// extension bundles must not import console internals.
-(window as unknown as { registerAdminTabExtension?: (registration: Registration) => void })
-  .registerAdminTabExtension = registerAdminTabExtension;
 
 function notify(): void {
   listeners.forEach((listener) => listener());
 }
 
 function loadExtension(config: AdminTabExtensionConfig): Promise<AdminTabExtensionStatus> {
-  if (loaderOverride) return loaderOverride(config);
-  // A bundle that registered itself before its route was visited needs no
-  // script injection at all.
-  if (registrations.has(config.id)) return Promise.resolve('available');
   return new Promise((resolve) => {
     const script = document.createElement('script');
-    script.src = config.scriptUrl;
+    script.src = new URL(config.scriptUrl, window.location.origin).href;
+    loadingScripts.set(script, config);
     script.async = true;
     const timer = setTimeout(() => finish('unavailable'), LOAD_TIMEOUT_MS);
     const finish = (status: AdminTabExtensionStatus) => {
       clearTimeout(timer);
+      loadingScripts.delete(script);
       script.remove();
       resolve(status);
     };
@@ -263,6 +259,7 @@ function startOnce(): void {
   started = true;
   const configs = readAdminTabExtensionConfigs();
   if (configs.length === 0) return;
+  window.registerAdminTabExtension = registerAdminTabExtension;
   extensionState = configs.map((config) => ({ config, status: 'loading', render: () => undefined }));
   configs.forEach((config) => {
     loadExtension(config).then((status) => {
@@ -272,6 +269,7 @@ function startOnce(): void {
           ? {
               ...item,
               status,
+              unmount: status === 'available' ? registration?.unmount : undefined,
               loadContractShares: status === 'available' && typeof registration?.loadContractShares === 'function'
                 ? registration.loadContractShares : undefined,
               render:
@@ -287,102 +285,16 @@ function startOnce(): void {
   notify();
 }
 
-/**
- * Subscribes the component to the registered extension list. Call once per
- * admin shell render; the returned array is shared module state.
- */
-export function useAdminTabExtensions(): AdminTabExtension[] {
-  const [, force] = useReducer((count: number) => count + 1, 0);
-  useEffect(() => {
-    listeners.add(force);
-    startOnce();
-    return () => {
-      listeners.delete(force);
-    };
-  }, [force]);
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  startOnce();
+  return () => { listeners.delete(listener); };
+}
+
+function getSnapshot(): AdminTabExtension[] {
   return extensionState;
 }
 
-/**
- * Generic surface for one registered extension. Mounts the extension's
- * rendered content when available (calling the optional render disposer and
- * the registration's unmount hook when the operator navigates away, logs
- * out, or the surface otherwise unmounts) and shows an explicit unavailable
- * panel while the extension is loading or unreachable. The tab itself stays
- * visible in both cases; re-entering the route mounts cleanly again.
- */
-export function AdminExtensionSurface({ config, placement, orgId, contract, contractName, onRequestClose }: {
-  config: AdminTabExtensionConfig;
-  placement?: 'contract-wizard' | 'contract-manage';
-  orgId?: string;
-  contract?: string;
-  contractName?: string;
-  onRequestClose?: () => void;
-}) {
-  const extensions = useAdminTabExtensions();
-  const extension = extensions.find((item) => item.config.id === config.id);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const disposeRef = useRef<(() => void) | null>(null);
-  const mountedRef = useRef(false);
-  const closeRef = useRef(onRequestClose);
-  closeRef.current = onRequestClose;
-  const latest = useRef({
-    render: extension?.render,
-    unmount: extension?.unmount ?? registrations.get(config.id)?.unmount,
-  });
-  latest.current = {
-    render: extension?.render,
-    unmount: extension?.unmount ?? registrations.get(config.id)?.unmount,
-  };
-
-  useEffect(() => {
-    const container = containerRef.current;
-    const close = () => closeRef.current?.();
-    container?.addEventListener('admin-extension-close', close);
-    // Mount exactly once per entered route, into the stable container.
-    if (extension?.status === 'available' && containerRef.current && !mountedRef.current) {
-      const dispose = latest.current.render?.(containerRef.current);
-      disposeRef.current = typeof dispose === 'function' ? dispose : null;
-      mountedRef.current = true;
-    }
-    return () => {
-      container?.removeEventListener('admin-extension-close', close);
-      // Only a surface that was actually mounted is torn down: status
-      // transitions while loading must not fire the extension unmount hook.
-      if (mountedRef.current) {
-        if (disposeRef.current !== null) {
-          disposeRef.current();
-          disposeRef.current = null;
-        }
-        latest.current.unmount?.();
-        mountedRef.current = false;
-      }
-    };
-  }, [extension?.status]);
-
-  if (extension?.status === 'available') {
-    return (
-      <div data-testid={`admin-extension-surface-${config.id}`}
-        data-extension-placement={placement} data-extension-org={orgId} data-extension-contract={contract}
-        data-extension-contract-name={contractName}>
-        <div ref={containerRef} data-extension-id={config.id} />
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className="rounded-xl border border-neutral-200 bg-white p-8 text-center"
-      data-testid={`admin-extension-unavailable-${config.id}`}
-    >
-      <h2 className="text-lg font-semibold text-neutral-900 mb-2">
-        {config.label} is unavailable
-      </h2>
-      <p className="text-sm text-neutral-500">
-        {extension?.status === 'loading'
-          ? 'Connecting to the extension surface…'
-          : 'The extension surface could not be loaded. The tab stays available; try again later.'}
-      </p>
-    </div>
-  );
+export function useAdminTabExtensions(): AdminTabExtension[] {
+  return useSyncExternalStore(subscribe, getSnapshot);
 }

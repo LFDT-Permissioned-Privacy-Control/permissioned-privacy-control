@@ -1,6 +1,8 @@
+import { ContractSharingRedirect } from './components/rbac/ContractSharingRedirect';
+import { AdminExtensionSurface } from '@/admin/AdminExtensionSurface';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { RainbowKitProvider, lightTheme } from '@rainbow-me/rainbowkit';
@@ -32,18 +34,9 @@ import SanctionsList from './components/compliance/SanctionsList';
 import ComplianceLogList from './components/compliance/ComplianceLogList';
 import AddressThresholdList from './components/compliance/AddressThresholdList';
 import { RequireAuth } from './components/auth/RequireAuth';
-import { AdminExtensionSurface, readAdminTabExtensionConfigs } from './admin/extensions';
+import { readAdminTabExtensionConfigs } from './admin/extensions';
 import { RequireAdmin } from './components/auth/RequireAdmin';
 import './index.css';
-
-function ContractSharingRedirect() {
-  const { search } = useLocation();
-  const params = new URLSearchParams(search);
-  params.delete('contract');
-  params.delete('flow');
-  params.set('shared', '1');
-  return <Navigate replace to={'/admin/rbac/contracts?' + params} />;
-}
 
 const queryClient = new QueryClient();
 

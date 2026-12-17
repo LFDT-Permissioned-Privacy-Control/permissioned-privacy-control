@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
-  registerAdminTabExtension,
   __resetAdminTabExtensionsForTests,
 } from '@/admin/extensions';
 import { http, HttpResponse, delay } from 'msw';
 import { server } from '@/test/mocks/server';
 import { renderWithRBACContext } from './test-utils';
+import { evaluateExtensionScript } from '@/test/adminExtensionScript';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
   mockContracts,
@@ -57,7 +57,7 @@ describe('ContractList', () => {
       scriptUrl: '/extensions/sharing-test.js', placement: 'contracts',
     }] });
     const loadContractShares = vi.fn().mockResolvedValue({ [address]: { status: 'shared', recipients: 1, wallets: 1, schemas: [{ name: 'ERC-20 balances', wallets: 1 }] } });
-    registerAdminTabExtension({
+    const register = () => window.registerAdminTabExtension!({
       id: 'sharing-test',
       loadContractShares,
       render: (container) => {
@@ -69,6 +69,7 @@ describe('ContractList', () => {
 
     try {
       renderWithRBACContext(<ContractList />, { initialRoute: '/admin/rbac/contracts' });
+      await evaluateExtensionScript('/extensions/sharing-test.js', register);
       const manage = await screen.findByRole('button', { name: /^sharing/i });
       expect(manage).toHaveAccessibleName(/Sharing active.*1 org.*ERC-20 balances.*1 wallet/);
       await user.click(screen.getByRole('button', { name: 'Share contract' }));
@@ -99,7 +100,7 @@ describe('ContractList', () => {
       id: 'received-test', label: 'Share contract', routePath: '/admin/sharing',
       scriptUrl: '/extensions/received-test.js', placement: 'contracts',
     }] });
-    registerAdminTabExtension({
+    const register = () => window.registerAdminTabExtension!({
       id: 'received-test',
       loadContractShares: async () => ({ [address]: {
         status: 'shared', recipients: 1, wallets: 3, received: { name: 'CompanyToken', issuers: ['Tenant A'],
@@ -109,6 +110,7 @@ describe('ContractList', () => {
     });
     try {
       renderWithRBACContext(<ContractList />, { initialRoute: '/admin/rbac/contracts' });
+      await evaluateExtensionScript('/extensions/received-test.js', register);
       const received = await screen.findByRole('region', { name: 'Shared with you' });
       expect(within(received).getByText('Tenant A')).toBeInTheDocument();
       expect(within(received).queryByTitle('Edit contract')).not.toBeInTheDocument();

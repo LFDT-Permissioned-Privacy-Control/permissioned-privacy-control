@@ -1,8 +1,9 @@
+import { AdminExtensionSurface } from '@/admin/AdminExtensionSurface';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { X } from 'lucide-react';
-import { AdminExtensionSurface, useAdminTabExtensions, type AdminTabExtensionConfig, type ContractShareInfo } from '@/admin/extensions';
+import { useAdminTabExtensions, type AdminTabExtensionConfig, type ContractShareInfo } from '@/admin/extensions';
 import { Button } from '@/components/ui/button';
 
 export function ContractShareButton({ info, open, disabled, onToggle }: {
