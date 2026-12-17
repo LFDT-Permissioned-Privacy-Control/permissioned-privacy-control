@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"reflect"
 	"strconv"
 	"strings"
@@ -256,6 +257,7 @@ type RedactionEngine struct {
 	dynamicPayloadAllowedResolver DynamicPayloadAllowedResolver
 	logParticipantStore           LogParticipantStore
 	txDataResolver                TxDataResolver
+	adminAuditScopeResolver       AdminAuditScopeResolver
 	pseudonymKey                  []byte // RD-1164 #8: HMAC key for address pseudonyms (nil = unkeyed HMAC, still non-reversible)
 
 	// readProfile is the deployment-wide read privacy profile (RD-1299),
@@ -402,8 +404,10 @@ type TxDataBatchResolver interface {
 }
 
 // SetTxDataResolver wires the parent-transaction data source for the strict
-// read profile. Without it, strict drops every token-transfer and internal-call
-// row (fail closed); the standard profile never consults it.
+// read profile and for the scope of the ORG_ADMIN_VIEW_USER_TXS audit view on
+// internal calls (RD-1711). Without it, strict drops every token-transfer and
+// internal-call row, and the audit view keeps no internal call (fail closed);
+// the standard profile consults it only while the audit view is on.
 func (r *RedactionEngine) SetTxDataResolver(res TxDataResolver) {
 	r.txDataResolver = res
 }
@@ -673,13 +677,21 @@ type RedactOpts struct {
 
 	// OrgAdminViewUserTxs gates the elevated admin audit view. It is the
 	// per-request mirror of config.OrgAdminViewUserTxs. When true AND the
-	// viewer is an admin, user↔user rows that are otherwise dropped
-	// (both sides non-identifiable, deploys from private EOAs, internal
-	// txs between private EOAs) are kept and their value/amount is
-	// preserved. Counterparty addresses still render as [PRIVATE] — this is
-	// a volume/timing audit view, not real-address visibility. Default false
+	// viewer is an admin, rows that are otherwise dropped (both sides
+	// non-identifiable, deploys from private EOAs, internal txs between
+	// private EOAs) are kept and their value/amount is preserved — but only
+	// rows of an organization the viewer administers (AdminAuditScope,
+	// RD-1711); every other row is treated as if the flag were off.
+	// Counterparty addresses still render as [PRIVATE] — this is a
+	// volume/timing audit view, not real-address visibility. Default false
 	// reproduces the strict privacy behaviour exactly.
 	OrgAdminViewUserTxs bool
+
+	// AuditScopeCache, when non-nil, carries the audit view's resolved scope
+	// across the redaction passes of one request (RD-1711), so each address is
+	// resolved at most once per request. The server sets it whenever the audit
+	// view is in effect; without it each pass resolves its own page.
+	AuditScopeCache *AdminAuditScopeCache
 
 	// Stats, when non-nil, accumulates redaction outcomes the caller cares
 	// about. It is mutated through the pointer so it survives RedactOpts
@@ -697,8 +709,9 @@ type RedactStats struct {
 	AdminUserTxsRevealed int
 }
 
-// adminAuditView reports whether the elevated org-admin audit view applies
-// for this redaction pass.
+// adminAuditView reports whether the elevated org-admin audit view is on for
+// this redaction pass. Each row still needs to be in the viewer's audit scope
+// (AdminAuditScope) before the view keeps it or preserves its value.
 func (o RedactOpts) adminAuditView() bool {
 	return o.ViewerIsAdmin && o.OrgAdminViewUserTxs
 }
@@ -794,9 +807,21 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 		}
 	}
 
+	// 2d. (RD-1711) The audit view acts only on rows of an organization the
+	// viewer administers. The scope is resolved for the page when a row first
+	// needs the decision, and only while the view is on.
+	auditScope := r.lazyAdminAuditScope(ctx, viewerDID, func() map[string]bool {
+		set := make(map[string]bool)
+		for i := range txs {
+			transactionScopeAddresses(set, &txs[i])
+		}
+		return set
+	}, ropts.AuditScopeCache)
+
 	// 3. Apply redactions
 	var redactedTxs []Transaction
 	for _, tx := range txs {
+		rowAudit := func() bool { return adminAuditView && auditScope().coversTransaction(&tx) }
 		// Determine whether the viewer is a participant in this transaction.
 		// Four orthogonal signals; any one is sufficient.
 		//   1. tx-level from / to (the basic case).
@@ -880,10 +905,11 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 		// value is revealed below, so that reveal is counted too.
 		bothHidden := isNonIdentifiable(fromLevel) && isNonIdentifiable(toLevel)
 		if bothHidden {
-			if !adminAuditView && !txKeptByUnion {
+			audit := rowAudit()
+			if !audit && !txKeptByUnion {
 				continue
 			}
-			if adminAuditView {
+			if audit {
 				ropts.recordAdminReveal()
 			}
 		}
@@ -896,10 +922,11 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 		//
 		deployHidden := tx.IsContractCreation() && isNonIdentifiable(fromLevel)
 		if deployHidden && !bothHidden {
-			if !adminAuditView && !txKeptByUnion {
+			audit := rowAudit()
+			if !audit && !txKeptByUnion {
 				continue
 			}
-			if adminAuditView {
+			if audit {
 				ropts.recordAdminReveal()
 			}
 		}
@@ -984,7 +1011,7 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 			// addresses) and nonce stays nil (it links a private account's txs) —
 			// the view reveals volume/timing, never identity.
 			//
-			if !adminAuditView {
+			if !rowAudit() {
 				redactedTx.Value = JSONString("")
 			}
 			redactedTx.InputData = ""
@@ -1148,11 +1175,25 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 		}
 	}
 
+	// RD-1711: the audit view acts only on transfers of an organization the
+	// viewer administers. The scope is resolved for the page when a row first
+	// needs the decision, and only while the view is on.
+	auditScope := r.lazyAdminAuditScope(ctx, viewerDID, func() map[string]bool {
+		set := make(map[string]bool)
+		for i := range transfers {
+			addScopeAddress(set, transfers[i].TokenAddress)
+			addScopeAddress(set, transfers[i].From)
+			addScopeAddress(set, transfers[i].To)
+		}
+		return set
+	}, ropts.AuditScopeCache)
+
 	var result []TokenTransfer
 	// exempt[i] marks result[i] as admitted by the strict event decision, which
 	// already covers event access; it is not re-filtered by GetBatchEventAccess.
 	var exempt []bool
 	for _, t := range transfers {
+		rowAudit := func() bool { return adminAuditView && auditScope().coversTransfer(&t) }
 		viewerIsFrom := t.From != "" && viewerAddrs[strings.ToLower(t.From)]
 		viewerIsTo := t.To != "" && viewerAddrs[strings.ToLower(t.To)]
 		viewerIsParticipant := viewerIsFrom || viewerIsTo
@@ -1210,7 +1251,7 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 		// reveal is counted for audit logging.
 		//
 		if isNonIdentifiable(fromLevel) && isNonIdentifiable(toLevel) {
-			if !adminAuditView {
+			if !rowAudit() {
 				continue
 			}
 			ropts.recordAdminReveal()
@@ -1253,7 +1294,7 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 			// Elevated admin audit view preserves the transfer amount (consistent
 			// with the Transfer log the admin can already read); addresses remain
 			// [PRIVATE].
-			if !adminAuditView {
+			if !rowAudit() {
 				redacted.Value = JSONString("")
 			}
 			if isZeroEVMAddress(t.From) {
@@ -1435,10 +1476,36 @@ func (r *RedactionEngine) RedactInternalTransactions(ctx context.Context, itxs [
 	var parents map[string]*Transaction
 	if strict {
 		var err error
-		if parents, err = r.strictParentTxs(ctx, itxs); err != nil {
+		if parents, err = r.parentTxs(ctx, itxs); err != nil {
 			return nil, err
 		}
 	}
+
+	// RD-1711: the audit view acts only on calls whose parent transaction, and
+	// every registered contract the call touches, belong to an organization the
+	// viewer administers. Parents and scope are resolved for the page when a row
+	// first needs the decision, and only while the view is on; a failed parent
+	// lookup leaves every call without a parent (out of scope, flag-off).
+	var auditParents map[string]*Transaction
+	auditScope := r.lazyAdminAuditScope(ctx, viewerDID, func() map[string]bool {
+		set := make(map[string]bool)
+		parents, err := r.parentTxs(ctx, itxs)
+		if err != nil {
+			slog.WarnContext(ctx, "explorer: parent lookup for the admin audit view failed; audit view withheld for this page", "error", err)
+			return set
+		}
+		auditParents = parents
+		for i := range itxs {
+			addScopeAddress(set, itxs[i].From)
+			if itxs[i].To != nil {
+				addScopeAddress(set, *itxs[i].To)
+			}
+		}
+		for _, p := range auditParents {
+			transactionScopeAddresses(set, p)
+		}
+		return set
+	}, ropts.AuditScopeCache)
 
 	addrMap := make(map[string]bool)
 	for _, t := range itxs {
@@ -1498,6 +1565,13 @@ func (r *RedactionEngine) RedactInternalTransactions(ctx context.Context, itxs [
 
 	var result []InternalTransaction
 	for _, t := range itxs {
+		rowAudit := func() bool {
+			if !adminAuditView {
+				return false
+			}
+			scope := auditScope() // resolves auditParents on first use
+			return scope.coversInternal(&t, auditParents[strings.ToLower(t.TxHash)])
+		}
 		ppSet, ppViewer := parentParticipantSet, viewerIsParentParticipant
 		if strict {
 			parent := parents[strings.ToLower(t.TxHash)]
@@ -1597,7 +1671,7 @@ func (r *RedactionEngine) RedactInternalTransactions(ctx context.Context, itxs [
 
 		bothHidden := isNonIdentifiable(fromLevel) && isNonIdentifiable(toLevel)
 		if bothHidden {
-			if !adminAuditView {
+			if !rowAudit() {
 				continue
 			}
 			ropts.recordAdminReveal()
@@ -1640,7 +1714,7 @@ func (r *RedactionEngine) RedactInternalTransactions(ctx context.Context, itxs [
 			// (they can embed addresses / decoded private data).
 			// A strict parent participant may see the internal amount even
 			// when the unrelated frame counterparty remains private.
-			if !adminAuditView && !(strict && ppViewer) {
+			if !rowAudit() && !(strict && ppViewer) {
 				redacted.Value = JSONString("")
 			}
 			redacted.Input = nil
@@ -1670,11 +1744,12 @@ func (r *RedactionEngine) RedactInternalTransactions(ctx context.Context, itxs [
 	return result, nil
 }
 
-// strictParentTxs resolves the parent transactions of a page of internal calls
-// for the strict profile, keyed by lower-case hash: one batched lookup when the
-// data source supports it, else one lookup per distinct parent. No data source
-// or an unknown parent → absent, which admits nothing (fail closed).
-func (r *RedactionEngine) strictParentTxs(ctx context.Context, itxs []InternalTransaction) (map[string]*Transaction, error) {
+// parentTxs resolves the parent transactions of a page of internal calls
+// for the strict profile and the admin audit view scope (RD-1711), keyed by
+// lower-case hash: one batched lookup when the data source supports it, else
+// one lookup per distinct parent. No data source or an unknown parent →
+// absent, which admits nothing (fail closed).
+func (r *RedactionEngine) parentTxs(ctx context.Context, itxs []InternalTransaction) (map[string]*Transaction, error) {
 	parents := make(map[string]*Transaction)
 	if r.txDataResolver == nil {
 		return parents, nil

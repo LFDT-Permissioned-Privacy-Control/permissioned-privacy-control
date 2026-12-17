@@ -379,7 +379,18 @@ func setImpersonationContext(c *gin.Context, targetDID, actorDID, orgID string) 
 	c.Set(viewerDIDOverrideContextKey, targetDID)
 	c.Set(impersonationActorDIDContextKey, actorDID)
 	c.Set(impersonationOrgIDContextKey, orgID)
-	c.Request = c.Request.WithContext(disclosure.WithoutViewerGrants(c.Request.Context()))
+	ctx := disclosure.WithoutViewerGrants(c.Request.Context())
+	c.Request = c.Request.WithContext(context.WithValue(ctx, impersonatedRequestKey{}, true))
+}
+
+// impersonatedRequestKey marks a request context as View as, for layers that
+// only see the context (the explorer opts builder, RD-1711).
+type impersonatedRequestKey struct{}
+
+// impersonatedRequest reports whether ctx belongs to a View as request.
+func impersonatedRequest(ctx context.Context) bool {
+	v, _ := ctx.Value(impersonatedRequestKey{}).(bool)
+	return v
 }
 
 // disclosureGrantsApply reports whether the resolved viewer's disclosure grants

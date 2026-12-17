@@ -66,6 +66,12 @@ func wireExplorerRedactor(redactor *explorer.RedactionEngine, store rbac.Store, 
 	if store != nil {
 		redactor.SetABIResolver(newDBABIResolver(store))
 		redactor.SetDynamicPayloadAllowedResolver(newDBDynamicPayloadAllowedResolver(store))
+		// RD-1711: scope of the ORG_ADMIN_VIEW_USER_TXS audit view. The
+		// production store (*db.DB) implements it; without it the audit view
+		// reveals nothing (fail closed).
+		if scope, ok := store.(explorer.AdminAuditScopeResolver); ok {
+			redactor.SetAdminAuditScopeResolver(scope)
+		}
 	}
 	if accessCtrl != nil {
 		redactor.SetAdminContractsResolver(newDBAdminContractsResolver(accessCtrl))
