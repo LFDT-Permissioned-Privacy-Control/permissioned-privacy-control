@@ -264,7 +264,7 @@ func (f *rpFixture) explorerRouter() *gin.Engine {
 	router := gin.New()
 	g := router.Group("/api/v1/explorer")
 	g.Use(auth.OptionalJWTAuthMiddleware(f.srv.jwtService, f.srv.db))
-	f.srv.bindExplorerEndpoints(g)
+	f.srv.bindExplorerEndpoints(g, g)
 	return router
 }
 

@@ -69,16 +69,16 @@ func TestMapBlock_NilBaseFee(t *testing.T) {
 
 func TestMapTransaction_ContractCreation(t *testing.T) {
 	in := &indexerv1.Transaction{
-		Hash:            "0xtx",
-		BlockNumber:     1,
+		Hash:             "0xtx",
+		BlockNumber:      1,
 		TransactionIndex: 0,
-		From:            "0xdeployer",
-		To:              "", // empty = contract creation
-		Value:           &indexerv1.BigInt{Value: "0"},
-		GasUsed:         500000,
-		GasPrice:        &indexerv1.BigInt{Value: "1000000000"},
-		Status:          indexerv1.TransactionStatus_TRANSACTION_STATUS_SUCCESS,
-		ContractAddress: "0xdeployed",
+		From:             "0xdeployer",
+		To:               "", // empty = contract creation
+		Value:            &indexerv1.BigInt{Value: "0"},
+		GasUsed:          500000,
+		GasPrice:         &indexerv1.BigInt{Value: "1000000000"},
+		Status:           indexerv1.TransactionStatus_TRANSACTION_STATUS_SUCCESS,
+		ContractAddress:  "0xdeployed",
 		Categories: []indexerv1.TransactionCategory{
 			indexerv1.TransactionCategory_TRANSACTION_CATEGORY_CONTRACT_CREATION,
 		},

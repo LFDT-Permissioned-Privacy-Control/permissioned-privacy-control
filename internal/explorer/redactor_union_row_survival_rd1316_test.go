@@ -64,7 +64,11 @@ func rd1316Engine(extra map[string]AddressVisibility) *RedactionEngine {
 	for k, v := range extra {
 		detailed[k] = v
 	}
-	return &RedactionEngine{db: &rd1316DB{detailed: detailed}, readProfile: rbac.ReadProfileStandard}
+	e := &RedactionEngine{db: &rd1316DB{detailed: detailed}, readProfile: rbac.ReadProfileStandard}
+	// RD-1715: the vault is the admin's org contract; the token and callee are
+	// another organization's.
+	e.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{rd1316Vault: true, rd1316Token: false, rd1316Callee: false}})
+	return e
 }
 
 // unionOpts is what redactOptsFromFilter produces for a hash that is in the
@@ -299,8 +303,10 @@ func TestRedactTransfers_UnionDoesNotKeepSiblingTransfers_RD1316(t *testing.T) {
 
 // Under ORG_ADMIN_VIEW_USER_TXS the audit view shows a union-kept row's value
 // beside a private sender (or deployer), so the reveal is counted for the
-// audit log like any other admin-view reveal. Without the flag nothing is
-// counted and the value stays cleared.
+// audit log like any other admin-view reveal — but only when the row belongs
+// to an organization the admin administers (RD-1711). For another
+// organization's row, and without the flag, nothing is counted and the value
+// stays cleared.
 func TestRedactTransactions_UnionRowUnderAdminView_CountsReveal_RD1316(t *testing.T) {
 	deployed := rd1316Callee
 	deploy := Transaction{Hash: rd1316Hash, From: rd1316EOA, ContractAddress: &deployed, Value: "42", InputData: "0x6080"}
@@ -315,27 +321,31 @@ func TestRedactTransactions_UnionRowUnderAdminView_CountsReveal_RD1316(t *testin
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, flag := range []bool{true, false} {
-				stats := &RedactStats{}
-				opts := unionOpts(true)
-				opts.OrgAdminViewUserTxs = flag
-				opts.Stats = stats
-				got, err := rd1316Engine(nil).RedactTransactions(context.Background(), []Transaction{tc.tx}, "did:admin", opts)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(got) != 1 {
-					t.Fatalf("flag=%v: the union keeps the row, got %d", flag, len(got))
-				}
-				assertNoIdentity(t, got[0], "tx")
-				wantValue, wantCount := JSONString(""), 0
-				if flag {
-					wantValue, wantCount = tc.want, 1
-				}
-				if got[0].Value != wantValue {
-					t.Errorf("flag=%v: value = %q, want %q", flag, got[0].Value, wantValue)
-				}
-				if stats.AdminUserTxsRevealed != wantCount {
-					t.Errorf("flag=%v: AdminUserTxsRevealed = %d, want %d", flag, stats.AdminUserTxsRevealed, wantCount)
+				for _, administered := range []bool{true, false} {
+					stats := &RedactStats{}
+					opts := unionOpts(true)
+					opts.OrgAdminViewUserTxs = flag
+					opts.Stats = stats
+					e := rd1316Engine(nil)
+					e.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{rd1316Token: administered, rd1316Callee: administered}})
+					got, err := e.RedactTransactions(context.Background(), []Transaction{tc.tx}, "did:admin", opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(got) != 1 {
+						t.Fatalf("flag=%v administered=%v: the union keeps the row, got %d", flag, administered, len(got))
+					}
+					assertNoIdentity(t, got[0], "tx")
+					wantValue, wantCount := JSONString(""), 0
+					if flag && administered {
+						wantValue, wantCount = tc.want, 1
+					}
+					if got[0].Value != wantValue {
+						t.Errorf("flag=%v administered=%v: value = %q, want %q", flag, administered, got[0].Value, wantValue)
+					}
+					if stats.AdminUserTxsRevealed != wantCount {
+						t.Errorf("flag=%v administered=%v: AdminUserTxsRevealed = %d, want %d", flag, administered, stats.AdminUserTxsRevealed, wantCount)
+					}
 				}
 			}
 		})
@@ -344,19 +354,29 @@ func TestRedactTransactions_UnionRowUnderAdminView_CountsReveal_RD1316(t *testin
 
 // Internal frames of a union-kept parent follow the ordinary frame rules, so
 // under the audit view each frame with both sides private is kept and counted
-// like any other admin-view reveal. Without the audit view (a non-admin with
-// the flag set) those frames are dropped.
+// like any other admin-view reveal when the parent and the frame's contracts
+// belong to the admin's organization. Another organization's frames are
+// dropped (RD-1711), as they are without the audit view (a non-admin with the
+// flag set).
 func TestRedactInternalTransactions_UnionFramesUnderAdminView_CountsReveal_RD1316(t *testing.T) {
 	itxs := []InternalTransaction{
 		{TxHash: rd1316Hash, TraceAddress: "0", From: rd1316EOA, To: strPtr(rd1316Token), Value: "3"},
 		{TxHash: rd1316Hash, TraceAddress: "0,0", From: rd1316Token, To: strPtr(rd1316Callee), Value: "2"},
 		{TxHash: rd1316Hash, TraceAddress: "0,1", From: rd1316Token, To: strPtr(rd1316Vault), Value: "1000"},
 	}
+	engine := func(administered bool) *RedactionEngine {
+		e := rd1316Engine(nil)
+		e.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{
+			rd1316Token: administered, rd1316Callee: administered, rd1316Vault: true,
+		}})
+		e.SetTxDataResolver(parentTxData(rd1316Tx()))
+		return e
+	}
 	stats := &RedactStats{}
 	opts := unionOpts(true)
 	opts.OrgAdminViewUserTxs = true
 	opts.Stats = stats
-	got, err := rd1316Engine(nil).RedactInternalTransactions(context.Background(), itxs, "did:admin", opts)
+	got, err := engine(true).RedactInternalTransactions(context.Background(), itxs, "did:admin", opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,11 +390,23 @@ func TestRedactInternalTransactions_UnionFramesUnderAdminView_CountsReveal_RD131
 		t.Errorf("AdminUserTxsRevealed = %d, want 2 (the two frames with both sides private)", stats.AdminUserTxsRevealed)
 	}
 
+	// The fixture's real case: the token and the callee are another
+	// organization's, so the audit view keeps none of their frames.
+	stats = &RedactStats{}
+	opts.Stats = stats
+	got, err = engine(false).RedactInternalTransactions(context.Background(), itxs, "did:admin", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].TraceAddress != "0,1" || got[0].Value != "" || stats.AdminUserTxsRevealed != 0 {
+		t.Errorf("another organization's frames: only the frame with a visible side survives, value cleared, uncounted; got %+v (count %d)", got, stats.AdminUserTxsRevealed)
+	}
+
 	stats = &RedactStats{}
 	opts = unionOpts(false)
 	opts.OrgAdminViewUserTxs = true
 	opts.Stats = stats
-	got, err = rd1316Engine(nil).RedactInternalTransactions(context.Background(), itxs, "did:member", opts)
+	got, err = engine(true).RedactInternalTransactions(context.Background(), itxs, "did:member", opts)
 	if err != nil {
 		t.Fatal(err)
 	}

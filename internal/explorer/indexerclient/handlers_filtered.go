@@ -12,18 +12,18 @@
 //
 // Intentionally NOT overridden (falls through to embedded *Store):
 //
-//   - GetChainStatsFiltered
 //   - GetTransactionHistoryFiltered
 //
-// These subtract filtered counts / buckets from aggregate stats, which
-// would require scanning every row on the chain. See
-// docs/rd-855-behavioral-shifts.md §9 / §10 for the product decision
-// still pending.
+// This calculates viewer-scoped history buckets, which the indexer cannot
+// calculate without scanning its raw transaction results. See
+// docs/rd-855-behavioral-shifts.md §10 for the pending history decision.
 
 package indexerclient
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 
 	indexerv1 "privacy-proxy/gen/go/chain_indexer/v1"
 	"privacy-proxy/internal/explorer"
@@ -54,8 +54,10 @@ func (b *Backend) GetBlocksFiltered(ctx context.Context, limit int, beforeBlock 
 	return blocks, nil
 }
 
-// GetBlockTransactionCountFiltered fetches every transaction in a block
-// (bounded — block tx counts are naturally small) and counts survivors.
+// GetBlockTransactionCountFiltered fetches every transaction in a block and
+// counts survivors. A block with more than MaxTxListRows transactions counts
+// 0: the block pages fail safe to 0 for a count they cannot establish
+// (RD-1176), and the blocks list must not fail because of one such block.
 func (b *Backend) GetBlockTransactionCountFiltered(ctx context.Context, blockNumber uint64, filter *explorer.VisibilityFilter) (int, error) {
 	if !explorerFilterActive(filter) {
 		// No filter: use the cheap per-block batch count RPC.
@@ -68,6 +70,10 @@ func (b *Backend) GetBlockTransactionCountFiltered(ctx context.Context, blockNum
 		return int(resp.GetCounts()[blockNumber]), nil
 	}
 	txs, err := b.GetTransactionsByBlock(ctx, blockNumber)
+	if errors.Is(err, ErrTxListTooLarge) {
+		slog.WarnContext(ctx, "explorer: block transaction list over the row cap; its visible count is reported as 0", "max_rows", MaxTxListRows)
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -106,8 +112,7 @@ func (b *Backend) GetTransactionsWithCategoriesFiltered(ctx context.Context, lim
 // first few pages — typical UI use.
 //
 // Total is the visibility-aware, DB-wide COUNT(*) from the embedded SQL
-// *Store (CountTransactionsFiltered) — the same count GetChainStatsFiltered
-// already relies on through this backend. Previously this returned
+// *Store (CountTransactionsFiltered). Previously this returned
 // len(filtered rows after skip), a page-local total that grew as the client
 // paginated (e.g. 47 on page 1, 70 on page 2), inflating the computed page
 // count and producing phantom pages. The rows still come from the indexer;

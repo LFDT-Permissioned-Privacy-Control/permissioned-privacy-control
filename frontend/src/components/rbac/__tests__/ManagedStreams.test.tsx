@@ -200,7 +200,7 @@ describe('Managed configuration streams in the RBAC screens (RD-1295)', () => {
         expect(screen.getByText('Test Contract')).toBeInTheDocument();
       });
       await user.click(await screen.findByTitle('View permissions'));
-      await screen.findByText(/Groups define claims/);
+      await screen.findByText(/Org-admin groups receive access/);
 
       // Read-only is a property of the viewer, not of the stream: telling this
       // admin the stream is managed by a document would be untrue.

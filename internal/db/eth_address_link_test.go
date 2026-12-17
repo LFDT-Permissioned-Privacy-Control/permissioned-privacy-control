@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -296,14 +297,139 @@ func TestLinkEthAddress_UpdatedBehavior(t *testing.T) {
 		assert.Equal(t, "user", links[0].LinkType, "link_type should be upgraded to user")
 	})
 
-	t.Run("revoked link returns ErrAddressLinkRevoked", func(t *testing.T) {
-		did := "did:privado:link_revoked"
+	// RD-1704: the owner's own unlink is not a permanent revocation.
+	t.Run("self-unlinked link can be re-linked by the same DID", func(t *testing.T) {
+		did := "did:privado:link_self_unlinked"
 		addr := "0xc9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"
 
 		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig1", "hash1"))
 		require.NoError(t, database.RevokeEthAddressLink(ctx, did, addr))
 
-		err := database.LinkEthAddress(ctx, did, addr, "sig2", "hash2")
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig2", "hash2"))
+
+		link, err := database.GetEthAddressLinkForDID(ctx, did, addr)
+		require.NoError(t, err)
+		require.NotNil(t, link)
+		assert.False(t, link.Revoked)
+		assert.Nil(t, link.RevokedAt, "re-activated link must not keep the old revocation time")
+		assert.Equal(t, "user", link.LinkType)
+
+		var revokedBy sql.NullString
+		require.NoError(t, database.Conn().QueryRowContext(ctx,
+			`SELECT revoked_by FROM eth_address_links WHERE did = $1 AND eth_address = $2`,
+			did, addr).Scan(&revokedBy))
+		assert.False(t, revokedBy.Valid, "re-activated link must clear revoked_by")
+	})
+
+	// Audit 5.2: a link revoked other than by the owner's unlink (operator SQL, or a
+	// legacy row with no revoked_by) stays revoked — fail-closed.
+	t.Run("admin-revoked link returns ErrAddressLinkRevoked", func(t *testing.T) {
+		did := "did:privado:link_admin_revoked"
+		addr := "0xcacacacacacacacacacacacacacacacacacacaca"
+
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig1", "hash1"))
+		_, err := database.Conn().ExecContext(ctx,
+			`UPDATE eth_address_links SET revoked = true, revoked_at = CURRENT_TIMESTAMP
+			 WHERE did = $1 AND eth_address = $2`, did, addr)
+		require.NoError(t, err)
+
+		err = database.LinkEthAddress(ctx, did, addr, "sig2", "hash2")
 		require.ErrorIs(t, err, ErrAddressLinkRevoked)
+
+		// The owner's unlink must not re-label the admin revocation as a self-unlink.
+		require.Error(t, database.RevokeEthAddressLink(ctx, did, addr))
+		err = database.LinkEthAddress(ctx, did, addr, "sig3", "hash3")
+		require.ErrorIs(t, err, ErrAddressLinkRevoked)
+	})
+
+	t.Run("explicit admin revocation returns ErrAddressLinkRevoked", func(t *testing.T) {
+		did := "did:privado:link_admin_revoked_explicit"
+		addr := "0xcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcb"
+
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig1", "hash1"))
+		_, err := database.Conn().ExecContext(ctx,
+			`UPDATE eth_address_links SET revoked = true, revoked_at = CURRENT_TIMESTAMP, revoked_by = 'admin'
+			 WHERE did = $1 AND eth_address = $2`, did, addr)
+		require.NoError(t, err)
+
+		err = database.LinkEthAddress(ctx, did, addr, "sig2", "hash2")
+		require.ErrorIs(t, err, ErrAddressLinkRevoked)
+	})
+
+	// An operator revoking an address the owner had already unlinked, with plain
+	// `SET revoked = true` (no revoked_by), must win: the owner cannot re-link.
+	t.Run("operator revocation after self-unlink blocks re-link", func(t *testing.T) {
+		did := "did:privado:link_unlink_then_admin"
+		addr := "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig1", "hash1"))
+		require.NoError(t, database.RevokeEthAddressLink(ctx, did, addr))
+		_, err := database.Conn().ExecContext(ctx,
+			`UPDATE eth_address_links SET revoked = true, revoked_at = CURRENT_TIMESTAMP
+			 WHERE did = $1 AND eth_address = $2`, did, addr)
+		require.NoError(t, err)
+
+		err = database.LinkEthAddress(ctx, did, addr, "sig2", "hash2")
+		require.ErrorIs(t, err, ErrAddressLinkRevoked)
+	})
+
+	// The operator's documented lift (migration 073 header) lets the owner re-link a
+	// legacy revoked row.
+	t.Run("operator lift of a legacy revoked row allows re-link", func(t *testing.T) {
+		did := "did:privado:link_operator_lift"
+		addr := "0xcececececececececececececececececececece"
+
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig1", "hash1"))
+		_, err := database.Conn().ExecContext(ctx,
+			`UPDATE eth_address_links SET revoked = true, revoked_at = CURRENT_TIMESTAMP
+			 WHERE did = $1 AND eth_address = $2`, did, addr)
+		require.NoError(t, err)
+		require.ErrorIs(t, database.LinkEthAddress(ctx, did, addr, "sig2", "hash2"), ErrAddressLinkRevoked)
+
+		_, err = database.Conn().ExecContext(ctx,
+			`UPDATE eth_address_links SET revoked_by = 'user'
+			 WHERE did = $1 AND eth_address = $2 AND revoked = true AND revoked_by IS NULL`, did, addr)
+		require.NoError(t, err)
+
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig3", "hash3"))
+	})
+
+	// Submitting a transaction from an address the owner unlinked must not silently
+	// re-link it: only the signed link flow re-activates a self-unlinked row.
+	t.Run("system link does not re-activate a self-unlinked row", func(t *testing.T) {
+		did := "did:privado:link_unlink_then_tx"
+		addr := "0xcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcfcf"
+
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig1", "hash1"))
+		require.NoError(t, database.RevokeEthAddressLink(ctx, did, addr))
+		require.NoError(t, database.SystemLinkEthAddress(ctx, did, addr))
+
+		links, err := database.GetEthAddressesByDID(ctx, did)
+		require.NoError(t, err)
+		assert.Empty(t, links, "system link must not re-activate a self-unlinked address")
+	})
+
+	t.Run("system link can be unlinked and re-linked by the owner", func(t *testing.T) {
+		did := "did:privado:link_system_cycle"
+		addr := "0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
+
+		require.NoError(t, database.SystemLinkEthAddress(ctx, did, addr))
+		require.NoError(t, database.RevokeEthAddressLink(ctx, did, addr))
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig1", "hash1"))
+
+		links, err := database.GetEthAddressesByDID(ctx, did)
+		require.NoError(t, err)
+		require.Len(t, links, 1)
+		assert.Equal(t, "user", links[0].LinkType)
+	})
+
+	t.Run("revoked_by rejects unknown values", func(t *testing.T) {
+		did := "did:privado:link_revoked_by_chk"
+		addr := "0xcccccccccccccccccccccccccccccccccccccccc"
+
+		require.NoError(t, database.LinkEthAddress(ctx, did, addr, "sig1", "hash1"))
+		_, err := database.Conn().ExecContext(ctx,
+			`UPDATE eth_address_links SET revoked_by = 'someone' WHERE did = $1 AND eth_address = $2`, did, addr)
+		require.Error(t, err)
 	})
 }

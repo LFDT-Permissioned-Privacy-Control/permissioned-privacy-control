@@ -1,6 +1,7 @@
 package indexerclient
 
 import (
+	"math"
 	"strconv"
 
 	indexerv1 "privacy-proxy/gen/go/chain_indexer/v1"
@@ -185,14 +186,23 @@ func mapChainStats(c *indexerv1.ChainStats) *explorer.ChainStats {
 	if c == nil {
 		return nil
 	}
-	return &explorer.ChainStats{
-		TotalBlocks:       int64(c.GetTotalBlocks()),
-		TotalTransactions: int64(c.GetTotalTransactions()),
-		TotalAddresses:    int64(c.GetTotalAddresses()),
-		TotalTokens:       0, // not exposed separately by the indexer today
-		AvgBlockTime:      float64(c.GetAvgBlockTimeSeconds()),
-		PrivacyEnabled:    true,
+	stats := &explorer.ChainStats{
+		PrivacyEnabled: true,
+		Unavailable:    []string{"totalTokens"}, // outside the V1 proxy's vendored wire fields
 	}
+	if c.GetStatsIncomplete() {
+		stats.Unavailable = append(stats.Unavailable, "totalBlocks", "totalTransactions", "totalAddresses")
+	} else {
+		stats.TotalBlocks = int64(c.GetTotalBlocks())
+		stats.TotalTransactions = int64(c.GetTotalTransactions())
+		stats.TotalAddresses = int64(c.GetTotalAddresses())
+	}
+	if average := float64(c.GetAvgBlockTimeSeconds()); average > 0 && !math.IsInf(average, 0) {
+		stats.AvgBlockTime = average
+	} else {
+		stats.Unavailable = append(stats.Unavailable, "avgBlockTime")
+	}
+	return stats
 }
 
 func mapSyncStatus(s *indexerv1.SyncStatus) *explorer.SyncStatus {

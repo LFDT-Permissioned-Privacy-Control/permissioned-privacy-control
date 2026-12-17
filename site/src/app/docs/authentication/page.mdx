@@ -170,6 +170,10 @@ The user signs the message with their Ethereum wallet (MetaMask, etc.) using `pe
 <ApiEndpoint method="GET" path="/eth/addresses" description="List linked addresses (JWT required)" />
 <ApiEndpoint method="DELETE" path="/eth/addresses/:address" description="Unlink an address (JWT required)" />
 
+A user who unlinks an address can link it again later by repeating steps 1–3 with a new signed challenge. Unlinking from one account does not affect other accounts linked to the same address.
+
+A link revoked by an administrator is different: the user can neither unlink nor re-link it, and the verify step returns `403`. Only the operator can lift that revocation, in the database; there is no API for it.
+
 </Step>
 
 ### Address Collision Detection

@@ -130,7 +130,6 @@ type Server struct {
 	tracking             *executionTracking
 	nodePolicyCancel     context.CancelFunc
 	nodePolicyDone       chan struct{}
-	zkRoleExtractor      *auth.ZKRoleExtractor
 	runtimeTracer        *tracer.RuntimeTracer
 	azureAuthenticator   *auth.AzureADAuthenticator
 	azureStateStore      AzureStateManager
@@ -414,7 +413,6 @@ type PrivadoVerifier interface {
 	CreateAuthorizationRequest(verifierID, callbackURL, reason string) (*protocol.AuthorizationRequestMessage, error)
 	CreateHumanityAuthRequest(verifierID, callbackURL, reason, issuerDID string, hc auth.HumanityRequestConfig) (*protocol.AuthorizationRequestMessage, error)
 	VerifyJWZ(ctx context.Context, jwzToken string, authRequest *protocol.AuthorizationRequestMessage, verifierID string) (string, error)
-	VerifyJWZWithProofData(ctx context.Context, jwzToken string, authRequest *protocol.AuthorizationRequestMessage, verifierID string) (*auth.VerificationResult, error)
 	// RegisteredNetworks lists the iden3 "blockchain:network" resolver keys
 	// this verifier accepts. Drives /auth/providers so the login UI advertises
 	// only networks the deployment can actually verify (RD-1241).
@@ -712,9 +710,6 @@ func NewWithVerifier(cfg *config.Config, verifier PrivadoVerifier) (*Server, err
 		}
 	}
 
-	// Initialize ZK role extractor for extracting role claims from Privado proofs
-	zkRoleExtractor := auth.NewZKRoleExtractor(database)
-
 	// Initialize disclosure service
 	// RD-1147: the disclosure store reads the access_logs audit trail
 	// (GetActivityLogs / GetActivitySummary) from the audit DB while all other
@@ -760,7 +755,6 @@ func NewWithVerifier(cfg *config.Config, verifier PrivadoVerifier) (*Server, err
 		disclosureService:  disclosureService,
 		config:             cfg,
 		ensResolver:        ensResolver,
-		zkRoleExtractor:    zkRoleExtractor,
 		runtimeTracer:      runtimeTracer,
 		azureAuthenticator: azureAuthenticator,
 		azureStateStore:    azureStateStore,
@@ -1077,6 +1071,9 @@ func NewWithVerifier(cfg *config.Config, verifier PrivadoVerifier) (*Server, err
 		AuditLogParams:            cfg.AuditLogParams,
 		AuditBuffer:               procAuditBuffer,
 		VisibilityKick:            s.visibilityReconciler.Kick,
+
+		GetLogsParticipantBatchSize: cfg.GetLogsParticipantBatchSize,
+
 		EthCallTracing: &EthCallTracingConfig{
 			Enabled: cfg.RuntimeTracingEthCallEnabled,
 			Timeout: cfg.EthCallTraceTimeout,
@@ -1279,6 +1276,8 @@ func (s *Server) setupRouter() *gin.Engine {
 	router.GET("/oauth/authorize", authRL, auth.OptionalJWTAuthMiddleware(s.jwtService, s.db), s.handleOAuthAuthorize)
 	router.POST("/oauth/callback", authRL, s.handleOAuthCallback)
 	router.POST("/oauth/token", authRL, s.handleOAuthToken)
+	router.POST("/oauth/refresh", authRL, s.handleExplorerRefresh)
+	router.GET("/oauth/wallet-management", authRL, s.handleWalletManagementRedirect)
 	router.GET("/oauth/session/:id/info", authRL, s.handleOAuthSessionInfo)
 	router.GET("/oauth/session/:id/status", s.handleOAuthSessionStatus) // no rate limit: read-only polling during QR scan
 	router.POST("/oauth/session/:id/mock-complete", authRL, s.handleOAuthMockComplete)
@@ -1291,36 +1290,35 @@ func (s *Server) setupRouter() *gin.Engine {
 	// - /api/eth/* - legacy unversioned (deprecated)
 	// - /eth/* - for direct API access (mobile apps, CLI tools)
 	// All require JWT authentication.
-	ethEndpoints := func(group *gin.RouterGroup) {
+	ethEndpoints := func(group *gin.RouterGroup, readAuth gin.HandlerFunc) {
+		group.GET("/addresses", readAuth, s.handleGetEthAddresses)
+		group.Use(auth.JWTAuthMiddleware(s.jwtService, s.db))
 		group.POST("/link/challenge", s.handleEthLinkChallenge)
 		group.POST("/link/verify", s.handleEthLinkVerify)
-		group.GET("/addresses", s.handleGetEthAddresses)
 		group.DELETE("/addresses/:address", s.handleDeleteEthAddress)
 		group.POST("/addresses/:address/refresh-ens", s.handleRefreshENS)
 	}
 
 	// Versioned API eth endpoints (v1) - primary
 	apiV1Eth := router.Group("/api/v1/eth")
-	apiV1Eth.Use(auth.JWTAuthMiddleware(s.jwtService, s.db))
-	ethEndpoints(apiV1Eth)
+	ethEndpoints(apiV1Eth, auth.JWTAuthMiddleware(s.jwtService, s.db))
 
 	// Legacy API eth endpoints (unversioned) - deprecated
 	apiEth := router.Group("/api/eth")
-	apiEth.Use(auth.JWTAuthMiddleware(s.jwtService, s.db))
 	apiEth.Use(deprecation)
-	ethEndpoints(apiEth)
+	ethEndpoints(apiEth, auth.JWTAuthMiddleware(s.jwtService, s.db))
 
 	// Direct eth endpoints (no /api prefix)
 	eth := router.Group("/eth")
-	eth.Use(auth.JWTAuthMiddleware(s.jwtService, s.db))
-	ethEndpoints(eth)
+	ethEndpoints(eth, auth.ExplorerReadJWTAuthMiddleware(s.jwtService, s.db))
 
 	// JSON-RPC proxy endpoint - protected by optional JWT
 	// Support both "/" (direct access) and "/rpc" (frontend proxy)
 	// For users with multiple org memberships, use "/rpc/:org_id" to specify org
-	router.POST("/", auth.OptionalJWTAuthMiddleware(s.jwtService, s.db), s.handleJSONRPC)
-	router.POST("/rpc", auth.OptionalJWTAuthMiddleware(s.jwtService, s.db), s.handleJSONRPC)
-	router.POST("/rpc/:org_id", auth.OptionalJWTAuthMiddleware(s.jwtService, s.db), s.handleJSONRPC)
+	rpcAuth := auth.OptionalExplorerReadJWTAuthMiddleware(s.jwtService, s.db)
+	router.POST("/", rpcAuth, s.handleJSONRPC)
+	router.POST("/rpc", rpcAuth, s.handleJSONRPC)
+	router.POST("/rpc/:org_id", rpcAuth, s.handleJSONRPC)
 
 	// User disclosure endpoints - protected by JWT but accessible from external IPs
 	s.registerUserDisclosureRoutes(router)
@@ -1372,7 +1370,9 @@ func (s *Server) setupRouter() *gin.Engine {
 			// is one of the caller's orgs (403 otherwise) and that the target
 			// is a member of it (404 otherwise), GET-only, and per-request
 			// impersonation_log writes. The bare route (no /in/:org_id) is 400.
-			s.registerImpersonationRoutes(admin)
+			explorerReadAdmin := apiV1.Group("/admin", middleware.BodyLimit(MaxRequestBodySize),
+				s.localhostOnlyMiddleware(), s.adminAuthWithTokenValidator(s.jwtService.ValidateAccessTokenForExplorerRead), orgScope)
+			s.registerImpersonationRoutes(admin, explorerReadAdmin)
 
 			// Dev-only endpoints
 			admin.POST("/dev/deploy-demo-erc20", s.handleDeployDemoERC20)
@@ -1513,6 +1513,15 @@ func (s *Server) handleJSONRPC(c *gin.Context) {
 	if parseErr != nil {
 		c.JSON(parseErr.StatusCode, gin.H{"error": parseErr.Message})
 		return
+	}
+	tokenClaims, _ := c.Get("claims")
+	if claims, ok := tokenClaims.(*auth.TokenClaims); ok && claims.IsExplorerRead() {
+		// Explorer samples block timestamps without requesting full transactions.
+		blockMetadata := method == "eth_getBlockByNumber" && len(params) == 2 && params[1] == false
+		if method != "eth_blockNumber" && !blockMetadata {
+			c.JSON(http.StatusNotFound, gin.H{"error": "method not found"})
+			return
+		}
 	}
 	// RD-1308: the View-as RPC mirror serves its explicit read-method set.
 	// Reject other methods before processing.
@@ -1783,6 +1792,10 @@ func (s *Server) corsMiddleware() gin.HandlerFunc {
 // If no admin token is configured AND no JWT is provided, the middleware is a
 // no-op (dev mode) — localhost/network controls remain the only gate.
 func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
+	return s.adminAuthWithTokenValidator(s.jwtService.ValidateAccessToken)
+}
+
+func (s *Server) adminAuthWithTokenValidator(validate func(string) (*auth.TokenClaims, error)) gin.HandlerFunc {
 	expectedToken := strings.TrimSpace(s.config.AdminAPIToken)
 
 	return func(c *gin.Context) {
@@ -1820,7 +1833,7 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 				tokenString := parts[1]
 
 				// Validate the JWT (reuses the same logic as JWTAuthMiddleware).
-				claims, err := s.jwtService.ValidateAccessToken(tokenString)
+				claims, err := validate(tokenString)
 				if err != nil {
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 					c.Abort()
@@ -2588,6 +2601,14 @@ func (s *Server) getMyAdminStatus(c *gin.Context) {
 		if claims, ok := raw.(*auth.TokenClaims); ok {
 			platform = claims.PrincipalKind == auth.PrincipalHuman && s.configurationPlatformSubject(claims.Subject)
 		}
+	}
+
+	// Banned users are refused exactly as the stock admin surface refuses
+	// them: a still-valid access token must not keep an admin answer working
+	// after a ban.
+	if user.Banned {
+		c.JSON(http.StatusForbidden, gin.H{"error": "user is banned"})
+		return
 	}
 
 	isOrgAdmin, orgIDs, err := s.db.IsOrgAdmin(c.Request.Context(), user.ID)

@@ -107,6 +107,8 @@ services:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=${INDEXER_POSTGRES_PASSWORD:?INDEXER_POSTGRES_PASSWORD is required in privacy mode}
       - POSTGRES_DB=chain_indexer
+      # Bytewise ordering lets hex prefix searches use the existing indexes.
+      - POSTGRES_INITDB_ARGS=--lc-collate=C
     volumes:
       - indexer-postgres-data:/var/lib/postgresql/data
     networks:
@@ -211,7 +213,8 @@ services:
       - ENABLE_TRAVEL_RULE=true
       - EXTRA_RPC_NAMESPACES_FILE=${EXTRA_RPC_NAMESPACES_FILE:-}  # Path to JSON file with chain-specific RPC methods (opt-in; empty = skip)
       - OAUTH_FIRST_PARTY_CLIENTS=${OAUTH_FIRST_PARTY_CLIENTS:-}  # RD-993 + RD-1006: <client_id>:<bcrypt_hash>,... — see .env.production.example
-      # Org-admin volume/timing audit view of user↔user txs (default off = strict privacy).
+      # Org-admin volume/timing audit view of user↔user txs of the admin's own
+      # organizations (default off = strict privacy).
       - ORG_ADMIN_VIEW_USER_TXS=${ORG_ADMIN_VIEW_USER_TXS:-false}
       - PRIVACY_READ_PROFILE=${PRIVACY_READ_PROFILE:-}
       - INDEXER_URL=chain-indexer:50051

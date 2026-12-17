@@ -2,6 +2,10 @@ package indexerclient
 
 import (
 	"context"
+	"log/slog"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	indexerv1 "privacy-proxy/gen/go/chain_indexer/v1"
 	"privacy-proxy/internal/explorer"
@@ -91,6 +95,31 @@ func (b *Backend) GetChainStats(ctx context.Context) (*explorer.ChainStats, erro
 		return nil, err
 	}
 	return mapChainStats(resp), nil
+}
+
+// GetChainStatsFiltered reads public chain facts from the indexer only. When
+// the indexer fails, every source metric is reported unavailable; there is no
+// fallback to the indexer database. A slow indexer is waited for until the
+// caller's deadline.
+func (b *Backend) GetChainStatsFiltered(ctx context.Context, filter *explorer.VisibilityFilter) (*explorer.ChainStats, error) {
+	stats, err := b.GetChainStats(ctx)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if err != nil || stats == nil {
+		level := explorer.ChainStatsFailureLogLevel(err)
+		switch status.Code(err) {
+		case codes.Canceled, codes.DeadlineExceeded:
+			level = slog.LevelDebug
+		}
+		slog.Log(ctx, level, "explorer stats: indexer chain stats unavailable", "error", err)
+		stats = explorer.UnavailableChainStats()
+	}
+	var count explorer.TransactionCounter
+	if b.Store != nil {
+		count = b.Store.CountTransactionsFiltered
+	}
+	return explorer.ApplyChainStatsVisibility(ctx, count, *stats, filter)
 }
 
 func (b *Backend) GetSyncStatus(ctx context.Context) (*explorer.SyncStatus, error) {

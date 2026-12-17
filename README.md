@@ -2,6 +2,13 @@
 
 A privacy-preserving JSON-RPC proxy for Ethereum nodes with ZK-proof authentication and hierarchical RBAC.
 
+An [LF Decentralized Trust](https://www.lfdecentralizedtrust.org/) lab since October 2026. It was developed in the open at
+[gateway-fm/open-privacy-suite](https://github.com/gateway-fm/open-privacy-suite) from January to October 2026: 507
+merged pull requests, releases v0.5.0 to v0.13.0 and
+[eight contributors](https://github.com/gateway-fm/open-privacy-suite/graphs/contributors). That repository is now
+archived and keeps the full commit history and release notes; this one starts from a single import commit. Maintainers are listed in
+[MAINTAINERS.md](MAINTAINERS.md).
+
 **Native V2:** run `make demo-v2` and follow [the local walkthrough](docs/implementation/v2-local-demo.md).
 For deployment, use [the operational server guide](docs/implementation/v2-operational-server.md)
 and `make build-v2` or `Dockerfile.v2`. Approved files define the in-memory Go
@@ -42,7 +49,7 @@ To develop or inspect signed producer approvals with Reth, run `make demo-reth`.
 It builds and starts Reth, OPS, its frontend and fixture tools entirely in Docker,
 then prints isolated localhost URLs. Use `make demo-reth-walkthrough` for a paused
 demonstration or `make demo-reth-check` for the acceptance scenarios. See the
-[Reth developer demo](node-approvals/docker/README.md) for requirements and cleanup.
+[Reth developer demo](demo/reth-approvals/README.md) for requirements and cleanup.
 
 ## Architecture
 
@@ -173,7 +180,7 @@ This proxy implements a hierarchical Role-Based Access Control (RBAC) system for
 
 - **Multi-tenant organizations** with isolated permission hierarchies
 - **Restrictive inheritance**: Child groups can only narrow parent permissions
-- **Dual membership support**: Admin assignment and ZK-attested credentials
+- **Group membership** assigned through the admin API (or Azure AD tenant mapping)
 - **Contract ownership tracking** with special abilities
 - **Advanced Tracing**: Secure, rate-limited access to `debug_traceTransaction` and `debug_traceCall` with cross-org trace-tree validator
 - **Batch Management**: Comprehensive UI for batch-moving contracts and batch-deleting groups

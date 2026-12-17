@@ -252,69 +252,6 @@ func generateSecureCode() string {
 	return hex.EncodeToString(b)
 }
 
-// handleOAuthMockComplete handles POST /oauth/session/:id/mock-complete
-// Dev-only: instantly completes an OAuth session with a mock DID, bypassing Privado verification.
-//
-// @Summary      Complete an OAuth session with a mock DID (dev only)
-// @Description  Available only in non-production builds with mock login enabled. Instantly completes a pending OAuth session with a mock DID (optionally supplied in the body), bypassing Privado verification, and mints the authorization code. Rate-limited.
-// @Tags         OAuth SSO
-// @Accept       json
-// @Produce      json
-// @Param        id path string true "OAuth session ID"
-// @Param        request body object false "optional {\"did\":\"did:...\"} to complete as a specific mock identity"
-// @Success      200 {object} apimodels.OAuthMockCompleteResponse
-// @Failure      403 {object} apimodels.APIError "mock login not available"
-// @Failure      404 {object} apimodels.APIError "session not found or expired"
-// @Failure      409 {object} apimodels.APIError "session already completed"
-// @Failure      500 {object} apimodels.APIError "failed to complete session"
-// @Router       /oauth/session/{id}/mock-complete [post]
-func (s *Server) handleOAuthMockComplete(c *gin.Context) {
-	if s.config.IsProduction() || !s.config.AllowMockLogin {
-		c.JSON(http.StatusForbidden, gin.H{"error": "mock login not available"})
-		return
-	}
-
-	oauthSessionID := c.Param("id")
-	oauthSession := s.oauthSessionStore.GetSession(oauthSessionID)
-	if oauthSession == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "session not found or expired"})
-		return
-	}
-	if oauthSession.Code != "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "session already completed"})
-		return
-	}
-
-	// Accept optional DID from request body (for dev identity picker)
-	var body struct {
-		DID string `json:"did"`
-	}
-	_ = c.ShouldBindJSON(&body) // ignore errors — body is optional
-
-	mockDID := body.DID
-	if mockDID == "" {
-		mockDID = fmt.Sprintf("did:privado:mock_%d", time.Now().UnixNano())
-	}
-	kyc := false
-	if s.rbacAccessCtrl != nil {
-		if user, err := s.rbacAccessCtrl.EnsureUserExists(c.Request.Context(), mockDID, kyc, false); err == nil && user != nil {
-			kyc = user.KYC
-		}
-	}
-
-	code := generateSecureCode()
-	if err := s.oauthSessionStore.SetCode(oauthSessionID, code, mockDID, kyc, string(authpkg.PrincipalHuman)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to complete session"})
-		return
-	}
-
-	if oauthSession.AuthSessionID != "" {
-		_ = s.sessionStore.CompleteSession(oauthSession.AuthSessionID, "", "")
-	}
-
-	c.JSON(http.StatusOK, gin.H{"ok": true, "did": mockDID})
-}
-
 // handleOAuthSilentComplete handles POST /oauth/session/:id/silent-complete.
 //
 // RD-993 — production-safe silent SSO for explicitly-configured first-party
@@ -488,7 +425,7 @@ func (s *Server) handleOAuthSessionInfo(c *gin.Context) {
 		return
 	}
 
-	allowMock := s.config.AllowMockLogin && !s.config.IsProduction()
+	allowMock := s.mockLoginEnabled()
 	c.JSON(http.StatusOK, gin.H{
 		"auth_request": authSession.AuthRequest,
 		"allow_mock":   allowMock,
@@ -742,22 +679,14 @@ func (s *Server) handleOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	// Verify the proof and get user DID
-	var userDID string
-	if s.config.AllowMockLogin && len(jwzToken) > 5 && jwzToken[:5] == "mock." {
-		// Extract DID from mock token
-		parts := strings.Split(jwzToken, ".")
-		if len(parts) >= 2 {
-			userDID = parts[len(parts)-1]
-			if !strings.HasPrefix(userDID, "did:") {
-				userDID = "did:privado:" + userDID
-			}
-		}
-		if userDID == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid mock token format"})
-			return
-		}
-	} else {
+	// Verify the proof and get user DID. Mock tokens are accepted only by
+	// mockauth builds, as on the wallet path; a production build sends them
+	// to the verifier like any other token (RD-1444).
+	userDID, err := s.tryMockLogin(c, jwzToken)
+	if err != nil {
+		return // tryMockLogin has written the response
+	}
+	if userDID == "" {
 		userDID, err = s.privadoVerifier.VerifyJWZ(c.Request.Context(), jwzToken, authSession.AuthRequest, s.config.VerifierID)
 		if err != nil {
 			// Shared with the wallet-callback path. This used to be a second
@@ -822,7 +751,7 @@ func (s *Server) handleOAuthCallback(c *gin.Context) {
 // Exchanges authorization code for JWT access token
 //
 // @Summary      OAuth 2.0 token endpoint
-// @Description  Exchanges an authorization code for access and refresh tokens. Only grant_type=authorization_code is supported; the code, client_id, and redirect_uri must match the session, the code must be unexpired and unused (single-use). First-party clients must additionally authenticate with their client secret, via HTTP Basic (client_secret_basic) or the client_secret body parameter (client_secret_post). Accepts JSON or form-encoded bodies. Rate-limited.
+// @Description  Exchanges an authorization code for Explorer-scoped access and refresh tokens. Only grant_type=authorization_code is supported. The code, client_id, and redirect_uri must match the session, and the code must be unexpired and unused. First-party clients must additionally authenticate with their client secret via HTTP Basic (client_secret_basic) or the client_secret body parameter (client_secret_post). Accepts JSON or form-encoded bodies. Rate-limited.
 // @Tags         OAuth SSO
 // @Accept       json
 // @Accept       x-www-form-urlencoded
@@ -935,8 +864,9 @@ func (s *Server) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
-	// Issue access token (same JWT format as regular auth)
-	accessToken, err := s.jwtService.IssueAccessTokenForPrincipal(session.UserDID, session.KYC, authpkg.PrincipalKind(session.PrincipalKind), nil)
+	// Authorization-code clients share the Explorer read scope. Ordinary
+	// OPS sessions are issued by the separate sign-in flow.
+	accessToken, err := s.jwtService.IssueExplorerAccessToken(session.UserDID, session.KYC)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, apimodels.OAuthErrorResponse{
 			Error:            "server_error",
@@ -949,7 +879,7 @@ func (s *Server) handleOAuthToken(c *gin.Context) {
 	// a full re-authentication. The access token is intentionally short-lived
 	// (AccessTokenTTL = 5 min) so that banning a user takes effect within one
 	// TTL window — banned users are rejected at refresh time.
-	refreshToken, err := s.jwtService.IssueRefreshTokenForPrincipal(session.UserDID, authpkg.PrincipalKind(session.PrincipalKind))
+	refreshToken, err := s.jwtService.IssueExplorerRefreshToken(session.UserDID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, apimodels.OAuthErrorResponse{
 			Error:            "server_error",
@@ -974,6 +904,23 @@ func (s *Server) handleOAuthToken(c *gin.Context) {
 		TokenType:    "Bearer",
 		ExpiresIn:    int(AccessTokenTTL.Seconds()),
 	})
+}
+
+// handleWalletManagementRedirect sends browsers to the configured OPS UI.
+//
+// @Summary      Open OPS wallet management
+// @Description  Redirects the browser to the wallet-management page on the configured OPS frontend.
+// @Tags         OAuth
+// @Success      302 "Redirect to the OPS frontend wallet page"
+// @Failure      503 {object} apimodels.APIError "OPS frontend URL is not configured"
+// @Router       /oauth/wallet-management [get]
+func (s *Server) handleWalletManagementRedirect(c *gin.Context) {
+	frontend, err := url.Parse(s.config.FrontendURL)
+	if err != nil || frontend.Host == "" || (frontend.Scheme != "https" && frontend.Scheme != "http") {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "OPS frontend URL is not configured"})
+		return
+	}
+	c.Redirect(http.StatusFound, frontend.JoinPath("link-wallet").String())
 }
 
 // handleOAuthSessionStatus handles GET /oauth/session/:id/status - poll for OAuth session completion
@@ -1076,47 +1023,6 @@ func (s *Server) isValidRedirectURI(uri string) bool {
 	}
 
 	return false
-}
-
-// scheduleOAuthDemoAutoAuth schedules automatic OAuth session completion for demo mode
-func (s *Server) scheduleOAuthDemoAutoAuth(oauthSessionID, authSessionID string) {
-	delay := s.config.DemoAutoAuthDelay
-	if delay <= 0 || s.config.IsProduction() {
-		return
-	}
-
-	go func() {
-		time.Sleep(delay)
-
-		// Check if OAuth session still pending
-		oauthSession := s.oauthSessionStore.GetSession(oauthSessionID)
-		if oauthSession == nil || oauthSession.Code != "" {
-			return
-		}
-
-		// Generate mock DID and complete the OAuth flow
-		mockDID := fmt.Sprintf("did:privado:demo_%d", time.Now().UnixNano())
-		kyc := false
-		if s.rbacAccessCtrl != nil {
-			if user, err := s.rbacAccessCtrl.EnsureUserExists(context.Background(), mockDID, kyc, false); err == nil && user != nil {
-				kyc = user.KYC
-			}
-		}
-
-		// Generate authorization code
-		code := generateSecureCode()
-		if err := s.oauthSessionStore.SetCode(oauthSessionID, code, mockDID, kyc, string(authpkg.PrincipalHuman)); err != nil {
-			slog.Error("demo OAuth auto-auth: failed to set code", "error", err)
-			return
-		}
-
-		// Mark auth session as completed
-		if err := s.sessionStore.CompleteSession(authSessionID, "", ""); err != nil {
-			slog.Error("demo OAuth auto-auth: failed to complete auth session", "error", err)
-		}
-
-		slog.Info("demo OAuth auto-auth: session completed", "session_id", oauthSessionID, "did", mockDID)
-	}()
 }
 
 // Helper functions

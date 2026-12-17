@@ -3,6 +3,7 @@ package explorer
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"privacy-proxy/internal/explorerdata"
 	"privacy-proxy/internal/explorerprivacy"
 	"privacy-proxy/internal/readprivacyabi"
@@ -233,6 +234,7 @@ type RedactionEngine struct {
 	dynamicPayloadAllowedResolver DynamicPayloadAllowedResolver
 	logParticipantStore           LogParticipantStore
 	txDataResolver                TxDataResolver
+	adminScopeResolver            AdminScopeResolver
 	pseudonymKey                  []byte // RD-1164 #8: HMAC key for address pseudonyms (nil = unkeyed HMAC, still non-reversible)
 
 	// readProfile is the deployment-wide read privacy profile (RD-1299),
@@ -379,8 +381,10 @@ type TxDataBatchResolver interface {
 }
 
 // SetTxDataResolver wires the parent-transaction data source for the strict
-// read profile. Without it, strict drops every token-transfer and internal-call
-// row (fail closed); the standard profile never consults it.
+// read profile and for the scope of the ORG_ADMIN_VIEW_USER_TXS audit view on
+// internal calls (RD-1711). Without it, strict drops every token-transfer and
+// internal-call row, and the audit view keeps no internal call (fail closed);
+// the standard profile consults it only while the audit view is on.
 func (r *RedactionEngine) SetTxDataResolver(res TxDataResolver) {
 	r.txDataResolver = res
 }
@@ -596,7 +600,38 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 			calldataParticipants[i] = r.isViewerInCalldataABI(ctx, tx, viewerAddrs)
 		}
 	}
-	redactedTxs, err := explorerprivacy.RedactTransactions(explorerprivacy.TransactionInput{Rows: txs, Profile: r.readProfile, Detailed: visibilityMapDetailed, ViewerAddresses: viewerAddrs, LogParticipants: logParticipantTxs, CalldataParticipants: calldataParticipants, PseudonymKey: r.pseudonymKey}, ropts)
+
+	// 2d. (RD-1711) The audit view acts only on rows of an organization the
+	// viewer administers. The scope is resolved for the page when a row first
+	// needs the decision, and only while the view is on.
+	auditScope := r.lazyAdminAuditScope(ctx, viewerDID, func() map[string]bool {
+		set := make(map[string]bool)
+		for i := range txs {
+			explorerprivacy.TransactionScopeAddresses(set, &txs[i])
+		}
+		return set
+	}, ropts.AdminScopeCache)
+
+	// 2e. (RD-1715) The admin exemptions apply only to rows of contracts the
+	// viewer administers (the viewerAdminContracts set of JSON-RPC): G10 when
+	// the row calls such a contract — rbac.DecideTxEnvelope's IsAdminOnTo — or
+	// is sent by one, the transfer-count strip when `to` is one. Resolved for
+	// the page when a row first needs it, for admins only.
+	adminContracts := r.lazyAdministeredContracts(ctx, viewerDID, func() map[string]bool {
+		set := make(map[string]bool)
+		for i := range txs {
+			explorerprivacy.AddScopeAddress(set, txs[i].From)
+			if txs[i].HasRecipient() {
+				explorerprivacy.AddScopeAddress(set, *txs[i].To)
+			}
+		}
+		return set
+	}, ropts.AdminScopeCache)
+	adminOfTo := func(to *string) bool {
+		return viewerIsAdmin && to != nil && *to != "" && adminContracts()[strings.ToLower(*to)]
+	}
+
+	redactedTxs, err := explorerprivacy.RedactTransactions(explorerprivacy.TransactionInput{Rows: txs, Profile: r.readProfile, Detailed: visibilityMapDetailed, ViewerAddresses: viewerAddrs, LogParticipants: logParticipantTxs, CalldataParticipants: calldataParticipants, PseudonymKey: r.pseudonymKey, AdminContracts: adminContracts, AuditScope: auditScope}, ropts)
 	if err != nil {
 		return nil, err
 	}
@@ -606,11 +641,16 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 
 	// Strip token transfer info from transactions where the viewer lacks event access
 	// to the target contract. Token transfers are derived from Transfer event logs,
-	// so they should only be visible when the viewer has event/log access.
-	if !viewerIsAdmin {
+	// so they should only be visible when the viewer has event/log access. An
+	// admin of the target contract keeps it (RD-1715: that contract's admins only;
+	// an administered contract renders unmasked, so redacted `to` is its address).
+	stripCandidate := func(tx *Transaction) bool {
+		return tx.TokenTransferCount > 0 && tx.HasRecipient() && !adminOfTo(tx.To)
+	}
+	{
 		tokenContractAddrs := make(map[string]bool)
 		for i := range redactedTxs {
-			if redactedTxs[i].TokenTransferCount > 0 && redactedTxs[i].HasRecipient() {
+			if stripCandidate(&redactedTxs[i]) {
 				tokenContractAddrs[strings.ToLower(*redactedTxs[i].To)] = true
 			}
 		}
@@ -623,7 +663,11 @@ func (r *RedactionEngine) RedactTransactions(ctx context.Context, txs []Transact
 			if err != nil {
 				return nil, err
 			}
-			redactedTxs = explorerprivacy.ApplyTransactionEventAccess(redactedTxs, eventAccess)
+			var administered map[string]bool
+			if viewerIsAdmin {
+				administered = adminContracts()
+			}
+			redactedTxs = explorerprivacy.ApplyTransactionEventAccess(redactedTxs, eventAccess, administered)
 		}
 	}
 
@@ -679,8 +723,6 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 	if len(opts) > 0 {
 		ropts = opts[0]
 	}
-	viewerIsAdminT := ropts.ViewerIsAdmin
-
 	// RD-1299 strict read profile: a token-transfer row is a rendering of the
 	// Transfer event it derives from, so it survives only when that exact log
 	// (tx hash, log index) is admitted by the strict event predicate — the
@@ -691,7 +733,6 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 	strict := r.readProfile.Strict()
 	var strictAdmitted map[string]bool
 	if strict {
-		viewerIsAdminT = false
 		ropts.ListedTxHashes = nil
 		strictAdmitted, err = r.strictAdmittedTransferLogs(ctx, transfers, viewerDID)
 		if err != nil {
@@ -699,14 +740,31 @@ func (r *RedactionEngine) RedactTransfers(ctx context.Context, transfers []Token
 		}
 	}
 
-	rendered := explorerprivacy.RedactTransfers(explorerprivacy.TransferInput{Rows: transfers, Profile: r.readProfile, Detailed: visMapDetailed, ViewerAddresses: viewerAddrs, StrictAdmitted: strictAdmitted, PseudonymKey: r.pseudonymKey}, ropts)
+	// RD-1711: the audit view acts only on transfers of an organization the
+	// viewer administers. RD-1715: the admin exemptions (G10, the event-access
+	// strip) apply only to transfers of a token the viewer administers, or into
+	// or out of a contract they administer. Both are resolved for the page when
+	// a row first needs them.
+	scopeAddrs := func() map[string]bool {
+		set := make(map[string]bool)
+		for i := range transfers {
+			explorerprivacy.AddScopeAddress(set, transfers[i].TokenAddress)
+			explorerprivacy.AddScopeAddress(set, transfers[i].From)
+			explorerprivacy.AddScopeAddress(set, transfers[i].To)
+		}
+		return set
+	}
+	auditScope := r.lazyAdminAuditScope(ctx, viewerDID, scopeAddrs, ropts.AdminScopeCache)
+	adminContracts := r.lazyAdministeredContracts(ctx, viewerDID, scopeAddrs, ropts.AdminScopeCache)
+
+	rendered := explorerprivacy.RedactTransfers(explorerprivacy.TransferInput{Rows: transfers, Profile: r.readProfile, Detailed: visMapDetailed, ViewerAddresses: viewerAddrs, StrictAdmitted: strictAdmitted, PseudonymKey: r.pseudonymKey, AdminContracts: adminContracts, AuditScope: auditScope}, ropts)
 	result, exempt := rendered.Rows, rendered.EventAccessExempt
 
 	// Strip transfers where the viewer lacks event access to the token contract.
-	if !viewerIsAdminT && len(result) > 0 {
+	if len(result) > 0 {
 		tokenAddrs := make(map[string]bool)
-		for _, t := range result {
-			if t.TokenAddress != "" {
+		for i, t := range result {
+			if !exempt[i] && t.TokenAddress != "" {
 				tokenAddrs[strings.ToLower(t.TokenAddress)] = true
 			}
 		}
@@ -837,9 +895,39 @@ func (r *RedactionEngine) RedactInternalTransactions(ctx context.Context, itxs [
 	var parents map[string]*Transaction
 	if strict {
 		var err error
-		if parents, err = r.strictParentTxs(ctx, itxs); err != nil {
+		if parents, err = r.parentTxs(ctx, itxs); err != nil {
 			return nil, err
 		}
+	}
+
+	// RD-1711: the audit view acts only on calls whose parent transaction, and
+	// every registered contract the call touches, belong to an organization the
+	// viewer administers. Parents and scope are resolved for the page when a row
+	// first needs the decision, and only while the view is on; a failed parent
+	// lookup leaves every call without a parent (out of scope, flag-off).
+	var auditParents map[string]*Transaction
+	lazyScope := r.lazyAdminAuditScope(ctx, viewerDID, func() map[string]bool {
+		set := make(map[string]bool)
+		parents, err := r.parentTxs(ctx, itxs)
+		if err != nil {
+			slog.WarnContext(ctx, "explorer: parent lookup for the admin audit view failed; audit view withheld for this page", "error", err)
+			return set
+		}
+		auditParents = parents
+		for i := range itxs {
+			explorerprivacy.AddScopeAddress(set, itxs[i].From)
+			if itxs[i].To != nil {
+				explorerprivacy.AddScopeAddress(set, *itxs[i].To)
+			}
+		}
+		for _, p := range auditParents {
+			explorerprivacy.TransactionScopeAddresses(set, p)
+		}
+		return set
+	}, ropts.AdminScopeCache)
+	auditScope := func() (*AdminAuditScope, map[string]*Transaction) {
+		scope := lazyScope() // resolves auditParents on first use
+		return scope, auditParents
 	}
 
 	addrMap := make(map[string]bool)
@@ -875,14 +963,15 @@ func (r *RedactionEngine) RedactInternalTransactions(ctx context.Context, itxs [
 		}
 	}
 
-	return explorerprivacy.RedactInternalTransactions(explorerprivacy.InternalInput{Rows: itxs, Profile: r.readProfile, Detailed: visMapDetailed, ViewerAddresses: viewerAddrs, Parents: parents, PseudonymKey: r.pseudonymKey}, ropts)
+	return explorerprivacy.RedactInternalTransactions(explorerprivacy.InternalInput{Rows: itxs, Profile: r.readProfile, Detailed: visMapDetailed, ViewerAddresses: viewerAddrs, Parents: parents, PseudonymKey: r.pseudonymKey, AuditScope: auditScope}, ropts)
 }
 
-// strictParentTxs resolves the parent transactions of a page of internal calls
-// for the strict profile, keyed by lower-case hash: one batched lookup when the
-// data source supports it, else one lookup per distinct parent. No data source
-// or an unknown parent → absent, which admits nothing (fail closed).
-func (r *RedactionEngine) strictParentTxs(ctx context.Context, itxs []InternalTransaction) (map[string]*Transaction, error) {
+// parentTxs resolves the parent transactions of a page of internal calls
+// for the strict profile and the admin audit view scope (RD-1711), keyed by
+// lower-case hash: one batched lookup when the data source supports it, else
+// one lookup per distinct parent. No data source or an unknown parent →
+// absent, which admits nothing (fail closed).
+func (r *RedactionEngine) parentTxs(ctx context.Context, itxs []InternalTransaction) (map[string]*Transaction, error) {
 	parents := make(map[string]*Transaction)
 	if r.txDataResolver == nil {
 		return parents, nil

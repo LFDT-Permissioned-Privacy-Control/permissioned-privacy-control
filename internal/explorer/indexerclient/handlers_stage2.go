@@ -10,6 +10,8 @@ package indexerclient
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"math"
 
 	indexerv1 "privacy-proxy/gen/go/chain_indexer/v1"
@@ -78,8 +80,10 @@ func (b *Backend) listTxFeed(ctx context.Context, limit int, beforeBlock *uint64
 // GetTransactionsByAddress — indexer ListTransactions with address filter.
 // RD-1149: the indexer's opaque cursor is round-tripped verbatim, so paging
 // resumes on the exact (block, tx_index) keyset position — bare block-range
-// paging skipped a boundary block's remaining rows, and the indexer clamps
-// PageSize (~100), so next_cursor is the only reliable continuation signal.
+// paging skipped a boundary block's remaining rows. The indexer caps page_size
+// at its configured MaxPageSize (default 100) and uses its default page (25)
+// when none is sent, so a short page says nothing about exhaustion:
+// next_cursor is the only reliable continuation signal.
 // The legacy BeforeBlock and the proto's block_range.to_block are both
 // exclusive (BlockRange is half-open; 0 = unbounded), so before=N passes
 // through unchanged — except before=0, which means "nothing" and must
@@ -106,31 +110,82 @@ func (b *Backend) GetTransactionsByAddress(ctx context.Context, address string, 
 	return mapTransactions(resp.GetTransactions()), resp.GetPage().GetNextCursor(), nil
 }
 
-// GetTransactionsByBlock — indexer ListTransactions with block filter.
+// GetTransactionsByBlock reads every transaction of a block (collectTxList):
+// the whole list, an empty list for a block the indexer has pruned, or an
+// error. The indexer sends no total_count with transaction lists, so a block
+// read in more than one page is checked against the block itself once the
+// walk ends: a block that disappeared or was replaced meanwhile (a reorg)
+// fails the read instead of returning part of it.
 func (b *Backend) GetTransactionsByBlock(ctx context.Context, blockNumber uint64) ([]explorer.Transaction, error) {
-	req := &indexerv1.ListTransactionsRequest{
-		Filter: &indexerv1.ListTransactionsRequest_ByBlock{
-			ByBlock: &indexerv1.ListTransactionsRequest_BlockFilter{
-				Selector: &indexerv1.ListTransactionsRequest_BlockFilter_Number{Number: blockNumber},
+	pages := 0
+	rows, err := collectTxList(func(page *indexerv1.PageRequest) (txListPage[*indexerv1.Transaction], error) {
+		pages++
+		resp, err := b.client.ListTransactions(ctx, &indexerv1.ListTransactionsRequest{
+			Page: page,
+			Filter: &indexerv1.ListTransactionsRequest_ByBlock{
+				ByBlock: &indexerv1.ListTransactionsRequest_BlockFilter{
+					Selector: &indexerv1.ListTransactionsRequest_BlockFilter_Number{Number: blockNumber},
+				},
 			},
-		},
-	}
-	resp, err := b.client.ListTransactions(ctx, req)
+		})
+		if err != nil {
+			return txListPage[*indexerv1.Transaction]{}, err
+		}
+		return txListPage[*indexerv1.Transaction]{rows: resp.GetTransactions(), next: resp.GetPage().GetNextCursor()}, nil
+	}, txBlock)
 	if err != nil {
 		return nil, err
 	}
-	return mapTransactions(resp.GetTransactions()), nil
+	if pages > 1 && len(rows) > 0 {
+		pruned, err := b.checkBlockUnchanged(ctx, blockNumber, txBlock(rows[0]))
+		if err != nil {
+			return nil, err
+		}
+		if pruned {
+			return nil, nil
+		}
+	}
+	return mapTransactions(rows), nil
+}
+
+// checkBlockUnchanged reads the block after a walk over its transactions and
+// confirms it is the block the rows came from: it must still exist with the
+// rows' timestamp. A block pruned since reports pruned, like a list that
+// reaches pruned history.
+func (b *Backend) checkBlockUnchanged(ctx context.Context, number uint64, seen txListBlock) (pruned bool, err error) {
+	blk, err := b.client.GetBlock(ctx, &indexerv1.GetBlockRequest{
+		Selector: &indexerv1.GetBlockRequest_Number{Number: number},
+	})
+	switch {
+	case isHistoryPruned(err):
+		return true, nil
+	case isNotFound(err):
+		return false, errTxListChanged
+	case err != nil:
+		return false, err
+	}
+	if t := blk.GetTimestamp().GetSeconds(); t != 0 && seen.time != 0 && t != seen.time {
+		return false, errTxListChanged
+	}
+	return false, nil
 }
 
 // ----- Logs -----
 
+// GetLogsByTransaction reads every log of a transaction (collectTxList): the
+// whole list, an empty list for history the indexer has pruned, or an error.
 func (b *Backend) GetLogsByTransaction(ctx context.Context, txHash string) ([]explorer.Log, error) {
-	req := &indexerv1.ListLogsRequest{ByTxHash: txHash}
-	resp, err := b.client.ListLogs(ctx, req)
+	rows, err := collectTxList(func(page *indexerv1.PageRequest) (txListPage[*indexerv1.Log], error) {
+		resp, err := b.client.ListLogs(ctx, &indexerv1.ListLogsRequest{ByTxHash: txHash, Page: page})
+		if err != nil {
+			return txListPage[*indexerv1.Log]{}, err
+		}
+		return txListPage[*indexerv1.Log]{rows: resp.GetLogs(), next: resp.GetPage().GetNextCursor(), total: resp.GetTotalCount()}, nil
+	}, logBlock)
 	if err != nil {
 		return nil, err
 	}
-	return mapLogs(resp.GetLogs()), nil
+	return mapLogs(rows), nil
 }
 
 var _ explorer.TxDataBatchResolver = (*Backend)(nil)
@@ -140,10 +195,19 @@ var _ explorer.TxDataBatchResolver = (*Backend)(nil)
 // SQL fallback store's method would be promoted and answer from a different
 // data source than GetLogsByTransaction. The indexer API takes one hash per
 // ListLogs call.
+//
+// A transaction with more than MaxTxListRows logs contributes none. The strict
+// profile then admits none of its token transfers (fail closed), and the page
+// that lists them is still served: one oversized transaction must not make
+// every transfer feed and count that includes it fail.
 func (b *Backend) GetLogsByTransactions(ctx context.Context, txHashes []string) ([]explorer.Log, error) {
 	var out []explorer.Log
 	for _, h := range txHashes {
 		logs, err := b.GetLogsByTransaction(ctx, h)
+		if errors.Is(err, ErrTxListTooLarge) {
+			slog.WarnContext(ctx, "explorer: transaction log list over the row cap; its token transfers are not admitted", "max_rows", MaxTxListRows)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -216,12 +280,20 @@ func (b *Backend) GetLogs(ctx context.Context, address *string, topic0 *string, 
 
 // ----- Token transfers -----
 
+// GetTransfersByTransaction reads every token transfer of a transaction
+// (collectTxList), like GetLogsByTransaction.
 func (b *Backend) GetTransfersByTransaction(ctx context.Context, txHash string) ([]explorer.TokenTransfer, error) {
-	resp, err := b.client.ListTokenTransfers(ctx, &indexerv1.ListTokenTransfersRequest{ByTxHash: txHash})
+	rows, err := collectTxList(func(page *indexerv1.PageRequest) (txListPage[*indexerv1.TokenTransfer], error) {
+		resp, err := b.client.ListTokenTransfers(ctx, &indexerv1.ListTokenTransfersRequest{ByTxHash: txHash, Page: page})
+		if err != nil {
+			return txListPage[*indexerv1.TokenTransfer]{}, err
+		}
+		return txListPage[*indexerv1.TokenTransfer]{rows: resp.GetTransfers(), next: resp.GetPage().GetNextCursor(), total: resp.GetTotalCount()}, nil
+	}, transferBlock)
 	if err != nil {
 		return nil, err
 	}
-	return mapTokenTransfers(resp.GetTransfers()), nil
+	return mapTokenTransfers(rows), nil
 }
 
 // GetTransfersByAddress — RD-1149 cursor round-trip; see
@@ -289,14 +361,20 @@ func (b *Backend) GetAllTransfersByType(ctx context.Context, limit, offset int, 
 
 // ----- Internal transactions -----
 
+// GetInternalTransactionsByTx reads every internal transaction of a
+// transaction (collectTxList), like GetLogsByTransaction.
 func (b *Backend) GetInternalTransactionsByTx(ctx context.Context, txHash string) ([]explorer.InternalTransaction, error) {
-	resp, err := b.client.ListInternalTransactions(ctx, &indexerv1.ListInternalTransactionsRequest{
-		ByTxHash: txHash,
-	})
+	rows, err := collectTxList(func(page *indexerv1.PageRequest) (txListPage[*indexerv1.InternalTransaction], error) {
+		resp, err := b.client.ListInternalTransactions(ctx, &indexerv1.ListInternalTransactionsRequest{ByTxHash: txHash, Page: page})
+		if err != nil {
+			return txListPage[*indexerv1.InternalTransaction]{}, err
+		}
+		return txListPage[*indexerv1.InternalTransaction]{rows: resp.GetInternalTransactions(), next: resp.GetPage().GetNextCursor(), total: resp.GetTotalCount()}, nil
+	}, internalTxBlock)
 	if err != nil {
 		return nil, err
 	}
-	return mapInternalTxs(resp.GetInternalTransactions()), nil
+	return mapInternalTxs(rows), nil
 }
 
 func (b *Backend) GetInternalTransactionsByAddress(ctx context.Context, address string, limit int, offset int) ([]explorer.InternalTransaction, int64, error) {
@@ -311,16 +389,25 @@ func (b *Backend) GetInternalTransactionsByAddress(ctx context.Context, address 
 	return rows, int64(len(rows)), nil
 }
 
+// GetInternalTransactionsByBlock reads every internal transaction of a block
+// (collectTxList), like GetInternalTransactionsByTx.
 func (b *Backend) GetInternalTransactionsByBlock(ctx context.Context, blockNumber uint64) ([]explorer.InternalTransaction, error) {
-	resp, err := b.client.ListInternalTransactions(ctx, &indexerv1.ListInternalTransactionsRequest{
-		ByBlock: &indexerv1.ListInternalTransactionsRequest_BlockFilter{
-			Selector: &indexerv1.ListInternalTransactionsRequest_BlockFilter_Number{Number: blockNumber},
-		},
-	})
+	rows, err := collectTxList(func(page *indexerv1.PageRequest) (txListPage[*indexerv1.InternalTransaction], error) {
+		resp, err := b.client.ListInternalTransactions(ctx, &indexerv1.ListInternalTransactionsRequest{
+			Page: page,
+			ByBlock: &indexerv1.ListInternalTransactionsRequest_BlockFilter{
+				Selector: &indexerv1.ListInternalTransactionsRequest_BlockFilter_Number{Number: blockNumber},
+			},
+		})
+		if err != nil {
+			return txListPage[*indexerv1.InternalTransaction]{}, err
+		}
+		return txListPage[*indexerv1.InternalTransaction]{rows: resp.GetInternalTransactions(), next: resp.GetPage().GetNextCursor(), total: resp.GetTotalCount()}, nil
+	}, internalTxBlock)
 	if err != nil {
 		return nil, err
 	}
-	return mapInternalTxs(resp.GetInternalTransactions()), nil
+	return mapInternalTxs(rows), nil
 }
 
 // ----- Tokens -----

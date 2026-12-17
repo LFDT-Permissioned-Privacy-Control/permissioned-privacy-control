@@ -271,6 +271,17 @@ func (x *explorerRender) match(l rpcexecution.LocatedHistoryLog) (explorerMatche
 	}
 	return explorerMatchedLog{row: row, abi: matched, emitter: e, source: l}, true, nil
 }
+
+// administeredTarget is the administered-contract set for a row whose admin
+// decision opts already made for its target contract: the target when the
+// viewer administers it, else nothing.
+func administeredTarget(opts explorerprivacy.RedactOpts, target *string) func() map[string]bool {
+	if !opts.ViewerIsAdmin || target == nil || *target == "" {
+		return nil
+	}
+	set := map[string]bool{strings.ToLower(*target): true}
+	return func() map[string]bool { return set }
+}
 func (x *explorerRender) opts(hash string, target string) explorerprivacy.RedactOpts {
 	listed := x.result.current.Listed(common.HexToHash(hash))
 	visible := listed
@@ -389,7 +400,7 @@ func (x *explorerRender) transaction(row explorerquery.Record) (any, bool, error
 		}
 		abiParticipant = readprivacyabi.IsViewerInCalldataABI(shadow.InputData, string(em.metadata.Registry.ABI), x.own)
 	}
-	out, e := explorerprivacy.RedactTransactions(explorerprivacy.TransactionInput{Rows: []explorerdata.Transaction{shadow}, Profile: x.result.current.Profile(), Detailed: x.detailed, ViewerAddresses: x.own, LogParticipants: map[string]bool{hash: x.logParticipant(hash)}, CalldataParticipants: []bool{abiParticipant}, PseudonymKey: x.result.owner.config.PseudonymKey}, opts)
+	out, e := explorerprivacy.RedactTransactions(explorerprivacy.TransactionInput{Rows: []explorerdata.Transaction{shadow}, Profile: x.result.current.Profile(), Detailed: x.detailed, ViewerAddresses: x.own, LogParticipants: map[string]bool{hash: x.logParticipant(hash)}, CalldataParticipants: []bool{abiParticipant}, PseudonymKey: x.result.owner.config.PseudonymKey, AdminContracts: administeredTarget(opts, shadow.To)}, opts)
 	if e != nil || len(out) == 0 {
 		return nil, false, e
 	}
@@ -615,7 +626,7 @@ func (x *explorerRender) renderTransfer(t explorerdata.TokenTransfer) (explorerd
 		}
 		strict[explorerprivacy.TransferLogKey(t.TxHash, t.LogIndex)] = admitted
 	}
-	out := explorerprivacy.RedactTransfers(explorerprivacy.TransferInput{Rows: []explorerdata.TokenTransfer{t}, Profile: x.result.current.Profile(), Detailed: x.detailed, ViewerAddresses: x.own, StrictAdmitted: strict, PseudonymKey: x.result.owner.config.PseudonymKey}, opts)
+	out := explorerprivacy.RedactTransfers(explorerprivacy.TransferInput{Rows: []explorerdata.TokenTransfer{t}, Profile: x.result.current.Profile(), Detailed: x.detailed, ViewerAddresses: x.own, StrictAdmitted: strict, PseudonymKey: x.result.owner.config.PseudonymKey, AdminContracts: administeredTarget(opts, &t.TokenAddress)}, opts)
 	if len(out.Rows) == 0 {
 		return t, false, nil
 	}

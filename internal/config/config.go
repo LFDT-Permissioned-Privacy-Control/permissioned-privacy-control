@@ -222,10 +222,17 @@ func (e *ExtraRPCNamespaces) Passthrough() []string {
 	return out
 }
 
+// DefaultGetLogsParticipantBatchSize is the default number of calls per upstream participant batch.
+const DefaultGetLogsParticipantBatchSize = 100
+
 type Config struct {
 	Version     string // Set by cmd/server/main.go from build-time constant
 	NodeURL     string
 	DatabaseURL string
+
+	// GetLogsParticipantBatchSize limits calls per upstream participant lookup batch.
+	GetLogsParticipantBatchSize int
+
 	// DB connection pool sizing (RD-1112). DBMaxIdleConns defaults to
 	// DBMaxOpenConns to avoid connection churn; size DBMaxOpenConns so N
 	// replicas stay under Postgres max_connections.
@@ -406,9 +413,11 @@ type Config struct {
 	// Audit configuration
 	AuditLogParams bool // If true, log redacted request parameters in access_logs (default: false)
 
-	// OrgAdminViewUserTxs, when true, lets org admins see user↔user transaction
-	// rows (both-sides-private transfers, deploys, internal txs) in the explorer
-	// with value/amount preserved. Counterparty addresses still render as
+	// OrgAdminViewUserTxs, when true, lets admins see user↔user transaction
+	// rows (both-sides-private transfers, deploys, internal txs) of the
+	// organizations they administer in the explorer, with value/amount
+	// preserved; other organizations' rows are rendered as with the flag off
+	// (REDACTION_SPEC §3.8). Counterparty addresses still render as
 	// [PRIVATE] — this grants a volume/timing audit view, NOT real-address
 	// visibility (that is deferred to a dedicated compliance role). Default
 	// false = strict privacy (such rows are dropped). Every request that
@@ -809,6 +818,11 @@ func Load() *Config {
 		panic(fmt.Sprintf("RPC_API_KEY_HEADER %q is invalid: must match ^[A-Za-z0-9-]+$", rpcAPIKeyHeader))
 	}
 
+	getLogsBatchSize, err := strconv.Atoi(getEnv("GET_LOGS_PARTICIPANT_BATCH_SIZE", strconv.Itoa(DefaultGetLogsParticipantBatchSize)))
+	if err != nil || getLogsBatchSize < 1 {
+		panic("GET_LOGS_PARTICIPANT_BATCH_SIZE must be a positive integer")
+	}
+
 	dbMaxOpen := getEnvInt("DB_MAX_OPEN_CONNS", 50)
 	dbMaxIdle := getEnvInt("DB_MAX_IDLE_CONNS", dbMaxOpen) // default = MaxOpen to avoid connection churn
 	dbPoolErr := poolEnvError()
@@ -845,6 +859,7 @@ func Load() *Config {
 	return &Config{
 		NodePolicy:                          loadNodePolicy(os.Getenv),
 		NodeURL:                             getEnv("NODE_URL", "http://localhost:8545"),
+		GetLogsParticipantBatchSize:         getLogsBatchSize,
 		DatabaseURL:                         databaseURL,
 		DBMaxOpenConns:                      dbMaxOpen,
 		DBMaxIdleConns:                      dbMaxIdle,

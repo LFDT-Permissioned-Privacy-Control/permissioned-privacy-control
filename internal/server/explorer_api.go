@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"privacy-proxy/internal/apimodels"
 	"privacy-proxy/internal/auth"
@@ -68,10 +70,12 @@ func (s *Server) registerExplorerRoutes(router *gin.Engine) {
 	explorer := router.Group("/api/v1/explorer")
 	explorer.Use(middleware.BodyLimit(MaxRequestBodySize))
 	explorer.Use(s.localhostOnlyMiddleware())
-	explorer.Use(auth.OptionalJWTAuthMiddleware(s.jwtService, s.db))
 	// G15: Redact Ethereum addresses from access log paths
 	explorer.Use(explorerLogRedactionMiddleware())
-	s.bindExplorerEndpoints(explorer)
+	s.bindExplorerEndpoints(
+		explorer.Group("", auth.OptionalExplorerReadJWTAuthMiddleware(s.jwtService, s.db)),
+		explorer.Group("", auth.OptionalJWTAuthMiddleware(s.jwtService, s.db)),
+	)
 }
 
 // bindExplorerEndpoints attaches every explorer handler to the given route
@@ -81,7 +85,7 @@ func (s *Server) registerExplorerRoutes(router *gin.Engine) {
 // different middleware chain (tier-2 admin gate + viewer-DID override). Keep
 // parametric-vs-specific ordering identical to the production tree to avoid
 // Gin route-precedence surprises.
-func (s *Server) bindExplorerEndpoints(rg *gin.RouterGroup) {
+func (s *Server) bindExplorerEndpoints(rg, writes *gin.RouterGroup) {
 	rg.GET("/viewable-addresses", s.getViewableAddresses)
 
 	// Resolve address_id to real address (for explorer backend internal use)
@@ -150,7 +154,7 @@ func (s *Server) bindExplorerEndpoints(rg *gin.RouterGroup) {
 	rg.GET("/sync/catchup", s.getExplorerCatchupProgress)
 
 	// Indexing
-	rg.POST("/index/block/:number", s.indexExplorerBlock)
+	writes.POST("/index/block/:number", s.indexExplorerBlock)
 }
 
 // getViewerIdentity was removed in RD-1028. It read the viewer DID only from
@@ -253,7 +257,7 @@ func (s *Server) buildRedactOptsForViewer(ctx context.Context, viewerDID string)
 	filter := s.buildVisibilityFilter(ctx, viewerDID, viewerIsAdmin)
 	opts := redactOptsFromFilter(filter)
 	opts.ViewerIsAdmin = viewerIsAdmin
-	s.applyAdminTxView(&opts)
+	s.applyAdminTxView(ctx, &opts)
 	return opts
 }
 
@@ -261,10 +265,19 @@ func (s *Server) buildRedactOptsForViewer(ctx context.Context, viewerDID string)
 // into RedactOpts and ensures a RedactStats is attached whenever any
 // audit-relevant code path may fire. Keeping this in one place means every
 // opts builder gets identical treatment.
-func (s *Server) applyAdminTxView(opts *explorer.RedactOpts) {
+func (s *Server) applyAdminTxView(ctx context.Context, opts *explorer.RedactOpts) {
 	// Strict wins (RD-1299): the audit view never applies under the strict
-	// read profile, whatever ORG_ADMIN_VIEW_USER_TXS says.
-	opts.OrgAdminViewUserTxs = s.orgAdminViewUserTxsEffective()
+	// read profile, whatever ORG_ADMIN_VIEW_USER_TXS says. View as never
+	// applies it either (RD-1711): it would show the target's audit scope —
+	// possibly another organization's rows — to the acting admin, and record
+	// the target as the actor.
+	opts.OrgAdminViewUserTxs = s.orgAdminViewUserTxsEffective() && !impersonatedRequest(ctx)
+	if opts.ViewerIsAdmin && !s.readProfile().Strict() && opts.AdminScopeCache == nil {
+		// An admin's rows are checked against what they administer (RD-1711,
+		// RD-1715): one resolution per address per request, across every
+		// redaction pass the handler makes with these opts.
+		opts.AdminScopeCache = explorer.NewAdminScopeCache()
+	}
 	if opts.Stats == nil {
 		opts.Stats = &explorer.RedactStats{}
 	}
@@ -306,25 +319,35 @@ func (s *Server) auditAdminUserTxView(c *gin.Context, viewerDID, endpoint, targe
 // A viewer is considered admin if they have 'admin' in group_access.claims
 // (HasAdminClaim) OR are a member of an is_org_admin group (IsOrgAdmin).
 func (s *Server) isViewerAdmin(ctx context.Context, viewerDID string) bool {
+	isAdmin, _ := s.viewerAdminStatus(ctx, viewerDID)
+	return isAdmin
+}
+
+// viewerAdminStatus is isViewerAdmin that also reports a failed lookup. An
+// error always comes with false, so a caller that ignores it fails closed.
+func (s *Server) viewerAdminStatus(ctx context.Context, viewerDID string) (bool, error) {
 	if viewerDID == "" {
-		return false
+		return false, nil
 	}
 	user, err := s.db.GetUserByExternalID(ctx, viewerDID)
-	if err != nil || user == nil {
-		return false
+	if err != nil {
+		return false, fmt.Errorf("viewer: %w", err)
+	}
+	if user == nil {
+		return false, nil
 	}
 	isAdmin, err := s.db.HasAdminClaim(ctx, user.ID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("admin claim: %w", err)
 	}
 	if isAdmin {
-		return true
+		return true, nil
 	}
 	isOrgAdmin, _, err := s.db.IsOrgAdmin(ctx, user.ID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("org admin: %w", err)
 	}
-	return isOrgAdmin
+	return isOrgAdmin, nil
 }
 
 // getExplorerChainID returns the chain ID reported to the explorer backend.
@@ -340,10 +363,19 @@ func (s *Server) getExplorerChainID(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"chain_id": 1})
 }
 
+// explorerStatsTimeout caps GET /api/v1/explorer/stats. It is a safety net,
+// not a performance target: a hung query must not hold database connections
+// or pile up with every poll. Below it, slow but working steps are waited
+// for and never replaced by "unavailable", so large chains on modest hardware
+// still get their numbers. The stats card loads on its own, so nothing else
+// on the page waits for it. The explorer's stats proxy timeout must be longer.
+// A variable only so tests can shorten it.
+var explorerStatsTimeout = 5 * time.Second
+
 // getExplorerStats returns chain-wide aggregate statistics.
 //
 // @Summary      Chain statistics
-// @Description  Returns chain-wide aggregate counts (blocks, transactions, addresses, tokens). Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: totals reflect only rows the viewer may see, so a restricted viewer sees smaller counts than the raw chain totals.
+// @Description  Returns public block statistics and the totals the viewer may see. The unavailable list names metrics whose zero values are placeholders: a metric is unavailable when its source fails or the request exceeds its safety limit of a few seconds (slow answers are otherwise waited for), while the indexer backfills history, and, for any privacy-scoped viewer, for the token total (raw chain totals would include rows the viewer cannot see). totalTransactions for a scoped viewer equals the total of their paginated transaction list (exact under the strict read profile; under the standard profile both may slightly overcount the rows shown); totalAddresses is the number of known addresses visible to them. View-as returns public block statistics only. Private network only (serves the explorer backend); not reachable through the public ingress.
 // @Tags         Explorer
 // @Produce      json
 // @Success      200 {object} explorer.ChainStats
@@ -351,13 +383,33 @@ func (s *Server) getExplorerChainID(c *gin.Context) {
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/stats [get]
 func (s *Server) getExplorerStats(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	if s.explorerStore == nil {
 		respondServiceUnavailable(c, "explorer store not configured")
 		return
 	}
+	ctx := c.Request.Context()
+	statsCtx, stopStats := context.WithTimeout(ctx, explorerStatsTimeout)
+	defer stopStats()
 	viewerDID := s.getViewerDIDFromRequest(c)
-	filter := s.buildVisibilityFilter(c.Request.Context(), viewerDID, s.isViewerAdmin(c.Request.Context(), viewerDID))
-	stats, err := s.explorerStore.GetChainStatsFiltered(c.Request.Context(), filter)
+	// View-as is organization-pinned. Its target's global private totals
+	// are not part of that view; only public chain statistics can be used.
+	filter := &explorer.VisibilityFilter{AllPrivate: true}
+	if !isImpersonating(c) {
+		var scopeErr error
+		filter, scopeErr = s.buildChainStatsVisibility(statsCtx, viewerDID)
+		if scopeErr != nil {
+			slog.Log(ctx, explorer.ChainStatsFailureLogLevel(scopeErr), "explorer stats visibility unavailable", "error", scopeErr)
+		}
+	}
+	stats, err := s.explorerStore.GetChainStatsFiltered(statsCtx, filter)
+	if ctx.Err() != nil {
+		return
+	}
+	if errors.Is(statsCtx.Err(), context.DeadlineExceeded) {
+		c.JSON(http.StatusOK, explorer.UnavailableChainStats())
+		return
+	}
 	if err != nil {
 		respondInternalErrorAndLog(c, "failed to get chain stats",
 			"explorer: GetChainStatsFiltered failed",
@@ -365,6 +417,26 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, stats)
+}
+
+// buildChainStatsVisibility resolves the filter of the viewer's transaction
+// list, so the stats total is the same count as that list's total. A failed
+// lookup or a missed deadline leaves ChainStatsVisibilityKnown unset and the
+// scoped totals unavailable, instead of counting a narrower filter.
+func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string) (*explorer.VisibilityFilter, error) {
+	viewerIsAdmin, err := s.viewerAdminStatus(ctx, viewerDID)
+	filter := &explorer.VisibilityFilter{AllPrivate: true}
+	if err == nil {
+		filter, err = s.resolveVisibilityFilter(ctx, viewerDID, viewerIsAdmin)
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return &explorer.VisibilityFilter{AllPrivate: true}, err
+	}
+	filter.ChainStatsVisibilityKnown = true
+	return filter, nil
 }
 
 // maxExplorerPageLimit caps the page size of explorer list endpoints (RD-1179).
@@ -398,7 +470,7 @@ func clampExplorerOffset(offset int) int {
 // getExplorerBlocks returns a page of recent blocks, newest first.
 //
 // @Summary      List recent blocks
-// @Description  Returns a page of blocks, newest first. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: each block's transactionCount reflects only transactions the viewer may see.
+// @Description  Returns a page of blocks, newest first. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: each block's transactionCount reflects only transactions the viewer may see. When INDEXER_URL is set, a privacy-filtered transactionCount is 0 for a block with more than 20,000 transactions.
 // @Tags         Explorer
 // @Produce      json
 // @Param        limit query int false "Max blocks to return" default(25)
@@ -437,7 +509,7 @@ func (s *Server) getExplorerBlocks(c *gin.Context) {
 // getExplorerBlock returns a single block by its number.
 //
 // @Summary      Get block by number
-// @Description  Returns a single block by number. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see.
+// @Description  Returns a single block by number. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, when INDEXER_URL is set, for a block with more than 20,000 transactions).
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
@@ -485,7 +557,7 @@ func (s *Server) getExplorerBlock(c *gin.Context) {
 // getExplorerBlockByHash returns a single block by its hash.
 //
 // @Summary      Get block by hash
-// @Description  Returns a single block by its hash. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see.
+// @Description  Returns a single block by its hash. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, when INDEXER_URL is set, for a block with more than 20,000 transactions).
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Block hash (0x-prefixed)"
@@ -574,18 +646,29 @@ func (s *Server) getViewerDIDFromRequest(c *gin.Context) string {
 // computes it once and reuses it for RedactOpts.ViewerIsAdmin; here it selects
 // which addresses drive the transfer-participant union.
 func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, viewerIsAdmin bool) *explorer.VisibilityFilter {
+	filter, _ := s.resolveVisibilityFilter(ctx, viewerDID, viewerIsAdmin)
+	return filter
+}
+
+// resolveVisibilityFilter builds the filter of buildVisibilityFilter and also
+// reports every lookup that failed. A failure never widens the filter: the
+// list uses it as built (fewer rows), while chain stats treat it as unknown.
+func (s *Server) resolveVisibilityFilter(ctx context.Context, viewerDID string, viewerIsAdmin bool) (*explorer.VisibilityFilter, error) {
+	var lookupErrs []error
 	// All contracts are private by default — use allowlist mode.
 	// Only addresses the viewer has VisibilityFull on are shown.
 
 	// 1. Get all registered org contracts
 	orgAddrs, err := s.db.GetAllRegisteredAddresses(ctx)
 	if err != nil {
+		lookupErrs = append(lookupErrs, fmt.Errorf("registered addresses: %w", err))
 		orgAddrs = []string{}
 	}
 
 	// 2. Get all linked user EOAs
 	userAddrs, err := s.db.GetAllLinkedEOAAddresses(ctx)
 	if err != nil {
+		lookupErrs = append(lookupErrs, fmt.Errorf("linked addresses: %w", err))
 		userAddrs = []string{}
 	}
 
@@ -599,23 +682,26 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 	}
 
 	if len(allAddrs) == 0 {
-		return filter
+		return filter, errors.Join(lookupErrs...)
 	}
 
 	visMap, err := s.db.GetBatchVisibility(ctx, viewerDID, allAddrs)
 	if err != nil {
-		return filter
+		return filter, errors.Join(append(lookupErrs, fmt.Errorf("visibility: %w", err))...)
 	}
 
 	// Detailed reasons distinguish ownership from contract/admin visibility.
-	visMapDetailed, _ := s.db.GetBatchVisibilityDetailed(ctx, viewerDID, allAddrs)
+	visMapDetailed, err := s.db.GetBatchVisibilityDetailed(ctx, viewerDID, allAddrs)
+	if err != nil {
+		lookupErrs = append(lookupErrs, fmt.Errorf("detailed visibility: %w", err))
+	}
 
 	// RD-1299 strict read profile: rows survive only for the viewer's own
 	// linked addresses (a transaction participant) — no contract/admin visibility, no visibleTo shares, no RD-1009
 	// transfer-participant union — so lists, counts and stats match the
 	// participant rule the redactor and the RPC apply.
 	if s.readProfile().Strict() {
-		return strictVisibilityFilter(filter, visMapDetailed)
+		return strictVisibilityFilter(filter, visMapDetailed), errors.Join(lookupErrs...)
 	}
 
 	visibleSet := make(map[string]bool, len(visMap))
@@ -637,7 +723,9 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 	// should appear in regular explorer views.
 	if viewerDID != "" {
 		visibleTxHashes, err := s.db.GetVisibleTxHashesForDID(ctx, viewerDID)
-		if err == nil && len(visibleTxHashes) > 0 {
+		if err != nil {
+			lookupErrs = append(lookupErrs, fmt.Errorf("visibleTo hashes: %w", err))
+		} else if len(visibleTxHashes) > 0 {
 			filter.VisibleTxHashes = visibleTxHashes
 			// The genuine listings, kept apart from the transfer union below:
 			// only these may count as "the sender listed this viewer on this
@@ -656,17 +744,26 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 	// redactOptsFromFilter) keeps the redactor's bothHidden branch from dropping
 	// the row across the list / by-hash / internal / logs surfaces.
 	//
-	// Admins use all Full addresses as transfer-union drivers. Other viewers
-	// use their own addresses; the bounded both-sides-visible scan below
-	// separately preserves coherence for transfers they can already see.
-	unionDrivers := fullVisible
-	if len(fullVisible) > 0 && !viewerIsAdmin {
-		unionDrivers = make([]string, 0, len(fullVisible))
-		for addr, meta := range visMapDetailed {
-			if meta.Level == explorer.VisibilityFull &&
-				meta.Reason == explorer.ReasonOwnAddress {
-				unionDrivers = append(unionDrivers, addr)
-			}
+	// Drivers are the viewer's own addresses, plus, for an admin, the
+	// contracts they administer (RD-1715: not every Full address — a contract
+	// an admin only sees through a plain grant drives no union, as for any
+	// other grant holder). The bounded both-sides-visible scan below
+	// separately preserves coherence for transfers the viewer can already see.
+	var administered map[string]bool
+	if len(fullVisible) > 0 && viewerIsAdmin {
+		if resolved, err := s.db.ResolveAdministeredContracts(ctx, viewerDID, fullVisible); err != nil {
+			lookupErrs = append(lookupErrs, fmt.Errorf("administered contracts: %w", err))
+		} else {
+			administered = resolved
+		}
+	}
+	unionDrivers := make([]string, 0, len(fullVisible))
+	for addr, meta := range visMapDetailed {
+		if meta.Level != explorer.VisibilityFull {
+			continue
+		}
+		if meta.Reason == explorer.ReasonOwnAddress || administered[addr] {
+			unionDrivers = append(unionDrivers, addr)
 		}
 	}
 
@@ -692,12 +789,16 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 		if transferTxs, err := s.explorerStore.FindTransferParticipantTxs(
 			ctx, unionDrivers, nil /* beforeBlock */, transferParticipantUnionLimit); err == nil {
 			addUnion(transferTxs)
+		} else {
+			lookupErrs = append(lookupErrs, fmt.Errorf("transfer participants: %w", err))
 		}
 	}
-	if remaining := transferParticipantUnionLimit - unionAdded; remaining > 0 && len(fullVisible) > 0 && !viewerIsAdmin {
+	if remaining := transferParticipantUnionLimit - unionAdded; remaining > 0 && len(fullVisible) > 0 {
 		// Event access needs a contract grant, and a grant makes the contract
 		// Full, so the viewer's event-access tokens are among fullVisible.
-		if access, err := s.db.GetBatchEventAccess(ctx, viewerDID, fullVisible); err == nil {
+		if access, err := s.db.GetBatchEventAccess(ctx, viewerDID, fullVisible); err != nil {
+			lookupErrs = append(lookupErrs, fmt.Errorf("event access: %w", err))
+		} else {
 			tokens := make([]string, 0, len(access))
 			for addr, ok := range access {
 				if ok {
@@ -714,12 +815,14 @@ func (s *Server) buildVisibilityFilter(ctx context.Context, viewerDID string, vi
 				if between, err := s.explorerStore.FindTransferTxsBetween(
 					ctx, sides, tokens, nil /* beforeBlock */, remaining); err == nil {
 					addUnion(between)
+				} else {
+					lookupErrs = append(lookupErrs, fmt.Errorf("transfers between visible parties: %w", err))
 				}
 			}
 		}
 	}
 
-	return filter
+	return filter, errors.Join(lookupErrs...)
 }
 
 // strictVisibilityFilter completes the SQL allowlist for the strict read
@@ -784,7 +887,7 @@ func (s *Server) getExplorerTransactions(c *gin.Context) {
 	// stripping values, etc.) — the SQL filter only drops entire rows.
 	opts := redactOptsFromFilter(filter)
 	opts.ViewerIsAdmin = viewerIsAdmin
-	s.applyAdminTxView(&opts)
+	s.applyAdminTxView(c.Request.Context(), &opts)
 	redacted, err := s.explorerRedactor.RedactTransactions(c.Request.Context(), txs, viewerDID, opts)
 	if err != nil {
 		respondInternalErrorAndLog(c, "redaction failed",
@@ -1299,13 +1402,13 @@ func (s *Server) indexExplorerBlock(c *gin.Context) {
 // getExplorerBlockTransactions returns the transactions in a block.
 //
 // @Summary      Transactions in a block
-// @Description  Returns the transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transactions the viewer cannot see are dropped and surviving rows are redacted per the viewer's visibility. A transaction may also be kept because of one of its token transfers (for example a transfer into a contract the viewer manages); such a row shows no address the viewer could not already see.
+// @Description  Returns the transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transactions the viewer cannot see are dropped and surviving rows are redacted per the viewer's visibility. A transaction may also be kept because of one of its token transfers (for example a transfer into a contract the viewer manages); such a row shows no address the viewer could not already see. The list covers every transaction of the block, and is empty when the Indexer has pruned the block from its history. When INDEXER_URL is set, a block with more than 20,000 transactions answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
 // @Success      200 {array} explorer.Transaction
 // @Failure      400 {object} apimodels.APIError "invalid block number"
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 transactions"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/blocks/{number}/transactions [get]
 func (s *Server) getExplorerBlockTransactions(c *gin.Context) {
@@ -1347,13 +1450,13 @@ func (s *Server) getExplorerBlockTransactions(c *gin.Context) {
 // getExplorerBlockInternalTxs returns the internal transactions in a block.
 //
 // @Summary      Internal transactions in a block
-// @Description  Returns the internal (trace) transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames fully hidden from the viewer are dropped and surviving rows are redacted per the viewer's visibility.
+// @Description  Returns the internal (trace) transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames fully hidden from the viewer are dropped and surviving rows are redacted per the viewer's visibility. The list covers every frame of the block, and is empty when the Indexer has pruned the block from its history. When INDEXER_URL is set, a block with more than 20,000 frames answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
 // @Success      200 {array} explorer.InternalTransaction
 // @Failure      400 {object} apimodels.APIError "invalid block number"
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 frames"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/blocks/{number}/internal [get]
 func (s *Server) getExplorerBlockInternalTxs(c *gin.Context) {
@@ -1478,7 +1581,7 @@ func (s *Server) getExplorerTransactionsPaginated(c *gin.Context) {
 	// Field-level redaction still needed for address masking and value stripping.
 	pOpts := redactOptsFromFilter(filter)
 	pOpts.ViewerIsAdmin = viewerIsAdmin
-	s.applyAdminTxView(&pOpts)
+	s.applyAdminTxView(c.Request.Context(), &pOpts)
 	redacted, err := s.explorerRedactor.RedactTransactions(c.Request.Context(), txs, viewerDID, pOpts)
 	if err != nil {
 		respondInternalErrorAndLog(c, "redaction failed",
@@ -1500,12 +1603,12 @@ func (s *Server) getExplorerTransactionsPaginated(c *gin.Context) {
 // getExplorerTransactionInternal returns the internal transactions of a tx.
 //
 // @Summary      Internal transactions for a transaction
-// @Description  Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant.
+// @Description  Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant. The list holds every frame of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 frames answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
 // @Success      200 {array} explorer.InternalTransaction
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 frames"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/transactions/{hash}/internal [get]
 func (s *Server) getExplorerTransactionInternal(c *gin.Context) {
@@ -1557,12 +1660,12 @@ func (s *Server) getExplorerTransactionInternal(c *gin.Context) {
 // getExplorerTransactionTransfers returns the token transfers of a tx.
 //
 // @Summary      Token transfers for a transaction
-// @Description  Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility.
+// @Description  Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility. The list holds every transfer of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 transfers answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
 // @Success      200 {array} explorer.TokenTransfer
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 transfers"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/transactions/{hash}/transfers [get]
 func (s *Server) getExplorerTransactionTransfers(c *gin.Context) {
@@ -1600,12 +1703,12 @@ func (s *Server) getExplorerTransactionTransfers(c *gin.Context) {
 // getExplorerTransactionLogs returns the event logs of a tx.
 //
 // @Summary      Event logs for a transaction
-// @Description  Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered.
+// @Description  Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered. The list holds every log of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 logs answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
 // @Success      200 {array} explorer.Log
-// @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
+// @Failure      500 {object} apimodels.APIError "lookup or redaction failed, or more than 20,000 logs"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/transactions/{hash}/logs [get]
 func (s *Server) getExplorerTransactionLogs(c *gin.Context) {
@@ -2129,6 +2232,7 @@ func (s *Server) getExplorerAddressIsContract(c *gin.Context) {
 // @Param        to query int false "End block (inclusive)"
 // @Param        limit query int false "Max rows to return (1-1000)" default(100)
 // @Success      200 {array} explorer.Log
+// @Failure      400 {object} apimodels.APIError "the chain-data source rejects the query (for example, no filter)"
 // @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/logs [get]
@@ -2168,6 +2272,14 @@ func (s *Server) getExplorerLogs(c *gin.Context) {
 
 	logs, err := s.explorerStore.GetLogs(c.Request.Context(), address, topic0, fromBlock, toBlock, limit)
 	if err != nil {
+		// The indexer refuses some queries outright, for example one with no
+		// address, topic or block range: the caller's error, not a failure.
+		if st, ok := grpcstatus.FromError(err); ok && st.Code() == grpccodes.InvalidArgument {
+			respondBadRequestAndLog(c, "invalid log query",
+				"explorer: GetLogs rejected by the indexer",
+				"address", address, "topic0", topic0, "from_block", fromBlock, "to_block", toBlock, "err", err)
+			return
+		}
 		respondInternalErrorAndLog(c, "failed to get logs",
 			"explorer: GetLogs failed",
 			"address", address, "topic0", topic0, "from_block", fromBlock, "to_block", toBlock, "limit", limit, "err", err)

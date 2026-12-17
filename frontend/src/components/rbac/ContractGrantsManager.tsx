@@ -91,6 +91,7 @@ export default function ContractGrantsManager({
   const [grants, setGrants] = useState<GrantWithGroup[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingGrant, setEditingGrant] = useState<{ grant: GrantWithGroup, mode: 'functions' | 'events' } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GrantWithGroup | null>(null);
@@ -118,6 +119,7 @@ export default function ContractGrantsManager({
   const loadData = async () => {
     try {
       setLoading(true);
+      setLoadError(false);
       // Load grants and groups in parallel
       const [grantsRes, groupsRes] = await Promise.all([
         rbacApi.contracts.listGrants(orgId, contractAddress),
@@ -125,7 +127,13 @@ export default function ContractGrantsManager({
       ]);
 
       const grantsData = grantsRes.data || [];
-      const groupsWithAccess = groupsRes.data?.data || [];
+      let groupPage = groupsRes.data;
+      const groupsWithAccess = [...(groupPage?.data || [])];
+      while (groupPage?.data?.length && groupsWithAccess.length < groupPage.total) {
+        const response = await rbacApi.groups.list(orgId, { offset: groupsWithAccess.length });
+        groupPage = response.data;
+        groupsWithAccess.push(...(groupPage?.data || []));
+      }
       const groupsData = groupsWithAccess.map((gwa: GroupWithAccess) => gwa.group);
       setGroups(groupsData);
 
@@ -150,8 +158,10 @@ export default function ContractGrantsManager({
 
       setGrants(grantsWithGroups);
     } catch (error) {
-      console.error('Failed to load grants:', error);
+      console.error('Failed to load contract permissions:', error);
+      setLoadError(true);
       setGrants([]);
+      setGroups([]);
     } finally {
       setLoading(false);
     }
@@ -216,6 +226,7 @@ export default function ContractGrantsManager({
   };
 
   const existingGrantGroupIds = grants.map(g => g.group_id);
+  const orgAdminGroups = groups.filter(group => group.is_org_admin);
 
   // Parse ABI to extract function selectors and per-selector input param names.
   const { abiFunctions, abiFunctionParams } = useMemo(() => {
@@ -325,7 +336,7 @@ export default function ContractGrantsManager({
       <div className="p-3 rounded-lg bg-sky-50 border border-sky-200 flex items-start gap-2">
         <Info className="w-4 h-4 text-sky-600 mt-0.5 flex-shrink-0" />
         <p className="text-xs text-sky-700">
-          Groups define claims (admin, deploy, upgrade) in the Groups tab. Adding a group here grants its members access to this contract with their group's claims. You can also restrict access to specific functions.
+          Org-admin groups receive access through their organization role. Contract grants give other groups access and can limit functions. RPC method permissions still apply.
         </p>
       </div>
 
@@ -472,7 +483,9 @@ export default function ContractGrantsManager({
           <div className="flex items-center justify-center py-12">
             <Loader2 className="w-6 h-6 text-neutral-400 animate-spin" />
           </div>
-        ) : grants.length === 0 ? (
+        ) : loadError ? (
+          <p role="alert" className="text-sm text-error-dark">Could not load contract permissions.</p>
+        ) : orgAdminGroups.length === 0 && grants.length === 0 ? (
           <div className="text-center py-8 border border-dashed border-neutral-200 rounded-lg">
             <Users className="w-8 h-8 text-neutral-400 mx-auto mb-2" />
             <p className="text-sm text-neutral-500 mb-3">
@@ -487,6 +500,22 @@ export default function ContractGrantsManager({
           </div>
         ) : (
           <div className="space-y-2">
+            {orgAdminGroups.map(group => (
+              <div key={group.id} className="p-4 border border-neutral-200 rounded-lg">
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-lg bg-neutral-100 flex items-center justify-center">
+                    <Shield className="w-4 h-4 text-primary" />
+                  </div>
+                  <div>
+                    <h4 className="font-medium text-neutral-900">{group.name}</h4>
+                    <p className="text-xs text-neutral-500 mt-0.5">Access from org-admin role</p>
+                  </div>
+                </div>
+                <p className="mt-2 text-sm text-neutral-700">
+                  All functions · admin, deploy, upgrade
+                </p>
+              </div>
+            ))}
             {grants.map(grant => (
               <div
                 key={grant.id}
@@ -501,6 +530,9 @@ export default function ContractGrantsManager({
                       <h4 className="font-medium text-neutral-900">
                         {grant.group?.name || 'Unknown Group'}
                       </h4>
+                      {grant.group?.is_org_admin && (
+                        <p className="text-xs text-neutral-500">Explicit contract grant · Org-admin role access still applies</p>
+                      )}
                       {grant.group && (
                         <p className="text-xs text-neutral-400 mt-0.5">
                           {grant.group.path}
@@ -516,7 +548,7 @@ export default function ContractGrantsManager({
                           size="sm"
                           onClick={() => setDeleteTarget(grant)}
                           className="text-error-dark hover:text-error-dark hover:bg-error-light"
-                          title="Remove group access"
+                          title={grant.group?.is_org_admin ? 'Remove contract grant' : 'Remove group access'}
                         >
                           <Trash2 className="w-4 h-4" />
                         </Button>
@@ -700,8 +732,10 @@ export default function ContractGrantsManager({
       <ConfirmDialog
         open={!!deleteTarget}
         onOpenChange={open => !open && setDeleteTarget(null)}
-        title="Remove Group Access"
-        description={`Are you sure you want to remove "${deleteTarget?.group?.name || 'this group'}" access to this contract?`}
+        title={deleteTarget?.group?.is_org_admin ? 'Remove Contract Grant' : 'Remove Group Access'}
+        description={deleteTarget?.group?.is_org_admin
+          ? `Remove the explicit contract grant for "${deleteTarget.group.name}"? Its org-admin role will still give it access.`
+          : `Are you sure you want to remove "${deleteTarget?.group?.name || 'this group'}" access to this contract?`}
         confirmLabel="Remove"
         cancelLabel="Cancel"
         onConfirm={handleDeleteConfirm}

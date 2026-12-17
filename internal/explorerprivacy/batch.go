@@ -57,6 +57,12 @@ func explicitFlag(m map[string]bool, address string) bool {
 	return ok
 }
 
+// administeredTo reports whether an admin viewer administers the contract a
+// transaction calls (RD-1715); such a row needs no event-access fact.
+func administeredTo(opts RedactOpts, administered func() map[string]bool, to string) bool {
+	return opts.ViewerIsAdmin && administered != nil && administered()[strings.ToLower(to)]
+}
+
 func completeBatch(b Batch) bool {
 	total := 0
 	var profile readprivacy.ReadProfile
@@ -84,7 +90,7 @@ func completeBatch(b Batch) bool {
 				return false
 			}
 			if !in.Profile.Strict() {
-				if !explicitFlag(in.LogParticipants, tx.Hash) || !b.Options.ViewerIsAdmin && tx.TokenTransferCount > 0 && tx.HasRecipient() && !explicitFlag(b.EventAccess, *tx.To) {
+				if !explicitFlag(in.LogParticipants, tx.Hash) || tx.TokenTransferCount > 0 && tx.HasRecipient() && !administeredTo(b.Options, in.AdminContracts, *tx.To) && !explicitFlag(b.EventAccess, *tx.To) {
 					return false
 				}
 			}
@@ -102,7 +108,7 @@ func completeBatch(b Batch) bool {
 				if _, ok := in.StrictAdmitted[TransferLogKey(row.TxHash, row.LogIndex)]; !ok {
 					return false
 				}
-			} else if !b.Options.ViewerIsAdmin && !explicitFlag(b.EventAccess, row.TokenAddress) {
+			} else if !explicitFlag(b.EventAccess, row.TokenAddress) {
 				return false
 			}
 		}
@@ -177,18 +183,22 @@ func RedactBatch(b Batch) (BatchOutput, error) {
 		if err != nil {
 			return BatchOutput{}, err
 		}
-		if !in.Profile.Strict() && !b.Options.ViewerIsAdmin {
-			out.Transactions = ApplyTransactionEventAccess(out.Transactions, b.EventAccess)
+		if !in.Profile.Strict() {
+			var administered map[string]bool
+			if b.Options.ViewerIsAdmin && in.AdminContracts != nil {
+				administered = in.AdminContracts()
+			}
+			out.Transactions = ApplyTransactionEventAccess(out.Transactions, b.EventAccess, administered)
 		}
 	}
 	if in := b.Transfers; in != nil {
 		rendered := RedactTransfers(*in, b.Options)
 		out.Transfers = rendered.Rows
-		if in.Profile.Strict() || !b.Options.ViewerIsAdmin {
-			out.Transfers, err = ApplyTransferEventAccess(rendered.Rows, rendered.EventAccessExempt, b.EventAccess)
-			if err != nil {
-				return BatchOutput{}, err
-			}
+		// Strict rows and rows of a contract the admin viewer administers
+		// (or the audit view keeps) are exempt (RD-1715, RD-1711).
+		out.Transfers, err = ApplyTransferEventAccess(rendered.Rows, rendered.EventAccessExempt, b.EventAccess)
+		if err != nil {
+			return BatchOutput{}, err
 		}
 	}
 	if in := b.Internals; in != nil {

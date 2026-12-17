@@ -36,7 +36,9 @@ func TestFindTransferTxsBetween_RD1316(t *testing.T) {
 	rows := []struct{ hash, token, from, to string }{
 		{"0xmint", token, zero, vault},
 		{"0xburn", token, vault, zero},
-		{"0xbetween", token, vault, "0x00000000000000000000000000000000000000A2"}, // stored mixed-case
+		// Stored lowercase, as the indexer stores every address (ops-indexer
+		// migration 005); the mixed-case lookup input below is normalised.
+		{"0xbetween", token, vault, "0x00000000000000000000000000000000000000a2"},
 		{"0xhiddenside", token, vault, hidden},
 		{"0xnoaccess", token2, zero, vault},
 	}

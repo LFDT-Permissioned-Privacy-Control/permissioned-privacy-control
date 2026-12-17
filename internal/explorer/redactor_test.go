@@ -266,10 +266,11 @@ func TestRedactTransactions_BothHidden_AdminSees_FlagOn(t *testing.T) {
 	// reveal is counted for audit logging.
 	from := "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	to := "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	engine := newEngine(VisibilityMap{
+	// RD-1711: the admin administers this row's organization.
+	engine := allInAuditScope(newEngine(VisibilityMap{
 		from: VisibilityHidden,
 		to:   VisibilityHidden,
-	})
+	}))
 
 	stats := &RedactStats{}
 	txs := []Transaction{{Hash: "0x01", From: from, To: strPtr(to), Value: "1000"}}
@@ -322,10 +323,11 @@ func TestRedactTransactions_BothRedacted_AdminSees_FlagOn(t *testing.T) {
 	// elevated audit view.
 	from := "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	to := "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	engine := newEngine(VisibilityMap{
+	// RD-1711: the admin administers this row's organization.
+	engine := allInAuditScope(newEngine(VisibilityMap{
 		from: VisibilityRedacted,
 		to:   VisibilityRedacted,
-	})
+	}))
 
 	txs := []Transaction{{Hash: "0x01", From: from, To: strPtr(to), Value: "1000"}}
 	result, err := engine.RedactTransactions(context.Background(), txs, "did:test",
@@ -836,10 +838,11 @@ func TestRedactTransfers_BothHidden_AdminSees_FlagOn(t *testing.T) {
 	// is counted.
 	from := "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	to := "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	engine := newEngine(VisibilityMap{
+	// RD-1711: the admin administers this row's organization.
+	engine := allInAuditScope(newEngine(VisibilityMap{
 		from: VisibilityHidden,
 		to:   VisibilityHidden,
-	})
+	}))
 
 	stats := &RedactStats{}
 	transfers := []TokenTransfer{{ID: 1, From: from, To: to, Value: "100"}}
@@ -885,10 +888,11 @@ func TestRedactTransfers_BothHidden_AdminDropped_FlagOff(t *testing.T) {
 func TestRedactTransfers_BothRedacted_AdminSees_FlagOn(t *testing.T) {
 	from := "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	to := "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	engine := newEngine(VisibilityMap{
+	// RD-1711: the admin administers this row's organization.
+	engine := allInAuditScope(newEngine(VisibilityMap{
 		from: VisibilityRedacted,
 		to:   VisibilityRedacted,
-	})
+	}))
 
 	transfers := []TokenTransfer{{ID: 1, From: from, To: to, Value: "100"}}
 	result, err := engine.RedactTransfers(context.Background(), transfers, "did:test",
@@ -911,10 +915,11 @@ func TestRedactInternalTransactions_BothHidden_AdminSees_FlagOn(t *testing.T) {
 	// admin under the flag.
 	from := "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	to := "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	engine := newEngine(VisibilityMap{
+	// RD-1711: the admin administers this row's organization.
+	engine := allInAuditScope(newEngine(VisibilityMap{
 		from: VisibilityHidden,
 		to:   VisibilityHidden,
-	})
+	}), Transaction{Hash: "0x01", From: from, To: strPtr(to)})
 
 	stats := &RedactStats{}
 	itxs := []InternalTransaction{{ID: 1, TxHash: "0x01", From: from, To: strPtr(to), Value: "500"}}
@@ -3524,7 +3529,8 @@ func TestRedactTransactions_ContractAddress_AdminFlagDoesNotReveal_RD1143(t *tes
 		deployer: VisibilityHidden,
 		contract: VisibilityRedacted, // admin has NO org access to it
 	}}
-	engine := NewRedactionEngine(nil, db, rbac.ReadProfileStandard)
+	// RD-1711: the admin administers this row's organization.
+	engine := allInAuditScope(NewRedactionEngine(nil, db, rbac.ReadProfileStandard))
 	txs := []Transaction{{Hash: "0xdeploy", From: deployer, To: nil, Value: "42", ContractAddress: strPtr(contract)}}
 	result, err := engine.RedactTransactions(context.Background(), txs, "did:admin",
 		RedactOpts{ViewerIsAdmin: true, OrgAdminViewUserTxs: true})
@@ -3555,7 +3561,8 @@ func TestRedactTransactions_ContractAddress_AdminWithContractAccessSeesReal_RD11
 		deployer: VisibilityHidden, // deployer EOA private to the admin
 		contract: VisibilityFull,   // admin has org access to the contract
 	}}
-	engine := NewRedactionEngine(nil, db, rbac.ReadProfileStandard)
+	// RD-1711: the admin administers this row's organization.
+	engine := allInAuditScope(NewRedactionEngine(nil, db, rbac.ReadProfileStandard))
 	txs := []Transaction{{Hash: "0xdeploy", From: deployer, To: nil, ContractAddress: strPtr(contract)}}
 	result, err := engine.RedactTransactions(context.Background(), txs, "did:admin",
 		RedactOpts{ViewerIsAdmin: true, OrgAdminViewUserTxs: true})
@@ -4069,6 +4076,7 @@ func TestRedactTransactions_TokenTransferStrippedWithoutEventAccess(t *testing.T
 		name              string
 		eventAccess       map[string]bool
 		viewerIsAdmin     bool
+		administered      bool // the admin administers the contract (RD-1715)
 		wantTransferCount int
 		wantTokenTransfer bool
 	}{
@@ -4085,11 +4093,19 @@ func TestRedactTransactions_TokenTransferStrippedWithoutEventAccess(t *testing.T
 			wantTokenTransfer: true,
 		},
 		{
-			name:              "admin bypasses event access check",
+			name:              "admin of the contract bypasses event access check",
 			eventAccess:       map[string]bool{},
 			viewerIsAdmin:     true,
+			administered:      true,
 			wantTransferCount: 3,
 			wantTokenTransfer: true,
+		},
+		{
+			name:              "admin of another organization does not (RD-1715)",
+			eventAccess:       map[string]bool{},
+			viewerIsAdmin:     true,
+			wantTransferCount: 0,
+			wantTokenTransfer: false,
 		},
 	}
 
@@ -4113,6 +4129,7 @@ func TestRedactTransactions_TokenTransferStrippedWithoutEventAccess(t *testing.T
 			var opts []RedactOpts
 			if tt.viewerIsAdmin {
 				opts = append(opts, RedactOpts{ViewerIsAdmin: true})
+				engine.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{contract: tt.administered}})
 			}
 
 			result, err := engine.RedactTransactions(context.Background(), txs, "did:test", opts...)
@@ -4181,6 +4198,7 @@ func TestRedactTransfers_DroppedWithoutEventAccess(t *testing.T) {
 		name          string
 		eventAccess   map[string]bool
 		viewerIsAdmin bool
+		administered  bool // the admin administers the token (RD-1715)
 		wantCount     int
 	}{
 		{
@@ -4194,10 +4212,17 @@ func TestRedactTransfers_DroppedWithoutEventAccess(t *testing.T) {
 			wantCount:   1,
 		},
 		{
-			name:          "admin bypasses event access check",
+			name:          "admin of the token bypasses event access check",
 			eventAccess:   map[string]bool{},
 			viewerIsAdmin: true,
+			administered:  true,
 			wantCount:     1,
+		},
+		{
+			name:          "admin of another organization does not (RD-1715)",
+			eventAccess:   map[string]bool{},
+			viewerIsAdmin: true,
+			wantCount:     0,
 		},
 	}
 
@@ -4220,6 +4245,7 @@ func TestRedactTransfers_DroppedWithoutEventAccess(t *testing.T) {
 			var opts []RedactOpts
 			if tt.viewerIsAdmin {
 				opts = append(opts, RedactOpts{ViewerIsAdmin: true})
+				engine.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{tokenAddr: tt.administered}})
 			}
 
 			result, err := engine.RedactTransfers(context.Background(), transfers, "did:test", opts...)

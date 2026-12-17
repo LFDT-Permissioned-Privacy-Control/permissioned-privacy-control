@@ -73,6 +73,9 @@ func (d *DB) GetBatchVisibility(ctx context.Context, viewerDID string, addresses
 		}
 		addressOwners[addr] = did
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	// 3. Process first pass: Public addresses and Own addresses
 
@@ -129,6 +132,9 @@ func (d *DB) GetBatchVisibility(ctx context.Context, viewerDID string, addresses
 			result[addr] = explorer.VisibilityRedacted
 			orgContractAddrs = append(orgContractAddrs, addr)
 		}
+		if err := orgDetectRows.Err(); err != nil {
+			return nil, err
+		}
 
 		// Step 2: For authenticated viewers, check if they have access to any of
 		// these contracts. A viewer gets VisibilityFull if they are a member of:
@@ -167,6 +173,9 @@ func (d *DB) GetBatchVisibility(ctx context.Context, viewerDID string, addresses
 				}
 				contractGroupIDs[addr][groupID] = true
 			}
+			if err := orgRows.Err(); err != nil {
+				return nil, err
+			}
 
 			if len(contractGroupIDs) > 0 {
 				allGroupIDs := make(map[string]bool)
@@ -201,6 +210,9 @@ func (d *DB) GetBatchVisibility(ctx context.Context, viewerDID string, addresses
 						return nil, err
 					}
 					viewerGroups[gid] = true
+				}
+				if err := memberRows.Err(); err != nil {
+					return nil, err
 				}
 
 				// Upgrade to VisibilityFull for contracts where viewer is in a granted group
@@ -266,6 +278,9 @@ func (d *DB) GetBatchVisibilityDetailed(ctx context.Context, viewerDID string, a
 			return nil, err
 		}
 		addressOwners[addr] = did
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	// 3. Process first pass: Public addresses and Own addresses
@@ -336,6 +351,9 @@ func (d *DB) GetBatchVisibilityDetailed(ctx context.Context, viewerDID string, a
 				Reason:  explorer.ReasonNoAccess,
 			}
 		}
+		if err := orgDetectRows.Err(); err != nil {
+			return nil, err
+		}
 
 		// Find which groups grant visibility (same logic as GetBatchVisibility).
 		// Org admin (is_org_admin) sees ALL org contracts (tier 2).
@@ -367,6 +385,9 @@ func (d *DB) GetBatchVisibilityDetailed(ctx context.Context, viewerDID string, a
 					contractGroupIDs[addr] = make(map[string]bool)
 				}
 				contractGroupIDs[addr][groupID] = true
+			}
+			if err := orgRows.Err(); err != nil {
+				return nil, err
 			}
 
 			if len(contractGroupIDs) > 0 {
@@ -402,6 +423,9 @@ func (d *DB) GetBatchVisibilityDetailed(ctx context.Context, viewerDID string, a
 						return nil, err
 					}
 					viewerGroups[gid] = true
+				}
+				if err := memberRows.Err(); err != nil {
+					return nil, err
 				}
 
 				for addr, groups := range contractGroupIDs {

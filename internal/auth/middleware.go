@@ -80,6 +80,14 @@ func extractAccessToken(c *gin.Context) (token string, malformedHeader bool) {
 
 // JWTAuthMiddleware validates JWT access tokens
 func JWTAuthMiddleware(jwtService *JWTService, db RevocationChecker) gin.HandlerFunc {
+	return jwtAuthMiddleware(jwtService.ValidateAccessToken, db)
+}
+
+func ExplorerReadJWTAuthMiddleware(jwtService *JWTService, db RevocationChecker) gin.HandlerFunc {
+	return jwtAuthMiddleware(jwtService.ValidateAccessTokenForExplorerRead, db)
+}
+
+func jwtAuthMiddleware(validate func(string) (*TokenClaims, error), db RevocationChecker) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tokenString, malformed := extractAccessToken(c)
 		if malformed {
@@ -94,7 +102,7 @@ func JWTAuthMiddleware(jwtService *JWTService, db RevocationChecker) gin.Handler
 		}
 
 		// Validate token
-		claims, err := jwtService.ValidateAccessToken(tokenString)
+		claims, err := validate(tokenString)
 		if err != nil {
 			if err == ErrExpiredToken {
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "token expired"})
@@ -147,6 +155,14 @@ func JWTAuthMiddleware(jwtService *JWTService, db RevocationChecker) gin.Handler
 // in internal/server, RD-1164 #14), so the ban check can never be
 // silently skipped in production by a dropped/renamed method.
 func OptionalJWTAuthMiddleware(jwtService *JWTService, db RevocationChecker) gin.HandlerFunc {
+	return optionalJWTAuthMiddleware(jwtService.ValidateAccessToken, db)
+}
+
+func OptionalExplorerReadJWTAuthMiddleware(jwtService *JWTService, db RevocationChecker) gin.HandlerFunc {
+	return optionalJWTAuthMiddleware(jwtService.ValidateAccessTokenForExplorerRead, db)
+}
+
+func optionalJWTAuthMiddleware(validate func(string) (*TokenClaims, error), db RevocationChecker) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tokenString, malformed := extractAccessToken(c)
 		if malformed {
@@ -163,7 +179,7 @@ func OptionalJWTAuthMiddleware(jwtService *JWTService, db RevocationChecker) gin
 			c.Next()
 			return
 		}
-		claims, err := jwtService.ValidateAccessToken(tokenString)
+		claims, err := validate(tokenString)
 		if err != nil {
 			// If token is invalid/expired, we fail (security measure)
 			if err == ErrExpiredToken {

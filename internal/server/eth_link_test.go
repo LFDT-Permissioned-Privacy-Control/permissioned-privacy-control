@@ -594,30 +594,169 @@ func TestLinkAddress_SameDIDRefresh(t *testing.T) {
 	assert.Equal(t, address, links[0].EthAddress)
 }
 
-// TestLinkAddress_RevokedCannotRelink verifies that a revoked address link cannot be
-// re-established by the same user. Requires explicit admin action to un-revoke.
-func TestLinkAddress_RevokedCannotRelink(t *testing.T) {
-	srv := setupTestServerForEthLink(t)
+// adminRevokeLink marks a link revoked outside the self-unlink endpoint (direct SQL)
+// without setting revoked_by — the minimal operator statement, and what legacy
+// revoked rows written before RD-1704 look like.
+func adminRevokeLink(t *testing.T, srv *Server, did, address string) {
+	t.Helper()
+	res, err := srv.db.Conn().ExecContext(context.Background(),
+		`UPDATE eth_address_links SET revoked = true, revoked_at = CURRENT_TIMESTAMP
+		 WHERE did = $1 AND eth_address = $2`, did, address)
+	require.NoError(t, err)
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n, "fixture link must exist")
+}
 
-	subject := "did:privado:test123"
+// ethLinkRouter wires the link, list and unlink endpoints behind real JWT auth.
+func ethLinkRouter(srv *Server) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	mw := auth.JWTAuthMiddleware(srv.jwtService, srv.db)
+	router.POST("/eth/link/challenge", mw, srv.handleEthLinkChallenge)
+	router.POST("/eth/link/verify", mw, srv.handleEthLinkVerify)
+	router.GET("/eth/addresses", mw, srv.handleGetEthAddresses)
+	router.DELETE("/eth/addresses/:address", mw, srv.handleDeleteEthAddress)
+	return router
+}
+
+// linkViaHTTP runs the challenge → verify flow and returns the verify response.
+func linkViaHTTP(t *testing.T, router *gin.Engine, token, address string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/eth/link/challenge", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var challenge apimodels.ChallengeResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &challenge))
+
+	body, _ := json.Marshal(apimodels.VerifyLinkRequest{
+		Nonce:     challenge.Nonce,
+		Address:   address,
+		Signature: "0x" + strings.Repeat("a", 130),
+	})
+	req = httptest.NewRequest("POST", "/eth/link/verify", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func unlinkViaHTTP(t *testing.T, router *gin.Engine, token, address string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("DELETE", "/eth/addresses/"+address, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func linkedAddresses(t *testing.T, srv *Server, did string) []string {
+	t.Helper()
+	links, err := srv.db.GetEthAddressesByDID(context.Background(), did)
+	require.NoError(t, err)
+	out := make([]string, 0, len(links))
+	for _, l := range links {
+		out = append(out, l.EthAddress)
+	}
+	return out
+}
+
+// TestEthLink_SelfUnlinkThenRelink_HTTP: a user who unlinks their own address can
+// link it again with a fresh signed challenge (RD-1704). Before the fix the re-link
+// returned 403 "revoked — contact an administrator" and only direct SQL could undo it.
+func TestEthLink_SelfUnlinkThenRelink_HTTP(t *testing.T) {
+	srv := setupTestServerForEthLink(t)
+	router := ethLinkRouter(srv)
+
+	subject := "did:privado:relink-user"
+	token := createTestJWT(t, srv, subject)
+	address := "0x742d35Cc6634C0532925a3b844Bc9e7595f5bE5F"
+	lower := strings.ToLower(address)
+
+	require.Equal(t, http.StatusOK, linkViaHTTP(t, router, token, address).Code)
+	require.Equal(t, http.StatusOK, unlinkViaHTTP(t, router, token, lower).Code)
+	assert.Empty(t, linkedAddresses(t, srv, subject), "unlinked address must not be active")
+
+	w := linkViaHTTP(t, router, token, address)
+	require.Equal(t, http.StatusOK, w.Code, "re-link after self-unlink must succeed: %s", w.Body.String())
+	assert.Equal(t, []string{lower}, linkedAddresses(t, srv, subject))
+
+	// The restored link is a normal active link: it can be unlinked and re-linked again.
+	require.Equal(t, http.StatusOK, unlinkViaHTTP(t, router, token, lower).Code)
+	require.Equal(t, http.StatusOK, linkViaHTTP(t, router, token, address).Code)
+	assert.Equal(t, []string{lower}, linkedAddresses(t, srv, subject))
+}
+
+// TestEthLink_SelfUnlinkIsPerDID: one user's self-unlink does not touch another
+// user's link to the same address, and does not let the other user re-link a link
+// an administrator revoked for them.
+func TestEthLink_SelfUnlinkIsPerDID(t *testing.T) {
+	srv := setupTestServerForEthLink(t)
+	router := ethLinkRouter(srv)
+
+	alice, bob := "did:privado:alice", "did:privado:bob"
+	aliceTok, bobTok := createTestJWT(t, srv, alice), createTestJWT(t, srv, bob)
 	address := "0x742d35cc6634c0532925a3b844bc9e7595f5be5f"
 
-	// Initial link
-	err := srv.db.LinkEthAddress(context.Background(), subject, address, "sig1", "hash1")
-	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, linkViaHTTP(t, router, aliceTok, address).Code)
+	require.Equal(t, http.StatusOK, linkViaHTTP(t, router, bobTok, address).Code)
+	adminRevokeLink(t, srv, bob, address)
 
-	// Admin revokes the link
-	err = srv.db.RevokeEthAddressLink(context.Background(), subject, address)
-	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, unlinkViaHTTP(t, router, aliceTok, address).Code)
+	require.Equal(t, http.StatusOK, linkViaHTTP(t, router, aliceTok, address).Code)
 
-	// Same DID tries to re-link — must fail with revocation error
-	err = srv.db.LinkEthAddress(context.Background(), subject, address, "sig2", "hash2")
+	assert.Equal(t, http.StatusForbidden, linkViaHTTP(t, router, bobTok, address).Code,
+		"alice's self-unlink must not lift bob's admin revocation")
+	assert.Empty(t, linkedAddresses(t, srv, bob))
+}
+
+// TestLinkAddress_AdminRevokedCannotRelink: a link revoked outside the self-unlink
+// endpoint (operator SQL, or a legacy revoked row of unknown origin) stays revoked —
+// the owner cannot undo it by re-linking (audit 5.2). Fail-closed.
+func TestLinkAddress_AdminRevokedCannotRelink(t *testing.T) {
+	srv := setupTestServerForEthLink(t)
+	router := ethLinkRouter(srv)
+
+	subject := "did:privado:test123"
+	token := createTestJWT(t, srv, subject)
+	address := "0x742d35cc6634c0532925a3b844bc9e7595f5be5f"
+
+	require.NoError(t, srv.db.LinkEthAddress(context.Background(), subject, address, "sig1", "hash1"))
+	adminRevokeLink(t, srv, subject, address)
+
+	err := srv.db.LinkEthAddress(context.Background(), subject, address, "sig2", "hash2")
 	require.ErrorIs(t, err, db.ErrAddressLinkRevoked)
 
-	// Address must still be revoked (not visible in active links)
-	links, err := srv.db.GetEthAddressesByDID(context.Background(), subject)
-	require.NoError(t, err)
-	assert.Empty(t, links, "revoked address should not appear in active links")
+	w := linkViaHTTP(t, router, token, address)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Contains(t, w.Body.String(), "contact an administrator")
+	assert.Empty(t, linkedAddresses(t, srv, subject), "admin-revoked address must stay inactive")
+}
+
+// TestUnlink_AdminRevokedLinkCannotBeLaunderedIntoSelfUnlink: calling the self-unlink
+// endpoint on an admin-revoked link must not re-label it as a self-unlink — otherwise
+// the owner could unlink-then-relink their way around the revocation.
+func TestUnlink_AdminRevokedLinkCannotBeLaunderedIntoSelfUnlink(t *testing.T) {
+	srv := setupTestServerForEthLink(t)
+	router := ethLinkRouter(srv)
+
+	subject := "did:privado:launder"
+	token := createTestJWT(t, srv, subject)
+	address := "0x742d35cc6634c0532925a3b844bc9e7595f5be5f"
+
+	require.Equal(t, http.StatusOK, linkViaHTTP(t, router, token, address).Code)
+	adminRevokeLink(t, srv, subject, address)
+
+	w := unlinkViaHTTP(t, router, token, address)
+	assert.Equal(t, http.StatusNotFound, w.Code, "an already-revoked link is not linked to the caller")
+
+	assert.Equal(t, http.StatusForbidden, linkViaHTTP(t, router, token, address).Code,
+		"re-link must stay blocked after the unlink attempt")
+	assert.Empty(t, linkedAddresses(t, srv, subject))
 }
 
 // TestHandleEthLinkVerify_MultipleDIDs_HTTP tests that multiple users can link the

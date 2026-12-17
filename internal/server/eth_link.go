@@ -168,7 +168,7 @@ func (s *Server) handleEthLinkChallenge(c *gin.Context) {
 // handleEthLinkVerify handles POST /eth/link/verify - verify signature and link address
 //
 // @Summary      Verify a signed challenge and link the address
-// @Description  Verifies the signature over the challenge message and links the address to the caller's DID. Fail-closed: an invalid or expired nonce, a challenge issued to a different DID, a malformed address, or a bad signature all reject the link.
+// @Description  Verifies the signature over the challenge message and links the address to the caller's DID. An address the caller unlinked earlier can be linked again this way. Fail-closed: an invalid or expired nonce, a challenge issued to a different DID, a malformed address, a bad signature, or a link revoked by an administrator all reject the link.
 // @Tags         ETH linking
 // @Accept       json
 // @Produce      json
@@ -349,14 +349,14 @@ func (s *Server) handleGetEthAddresses(c *gin.Context) {
 // handleDeleteEthAddress handles DELETE /eth/addresses/:address - unlink an address
 //
 // @Summary      Unlink an ETH address
-// @Description  Revokes the link between the address and the caller's DID. A revoked link cannot be re-created without administrator intervention.
+// @Description  Unlinks the address from the caller's DID. The caller can link it again later with a new signed challenge. A link an administrator revoked is not linked to the caller and cannot be unlinked or re-linked by the caller; only an administrator can lift that revocation.
 // @Tags         ETH linking
 // @Produce      json
 // @Param        address path string true "ETH address (0x-prefixed hex)"
 // @Success      200 {object} apimodels.APIMessage
 // @Failure      400 {object} apimodels.APIError "address parameter required"
 // @Failure      401 {object} apimodels.APIError "missing or invalid token"
-// @Failure      404 {object} apimodels.APIError "address not linked to your account"
+// @Failure      404 {object} apimodels.APIError "address not linked to your account (never linked, already unlinked, or revoked by an administrator)"
 // @Failure      500 {object} apimodels.APIError
 // @Security     BearerAuth
 // @Router       /api/v1/eth/addresses/{address} [delete]

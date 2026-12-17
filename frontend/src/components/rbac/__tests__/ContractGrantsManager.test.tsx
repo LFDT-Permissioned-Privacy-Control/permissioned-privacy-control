@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { toFunctionSelector } from 'viem';
 import ContractGrantsManager from '../ContractGrantsManager';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -102,6 +103,57 @@ function renderManager(contract: Contract = mockContract) {
 // --------------------------------------------------------------------------
 // Tests
 // --------------------------------------------------------------------------
+
+it('shows org-admin role access without an explicit contract grant', async () => {
+  const orgAdmins: Group = { ...mockGroups[0], id: 'admins', name: 'Org Admins', is_org_admin: true };
+  const readonlyAdmins: Group = {
+    ...mockGroups[1], id: 'readers', name: 'Read-only Admins', is_org_readonly_admin: true,
+  };
+  stubApis([]);
+  const listGroups = vi.mocked(rbacApi.groups.list);
+  listGroups.mockResolvedValueOnce(
+    axiosRes({ data: groupsResponse([readonlyAdmins]), total: 2, limit: 1, offset: 0 }) as Awaited<
+      ReturnType<typeof rbacApi.groups.list>
+    >
+  );
+  listGroups.mockResolvedValueOnce(
+    axiosRes({ data: groupsResponse([orgAdmins]), total: 2, limit: 1, offset: 1 }) as Awaited<
+      ReturnType<typeof rbacApi.groups.list>
+    >
+  );
+  renderManager();
+
+  expect(await screen.findByRole('heading', { name: 'Org Admins' })).toBeInTheDocument();
+  expect(screen.getByText('Access from org-admin role')).toBeInTheDocument();
+  expect(screen.getByText('All functions · admin, deploy, upgrade')).toBeInTheDocument();
+  expect(screen.queryByText('Read-only Admins')).not.toBeInTheDocument();
+  expect(screen.queryByText('No groups have access to this contract yet')).not.toBeInTheDocument();
+  expect(listGroups).toHaveBeenLastCalledWith('org-1', { offset: 1 });
+});
+
+it('distinguishes removing an explicit grant from the access provided by the org-admin role', async () => {
+  const orgAdmins: Group = { ...mockGroups[0], name: 'Org Admins', is_org_admin: true };
+  stubApis([{
+    id: 'admin-grant',
+    contract_id: mockContract.id,
+    group_id: orgAdmins.id,
+    functions: [],
+    event_rules: [],
+    created_at: mockContract.created_at,
+    updated_at: mockContract.updated_at,
+  }]);
+  vi.mocked(rbacApi.groups.list).mockResolvedValue(
+    axiosRes({ data: groupsResponse([orgAdmins]), total: 1, limit: 50, offset: 0 }) as Awaited<
+      ReturnType<typeof rbacApi.groups.list>
+    >
+  );
+  renderManager();
+
+  expect(await screen.findByText('Access from org-admin role')).toBeInTheDocument();
+  expect(screen.getByText('Explicit contract grant · Org-admin role access still applies')).toBeInTheDocument();
+  await userEvent.click(screen.getByTitle('Remove contract grant'));
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Its org-admin role will still give it access.');
+});
 
 describe('ContractGrantsManager — event rules display', () => {
   beforeEach(() => {

@@ -30,73 +30,6 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// Chain Stats oeprations
-
-func (s *Store) GetChainStats(ctx context.Context) (*ChainStats, error) {
-	var stats ChainStats
-	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM blocks").Scan(&stats.TotalBlocks)
-	if err != nil {
-		return nil, err
-	}
-	err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM transactions").Scan(&stats.TotalTransactions)
-	if err != nil {
-		return nil, err
-	}
-	err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM address_stats").Scan(&stats.TotalAddresses)
-	if err != nil {
-		return nil, err
-	}
-	// Count distinct token addresses from token_transfers (may be 0 if table doesn't exist)
-	_ = s.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT token_address) FROM token_transfers").Scan(&stats.TotalTokens)
-
-	// Compute average block time from the last 100 consecutive blocks
-	var avgBlockTime sql.NullFloat64
-	_ = s.db.QueryRowContext(ctx, `
-		SELECT AVG(diff) FROM (
-			SELECT timestamp - LAG(timestamp) OVER (ORDER BY number) AS diff
-			FROM blocks ORDER BY number DESC LIMIT 100
-		) sub WHERE diff IS NOT NULL AND diff > 0`).Scan(&avgBlockTime)
-	if avgBlockTime.Valid {
-		stats.AvgBlockTime = avgBlockTime.Float64
-	}
-
-	stats.PrivacyEnabled = true
-	return &stats, nil
-}
-
-// GetChainStatsFiltered returns chain stats with visibility filtering.
-// TotalTransactions and TotalAddresses exclude hidden/private data.
-func (s *Store) GetChainStatsFiltered(ctx context.Context, filter *VisibilityFilter) (*ChainStats, error) {
-	stats, err := s.GetChainStats(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !isFilterActive(filter) {
-		return stats, nil
-	}
-
-	// Adjust TotalTransactions: subtract txs that would be filtered
-	visClause, visArgs, _ := visibilityWhereClause(filter, 1)
-	var filteredTxCount int64
-	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM transactions t WHERE 1=1%s", visClause)
-	if err := s.db.QueryRowContext(ctx, countQuery, visArgs...).Scan(&filteredTxCount); err != nil {
-		return nil, err
-	}
-	stats.TotalTransactions = filteredTxCount
-
-	// Adjust TotalAddresses based on filter mode
-	if filter.AllPrivate {
-		stats.TotalAddresses = int64(len(filter.VisibleAddresses))
-	} else {
-		stats.TotalAddresses -= int64(len(filter.HiddenAddresses))
-	}
-	if stats.TotalAddresses < 0 {
-		stats.TotalAddresses = 0
-	}
-
-	return stats, nil
-}
-
 // GetTransactionHistoryFiltered returns tx history with visibility filtering.
 func (s *Store) GetTransactionHistoryFiltered(ctx context.Context, intervalSeconds int, limit int, filter *VisibilityFilter) ([]TxHistoryPoint, error) {
 	if !isFilterActive(filter) {
@@ -334,7 +267,7 @@ func (s *Store) GetTransactionsByAddress(ctx context.Context, address string, li
 				t.tx_type, t.input_data, t.status, t.error, t.revert_reason, t.created_at
 			FROM transactions t
 			JOIN blocks b ON t.block_number = b.number
-			WHERE (LOWER(t.from_address) = $1 OR LOWER(t.to_address) = $1) AND (t.block_number, t.tx_index) < ($2, $3)
+			WHERE (t.from_address = $1 OR t.to_address = $1) AND (t.block_number, t.tx_index) < ($2, $3)
 			ORDER BY t.block_number DESC, t.tx_index DESC LIMIT $4`, address, bound.Block, bound.Index, limit+1)
 	} else {
 		rows, err = s.db.QueryContext(ctx, `
@@ -343,7 +276,7 @@ func (s *Store) GetTransactionsByAddress(ctx context.Context, address string, li
 				t.tx_type, t.input_data, t.status, t.error, t.revert_reason, t.created_at
 			FROM transactions t
 			JOIN blocks b ON t.block_number = b.number
-			WHERE LOWER(t.from_address) = $1 OR LOWER(t.to_address) = $1
+			WHERE t.from_address = $1 OR t.to_address = $1
 			ORDER BY t.block_number DESC, t.tx_index DESC LIMIT $2`, address, limit+1)
 	}
 	if err != nil {
@@ -398,7 +331,7 @@ func (s *Store) GetAddressStats(ctx context.Context, address string) (*AddressSt
 	var stats AddressStats
 	err := s.db.QueryRowContext(ctx, `
 		SELECT address, tx_count, internal_tx_count, token_transfer_count, first_seen, last_seen, is_contract, updated_at
-		FROM address_stats WHERE LOWER(address) = $1`, address).Scan(
+		FROM address_stats WHERE address = $1`, address).Scan(
 		&stats.Address, &stats.TxCount, &stats.InternalTxCount, &stats.TokenTransferCount, &stats.FirstSeen, &stats.LastSeen, &stats.IsContract, &stats.UpdatedAt)
 	if err == sql.ErrNoRows {
 		// Return empty stats if not found
@@ -415,13 +348,13 @@ func (s *Store) GetAddressTransactionCountFiltered(ctx context.Context, address 
 	if !isFilterActive(filter) {
 		var count int
 		err := s.db.QueryRowContext(ctx,
-			"SELECT COUNT(*) FROM transactions t WHERE LOWER(t.from_address) = $1 OR LOWER(t.to_address) = $1",
+			"SELECT COUNT(*) FROM transactions t WHERE t.from_address = $1 OR t.to_address = $1",
 			address).Scan(&count)
 		return count, err
 	}
 	visClause, visArgs, nextArg := visibilityWhereClause(filter, 1)
 	query := fmt.Sprintf(
-		"SELECT COUNT(*) FROM transactions t WHERE (LOWER(t.from_address) = $%d OR LOWER(t.to_address) = $%d)%s",
+		"SELECT COUNT(*) FROM transactions t WHERE (t.from_address = $%d OR t.to_address = $%d)%s",
 		nextArg, nextArg, visClause)
 	args := append(visArgs, address)
 	var count int
@@ -619,6 +552,10 @@ type VisibilityFilter struct {
 	// (RD-1316), and the RD-874 log unlock and param-rule fallback (RD-1307).
 	// A subset of VisibleTxHashes.
 	ListedTxHashes []string
+
+	// ChainStatsVisibilityKnown is set once the stats request has resolved the
+	// viewer's complete allowlist.
+	ChainStatsVisibilityKnown bool
 }
 
 // isFilterActive returns true if the filter has any effect.
@@ -633,6 +570,10 @@ func isFilterActive(filter *VisibilityFilter) bool {
 }
 
 // visibilityWhereClause builds the SQL WHERE clause for visibility filtering.
+// The allowlist compares address columns without LOWER() so the btree indexes
+// apply: the indexer stores addresses lowercase (ops-indexer migration 005),
+// and the filter addresses are lowercased here. A row stored in another case
+// is hidden, never shown.
 // Returns the clause fragment and args starting from argIdx.
 // If filter is nil or inactive, returns empty string and no args.
 func visibilityWhereClause(filter *VisibilityFilter, argIdx int) (string, []any, int) {
@@ -641,10 +582,11 @@ func visibilityWhereClause(filter *VisibilityFilter, argIdx int) (string, []any,
 	}
 
 	if filter.AllPrivate {
+		visible := normalizeAddrs(filter.VisibleAddresses)
 		// Allowlist mode: only show transactions where at least one participant is visible.
 		// If VisibleAddresses is empty and no VisibleTxHashes, no transactions are shown
 		// (fully private network with no viewer access). This is correct — fail closed.
-		if len(filter.VisibleAddresses) == 0 && len(filter.VisibleTxHashes) == 0 {
+		if len(visible) == 0 && len(filter.VisibleTxHashes) == 0 {
 			return " AND FALSE", nil, argIdx
 		}
 
@@ -652,11 +594,11 @@ func visibilityWhereClause(filter *VisibilityFilter, argIdx int) (string, []any,
 		var parts []string
 		var args []any
 
-		if len(filter.VisibleAddresses) > 0 {
+		if len(visible) > 0 {
 			parts = append(parts, fmt.Sprintf(
-				"LOWER(t.from_address) = ANY($%d) OR LOWER(COALESCE(t.to_address, '')) = ANY($%d)",
+				"t.from_address = ANY($%d) OR t.to_address = ANY($%d)",
 				argIdx, argIdx))
-			args = append(args, filter.VisibleAddresses)
+			args = append(args, visible)
 			argIdx++
 		}
 
@@ -670,12 +612,13 @@ func visibilityWhereClause(filter *VisibilityFilter, argIdx int) (string, []any,
 		return clause, args, argIdx
 	}
 
-	// Blocklist mode (legacy): exclude txs where both sides are hidden.
+	// Blocklist mode (legacy): exclude txs where both sides are hidden. LOWER()
+	// stays here: a mixed-case row must still be excluded (fail closed).
 	clause := fmt.Sprintf(` AND NOT (
 		(t.to_address IS NULL AND LOWER(t.from_address) = ANY($%d))
 		OR (LOWER(t.from_address) = ANY($%d) AND LOWER(t.to_address) = ANY($%d))
 	)`, argIdx, argIdx, argIdx)
-	return clause, []any{filter.HiddenAddresses}, argIdx + 1
+	return clause, []any{normalizeAddrs(filter.HiddenAddresses)}, argIdx + 1
 }
 
 // GetTransactionsFiltered returns transactions with visibility filtering applied at SQL level.
@@ -1061,24 +1004,7 @@ func (s *Store) FindTransferParticipantTxs(ctx context.Context, visibleAddrs []s
 		return out, nil
 	}
 
-	// Window the scan to the same pagination cursor the surrounding tx feed
-	// uses; without this, an admin view on a chain with millions of transfers
-	// would do a full table scan on every /transactions hit.
-	query := `SELECT DISTINCT tx_hash FROM token_transfers
-		WHERE (LOWER(from_address) = ANY($1) OR LOWER(to_address) = ANY($1))`
-	args := []any{norm}
-	if beforeBlock != nil {
-		query += ` AND block_number < $2`
-		args = append(args, *beforeBlock)
-	}
-	// ORDER BY ensures the LIMIT picks the most recent matches — same shape
-	// the surrounding tx feed renders, so the visibility-union mirrors what
-	// the user will scroll through.
-	query += ` ORDER BY tx_hash`
-	if limit > 0 {
-		query += fmt.Sprintf(` LIMIT %d`, limit)
-	}
-
+	query, args := transferParticipantQuery(norm, beforeBlock, limit)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("FindTransferParticipantTxs: %w", err)
@@ -1119,20 +1045,7 @@ func (s *Store) FindTransferTxsBetween(ctx context.Context, sideAddrs, tokenAddr
 		return out, nil
 	}
 
-	query := `SELECT DISTINCT tx_hash FROM token_transfers
-		WHERE LOWER(token_address) = ANY($2)
-		  AND LOWER(from_address) = ANY($1)
-		  AND LOWER(to_address) = ANY($1)`
-	args := []any{sides, tokens}
-	if beforeBlock != nil {
-		query += ` AND block_number < $3`
-		args = append(args, *beforeBlock)
-	}
-	query += ` ORDER BY tx_hash`
-	if limit > 0 {
-		query += fmt.Sprintf(` LIMIT %d`, limit)
-	}
-
+	query, args := transferBetweenQuery(sides, tokens, beforeBlock, limit)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("FindTransferTxsBetween: %w", err)
@@ -1149,6 +1062,47 @@ func (s *Store) FindTransferTxsBetween(ctx context.Context, sideAddrs, tokenAddr
 		return nil, fmt.Errorf("FindTransferTxsBetween rows.Err: %w", err)
 	}
 	return out, nil
+}
+
+// transferParticipantQuery builds FindTransferParticipantTxs' query for
+// lowercase addresses. The scan is windowed to the caller's pagination cursor
+// and capped at limit (0 = no cap); ORDER BY makes the capped set stable.
+// The columns are compared without LOWER() so idx_transfer_from and
+// idx_transfer_to apply: the indexer stores addresses lowercase (ops-indexer
+// migration 005) and callers lowercase the input.
+func transferParticipantQuery(addrs []string, beforeBlock *uint64, limit int) (string, []any) {
+	query := `SELECT DISTINCT tx_hash FROM token_transfers
+		WHERE (from_address = ANY($1) OR to_address = ANY($1))`
+	args := []any{addrs}
+	if beforeBlock != nil {
+		query += ` AND block_number < $2`
+		args = append(args, *beforeBlock)
+	}
+	query += ` ORDER BY tx_hash`
+	if limit > 0 {
+		query += fmt.Sprintf(` LIMIT %d`, limit)
+	}
+	return query, args
+}
+
+// transferBetweenQuery builds FindTransferTxsBetween's query for lowercase
+// side and token addresses, windowed and capped like transferParticipantQuery,
+// with the columns compared without LOWER() for the same reason.
+func transferBetweenQuery(sides, tokens []string, beforeBlock *uint64, limit int) (string, []any) {
+	query := `SELECT DISTINCT tx_hash FROM token_transfers
+		WHERE token_address = ANY($2)
+		  AND from_address = ANY($1)
+		  AND to_address = ANY($1)`
+	args := []any{sides, tokens}
+	if beforeBlock != nil {
+		query += ` AND block_number < $3`
+		args = append(args, *beforeBlock)
+	}
+	query += ` ORDER BY tx_hash`
+	if limit > 0 {
+		query += fmt.Sprintf(` LIMIT %d`, limit)
+	}
+	return query, args
 }
 
 // normalizeAddrs lowercases and trims addresses, dropping empty entries.

@@ -96,8 +96,9 @@ services:
       - ALLOW_MOCK_LOGIN=false
       - DEMO_AUTO_AUTH_DELAY=
       - ENABLE_TRAVEL_RULE=true
-      # Org admins get a volume/timing audit view of user↔user txs (value preserved,
-      # addresses stay [PRIVATE], every reveal audit-logged). Default off = strict privacy.
+      # Org admins get a volume/timing audit view of user↔user txs of their own
+      # organizations (value preserved, addresses stay [PRIVATE], every reveal
+      # audit-logged). Default off = strict privacy.
       - ORG_ADMIN_VIEW_USER_TXS=${ORG_ADMIN_VIEW_USER_TXS:-false}
       - PRIVACY_READ_PROFILE=${PRIVACY_READ_PROFILE:-}
       - EXTRA_RPC_NAMESPACES_FILE=${EXTRA_RPC_NAMESPACES_FILE:-}
@@ -111,6 +112,7 @@ services:
       - DATABASE_URL=${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/privacy_proxy?sslmode=disable}
       - REDIS_URL=${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379/0}
       - NODE_URL=${NODE_URL:-}
+      - GET_LOGS_PARTICIPANT_BATCH_SIZE=${GET_LOGS_PARTICIPANT_BATCH_SIZE:-}
       - BASE_URL=${BASE_URL:-}
       - FRONTEND_URL=${FRONTEND_URL:-${BASE_URL:-}}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-${BASE_URL}}

@@ -1,0 +1,8 @@
+**
+!go.mod
+!poc/
+!poc/reth-signed-approvals/
+!poc/reth-signed-approvals/*.py
+!poc/reth-signed-approvals/contracts/
+!poc/reth-signed-approvals/contracts/**
+!demo/reth-approvals/compile.js

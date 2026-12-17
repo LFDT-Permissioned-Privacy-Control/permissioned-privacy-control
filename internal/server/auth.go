@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -302,59 +301,6 @@ func (s *Server) handleAuthRequest(c *gin.Context) {
 	s.scheduleDemoAutoAuth(sessionID)
 }
 
-// scheduleDemoAutoAuth schedules automatic session completion for demo mode.
-// Spawns a goroutine that completes the session with a mock DID after the configured delay.
-func (s *Server) scheduleDemoAutoAuth(sessionID string) {
-	delay := s.config.DemoAutoAuthDelay
-	if delay <= 0 || s.config.IsProduction() {
-		return
-	}
-
-	go func() {
-		time.Sleep(delay)
-
-		// Check if session still pending (may have been completed or expired)
-		session := s.sessionStore.GetSession(sessionID)
-		if session == nil || session.Completed {
-			return
-		}
-
-		// Generate mock DID and issue tokens
-		mockDID := fmt.Sprintf("did:privado:demo_%d", time.Now().UnixNano())
-		kyc := false
-		if s.rbacAccessCtrl != nil {
-			if user, err := s.rbacAccessCtrl.EnsureUserExists(context.Background(), mockDID, kyc, false); err == nil && user != nil {
-				kyc = user.KYC
-			}
-		}
-
-		accessToken, err := s.jwtService.IssueAccessTokenForPrincipal(mockDID, kyc, auth.PrincipalHuman, nil)
-		if err != nil {
-			slog.Error("demo auto-auth: failed to issue access token", "error", err)
-			return
-		}
-		refreshToken, err := s.jwtService.IssueRefreshTokenForPrincipal(mockDID, auth.PrincipalHuman)
-		if err != nil {
-			slog.Error("demo auto-auth: failed to issue refresh token", "error", err)
-			return
-		}
-
-		tokenHash := auth.HashToken(refreshToken)
-		expiresAt := time.Now().Add(RefreshTokenTTL)
-		if err := s.db.SaveRefreshToken(context.Background(), tokenHash, mockDID, expiresAt); err != nil {
-			slog.Error("demo auto-auth: failed to save refresh token", "error", err)
-			return
-		}
-
-		if err := s.sessionStore.CompleteSession(sessionID, accessToken, refreshToken); err != nil {
-			slog.Error("demo auto-auth: failed to complete session", "error", err)
-			return
-		}
-
-		slog.Info("demo auto-auth: session completed", "session_id", sessionID, "did", mockDID)
-	}()
-}
-
 // handleAuthCallback handles POST /auth/callback - wallet callback with proof
 // Step 2: Wallet automatically sends proof here after user approves
 //
@@ -504,7 +450,6 @@ func (s *Server) failAuthSession(sessionID, reason string) {
 func (s *Server) verifyAndIssueTokens(c *gin.Context, jwzToken string, authRequest *protocol.AuthorizationRequestMessage, sessionID string) (*apimodels.AuthResponse, error) {
 	var userDID string
 	var err error
-	var zkClaims *auth.ZKRoleClaims
 
 	// Support mock tokens for testing - only in non-production builds
 	isMockLogin := false
@@ -521,9 +466,10 @@ func (s *Server) verifyAndIssueTokens(c *gin.Context, jwzToken string, authReque
 	}
 
 	if userDID == "" {
-		// Verify JWZ token against the original authorization request
-		// Use VerifyJWZWithProofData to get both the DID and any ZK credential data
-		verificationResult, verifyErr := s.privadoVerifier.VerifyJWZWithProofData(c.Request.Context(), jwzToken, authRequest, s.config.VerifierID)
+		// Verify JWZ token against the original authorization request. The
+		// verifier returns only the DID: credential data in the wallet's
+		// response is unverified and grants nothing (RD-1291).
+		verifiedDID, verifyErr := s.privadoVerifier.VerifyJWZ(c.Request.Context(), jwzToken, authRequest, s.config.VerifierID)
 		if verifyErr != nil {
 			// RD-1241 owns the wire response so the auth and OAuth paths cannot
 			// drift on what they disclose; RD-1242 records the same outcome on
@@ -534,23 +480,7 @@ func (s *Server) verifyAndIssueTokens(c *gin.Context, jwzToken string, authReque
 			s.failAuthSession(sessionID, authFailReasonForVerification(class))
 			return nil, verifyErr
 		}
-		userDID = verificationResult.UserDID
-
-		// Extract ZK role claims from the proof data if available
-		if s.zkRoleExtractor != nil && len(verificationResult.ProofData) > 0 {
-			// Process each proof's credential data
-			for _, proofData := range verificationResult.ProofData {
-				claims, extractErr := s.zkRoleExtractor.ExtractRoleClaims(proofData)
-				if extractErr != nil {
-					slog.Warn("failed to extract ZK role claims", "error", extractErr)
-					continue
-				}
-				if claims != nil && (len(claims.Groups) > 0 || len(claims.Claims) > 0) {
-					zkClaims = claims
-					break // Use the first proof that has role claims
-				}
-			}
-		}
+		userDID = verifiedDID
 	}
 
 	// Ensure user exists in RBAC system and get their KYC status. New users
@@ -595,14 +525,6 @@ func (s *Server) verifyAndIssueTokens(c *gin.Context, jwzToken string, authReque
 	// Auto-grant admin claim to mock-login users (dev builds only, no-op in prod)
 	if isMockLogin && user != nil {
 		s.ensureMockUserIsAdmin(c.Request.Context(), user.ID, userDID)
-	}
-
-	// Process ZK role claims if available and user exists
-	// This synchronizes RBAC memberships based on ZK-attested credentials
-	if s.zkRoleExtractor != nil && user != nil && zkClaims != nil {
-		if err := s.zkRoleExtractor.ProcessZKMemberships(c.Request.Context(), user.ID, zkClaims); err != nil {
-			slog.Warn("failed to process ZK memberships", "user", userDID, "error", err)
-		}
 	}
 
 	// Issue access token (short-lived)
@@ -731,6 +653,28 @@ func (s *Server) handleAuthSessionStatus(c *gin.Context) {
 // @Failure      500 {object} apimodels.APIError "failed to check or issue tokens"
 // @Router       /api/v1/refresh [post]
 func (s *Server) handleRefresh(c *gin.Context) {
+	s.refreshSession(c, false)
+}
+
+// handleExplorerRefresh rotates an Explorer refresh token.
+//
+// @Summary      Renew an Explorer session
+// @Description  Rotates an Explorer refresh token and issues a new Explorer access token. Both tokens retain their Explorer scope.
+// @Tags         OAuth
+// @Accept       json
+// @Produce      json
+// @Param        request body apimodels.RefreshRequest true "Explorer refresh token"
+// @Success      200 {object} apimodels.AuthResponse
+// @Failure      400 {object} apimodels.APIError "invalid request body"
+// @Failure      401 {object} apimodels.APIError "refresh token invalid, expired, revoked, or not found"
+// @Failure      403 {object} apimodels.APIError "account is banned"
+// @Failure      500 {object} apimodels.APIError "failed to check or issue tokens"
+// @Router       /oauth/refresh [post]
+func (s *Server) handleExplorerRefresh(c *gin.Context) {
+	s.refreshSession(c, true)
+}
+
+func (s *Server) refreshSession(c *gin.Context, explorerOnly bool) {
 	var req apimodels.RefreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondBadRequestAndLog(c, "invalid request body",
@@ -748,6 +692,11 @@ func (s *Server) handleRefresh(c *gin.Context) {
 			slog.Warn("auth: refresh token validation failed", "err", err, "ip", c.ClientIP())
 			respondUnauthorized(c, "invalid refresh token")
 		}
+		return
+	}
+
+	if explorerOnly && !claims.IsExplorerRead() {
+		respondUnauthorized(c, "invalid refresh token")
 		return
 	}
 
@@ -792,8 +741,18 @@ func (s *Server) handleRefresh(c *gin.Context) {
 		}
 	}
 
-	// Issue new access token
-	accessToken, err := s.jwtService.IssueAccessTokenForPrincipal(claims.Subject, kyc, claims.PrincipalKind, nil)
+	// Refresh keeps the token's kind: an Explorer read token is renewed as an
+	// Explorer read token, and an OPS token keeps its principal kind.
+	issueAccess := func(subject string, kyc bool) (string, error) {
+		return s.jwtService.IssueAccessTokenForPrincipal(subject, kyc, claims.PrincipalKind, nil)
+	}
+	issueRefresh := func(subject string) (string, error) {
+		return s.jwtService.IssueRefreshTokenForPrincipal(subject, claims.PrincipalKind)
+	}
+	if claims.IsExplorerRead() {
+		issueAccess, issueRefresh = s.jwtService.IssueExplorerAccessToken, s.jwtService.IssueExplorerRefreshToken
+	}
+	accessToken, err := issueAccess(claims.Subject, kyc)
 	if err != nil {
 		respondInternalErrorAndLog(c, "failed to issue access token",
 			"auth: refresh→IssueAccessToken failed",
@@ -801,9 +760,7 @@ func (s *Server) handleRefresh(c *gin.Context) {
 		return
 	}
 
-	// Optionally rotate refresh token (security best practice)
-	// For now, we'll issue a new refresh token and revoke the old one
-	newRefreshToken, err := s.jwtService.IssueRefreshTokenForPrincipal(claims.Subject, claims.PrincipalKind)
+	newRefreshToken, err := issueRefresh(claims.Subject)
 	if err != nil {
 		respondInternalErrorAndLog(c, "failed to issue new refresh token",
 			"auth: refresh→IssueRefreshToken failed",
@@ -811,19 +768,17 @@ func (s *Server) handleRefresh(c *gin.Context) {
 		return
 	}
 
-	// Revoke old refresh token
-	if err := s.db.RevokeRefreshToken(c.Request.Context(), tokenHash); err != nil {
-		// Log error but continue (non-critical)
-		slog.Warn("failed to revoke old refresh token", "error", err)
-	}
-
-	// Store new refresh token
 	newTokenHash := auth.HashToken(newRefreshToken)
 	newExpiresAt := time.Now().Add(RefreshTokenTTL)
-	if err := s.db.SaveRefreshToken(c.Request.Context(), newTokenHash, claims.Subject, newExpiresAt); err != nil {
+	rotated, err := s.db.RotateRefreshToken(c.Request.Context(), tokenHash, newTokenHash, newExpiresAt)
+	if err != nil {
 		respondInternalErrorAndLog(c, "failed to save new refresh token",
-			"auth: refresh→SaveRefreshToken failed",
+			"auth: refresh→RotateRefreshToken failed",
 			"subject", claims.Subject, "err", err)
+		return
+	}
+	if !rotated {
+		respondUnauthorized(c, "refresh token revoked or expired")
 		return
 	}
 
@@ -831,7 +786,9 @@ func (s *Server) handleRefresh(c *gin.Context) {
 
 	// RD-1008: refresh the access-token cookie alongside the JSON response
 	// so browser navigations keep working after rotation.
-	auth.SetAccessCookie(c, accessToken, AccessTokenTTL)
+	if !claims.IsExplorerRead() {
+		auth.SetAccessCookie(c, accessToken, AccessTokenTTL)
+	}
 
 	c.JSON(http.StatusOK, apimodels.AuthResponse{
 		AccessToken:  accessToken,
@@ -851,7 +808,7 @@ type IntrospectRequest struct {
 // Allows clients to validate tokens and retrieve basic token metadata
 //
 // @Summary      Introspect a token (RFC 7662)
-// @Description  OAuth 2.0 token introspection. Accepts a form-encoded `token` (and optional `token_type_hint`) and reports whether it is currently active, with basic metadata for active tokens. Per RFC 7662 the response is always 200 with `active:false` for unknown, expired, or revoked tokens. Rate-limited.
+// @Description  OAuth 2.0 token introspection. Accepts a form-encoded `token` (and optional `token_type_hint`) and reports whether it is currently active, with basic metadata for active tokens. `aud` is `ops:explorer:read` for Explorer sign-in tokens, which are accepted only on the Explorer read routes; it is absent for ordinary OPS tokens. Per RFC 7662 the response is always 200 with `active:false` for unknown, expired, or revoked tokens. Rate-limited.
 // @Tags         Auth
 // @Accept       x-www-form-urlencoded
 // @Produce      json
@@ -868,7 +825,7 @@ func (s *Server) handleIntrospect(c *gin.Context) {
 	}
 
 	// Try to validate as access token first
-	accessClaims, accessErr := s.jwtService.ValidateAccessToken(req.Token)
+	accessClaims, accessErr := s.jwtService.ValidateAccessTokenForExplorerRead(req.Token)
 	if accessErr == nil && accessClaims != nil {
 		// Check if token is revoked
 		tokenID := auth.HashToken(req.Token)
@@ -885,6 +842,7 @@ func (s *Server) handleIntrospect(c *gin.Context) {
 			Iat:       accessClaims.IssuedAt.Unix(),
 			TokenType: "access_token",
 			KYC:       accessClaims.KYC,
+			Aud:       accessClaims.Audience,
 		})
 		return
 	}
@@ -906,6 +864,7 @@ func (s *Server) handleIntrospect(c *gin.Context) {
 			Exp:       refreshClaims.ExpiresAt.Unix(),
 			Iat:       refreshClaims.IssuedAt.Unix(),
 			TokenType: "refresh_token",
+			Aud:       refreshClaims.Audience,
 		})
 		return
 	}
@@ -938,7 +897,7 @@ func (s *Server) handleRevoke(c *gin.Context) {
 
 	// Revoke access token if provided (for immediate invalidation)
 	if req.AccessToken != "" {
-		accessClaims, err := s.jwtService.ValidateAccessToken(req.AccessToken)
+		accessClaims, err := s.jwtService.ValidateAccessTokenForExplorerRead(req.AccessToken)
 		if err == nil && accessClaims != nil {
 			// Token is valid, revoke it by adding to blacklist
 			tokenID := auth.HashToken(req.AccessToken)

@@ -1779,6 +1779,15 @@ components:
       properties:
         active:
           type: boolean
+        aud:
+          description: |-
+            Aud is the token's audience. Explorer sign-in tokens carry
+            "ops:explorer:read" and are accepted only on the Explorer read routes.
+            Absent for ordinary OPS tokens.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         exp:
           description: Expiration time
           type: integer
@@ -3871,6 +3880,18 @@ components:
           type: integer
         totalTransactions:
           type: integer
+        unavailable:
+          description: Unavailable lists the JSON field names whose zeros are placeholders.
+          items:
+            enum:
+            - totalBlocks
+            - totalTransactions
+            - totalAddresses
+            - totalTokens
+            - avgBlockTime
+            type: string
+          type: array
+          uniqueItems: false
       type: object
     privacy-proxy_internal_explorer.Contract:
       properties:
@@ -12931,8 +12952,10 @@ paths:
       - ETH linking
   /api/v1/eth/addresses/{address}:
     delete:
-      description: Revokes the link between the address and the caller's DID. A revoked
-        link cannot be re-created without administrator intervention.
+      description: Unlinks the address from the caller's DID. The caller can link
+        it again later with a new signed challenge. A link an administrator revoked
+        is not linked to the caller and cannot be unlinked or re-linked by the caller;
+        only an administrator can lift that revocation.
       parameters:
       - description: ETH address (0x-prefixed hex)
         in: path
@@ -12964,7 +12987,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: address not linked to your account
+          description: address not linked to your account (never linked, already unlinked,
+            or revoked by an administrator)
         "500":
           content:
             application/json:
@@ -13061,9 +13085,10 @@ paths:
   /api/v1/eth/link/verify:
     post:
       description: 'Verifies the signature over the challenge message and links the
-        address to the caller''s DID. Fail-closed: an invalid or expired nonce, a
-        challenge issued to a different DID, a malformed address, or a bad signature
-        all reject the link.'
+        address to the caller''s DID. An address the caller unlinked earlier can be
+        linked again this way. Fail-closed: an invalid or expired nonce, a challenge
+        issued to a different DID, a malformed address, a bad signature, or a link
+        revoked by an administrator all reject the link.'
       requestBody:
         content:
           application/json:
@@ -13699,7 +13724,8 @@ paths:
       description: 'Returns a page of blocks, newest first. Private network only (serves
         the explorer backend); not reachable through the public ingress. The response
         is privacy-filtered for the resolved viewer: each block''s transactionCount
-        reflects only transactions the viewer may see.'
+        reflects only transactions the viewer may see. When INDEXER_URL is set, a
+        privacy-filtered transactionCount is 0 for a block with more than 20,000 transactions.'
       parameters:
       - description: Max blocks to return
         in: query
@@ -13742,7 +13768,9 @@ paths:
       description: 'Returns a single block by number. Private network only (serves
         the explorer backend); not reachable through the public ingress. The response
         is privacy-filtered for the resolved viewer: the block''s transactionCount
-        reflects only transactions the viewer may see.'
+        reflects only transactions the viewer may see, and is 0 when that count cannot
+        be established (for example, when INDEXER_URL is set, for a block with more
+        than 20,000 transactions).'
       parameters:
       - description: Block number
         in: path
@@ -13790,7 +13818,10 @@ paths:
         Private network only (serves the explorer backend); not reachable through
         the public ingress. The response is privacy-filtered for the resolved viewer:
         frames fully hidden from the viewer are dropped and surviving rows are redacted
-        per the viewer''s visibility.'
+        per the viewer''s visibility. The list covers every frame of the block, and
+        is empty when the Indexer has pruned the block from its history. When INDEXER_URL
+        is set, a block with more than 20,000 frames answers 500 instead of a partial
+        list.'
       parameters:
       - description: Block number
         in: path
@@ -13818,7 +13849,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 frames
         "503":
           content:
             application/json:
@@ -13836,7 +13867,10 @@ paths:
         viewer cannot see are dropped and surviving rows are redacted per the viewer''s
         visibility. A transaction may also be kept because of one of its token transfers
         (for example a transfer into a contract the viewer manages); such a row shows
-        no address the viewer could not already see.'
+        no address the viewer could not already see. The list covers every transaction
+        of the block, and is empty when the Indexer has pruned the block from its
+        history. When INDEXER_URL is set, a block with more than 20,000 transactions
+        answers 500 instead of a partial list.'
       parameters:
       - description: Block number
         in: path
@@ -13864,7 +13898,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 transactions
         "503":
           content:
             application/json:
@@ -13879,7 +13913,9 @@ paths:
       description: 'Returns a single block by its hash. Private network only (serves
         the explorer backend); not reachable through the public ingress. The response
         is privacy-filtered for the resolved viewer: the block''s transactionCount
-        reflects only transactions the viewer may see.'
+        reflects only transactions the viewer may see, and is 0 when that count cannot
+        be established (for example, when INDEXER_URL is set, for a block with more
+        than 20,000 transactions).'
       parameters:
       - description: Block hash (0x-prefixed)
         in: path
@@ -14316,6 +14352,12 @@ paths:
                   $ref: '#/components/schemas/privacy-proxy_internal_explorer.Log'
                 type: array
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: the chain-data source rejects the query (for example, no filter)
         "500":
           content:
             application/json:
@@ -14377,11 +14419,17 @@ paths:
       - Explorer
   /api/v1/explorer/stats:
     get:
-      description: 'Returns chain-wide aggregate counts (blocks, transactions, addresses,
-        tokens). Private network only (serves the explorer backend); not reachable
-        through the public ingress. The response is privacy-filtered for the resolved
-        viewer: totals reflect only rows the viewer may see, so a restricted viewer
-        sees smaller counts than the raw chain totals.'
+      description: 'Returns public block statistics and the totals the viewer may
+        see. The unavailable list names metrics whose zero values are placeholders:
+        a metric is unavailable when its source fails or the request exceeds its safety
+        limit of a few seconds (slow answers are otherwise waited for), while the
+        indexer backfills history, and, for any privacy-scoped viewer, for the token
+        total (raw chain totals would include rows the viewer cannot see). totalTransactions
+        for a scoped viewer equals the total of their paginated transaction list (exact
+        under the strict read profile; under the standard profile both may slightly
+        overcount the rows shown); totalAddresses is the number of known addresses
+        visible to them. View-as returns public block statistics only. Private network
+        only (serves the explorer backend); not reachable through the public ingress.'
       responses:
         "200":
           content:
@@ -14860,7 +14908,11 @@ paths:
         network only (serves the explorer backend); not reachable through the public
         ingress. The response is privacy-filtered for the resolved viewer: frames
         are redacted per the viewer''s visibility, with the parent transaction''s
-        own counterparties revealed only to a viewer who is themselves a parent participant.'
+        own counterparties revealed only to a viewer who is themselves a parent participant.
+        The list holds every frame of the transaction, and is empty when the Indexer
+        has pruned the transaction''s block from its history. When INDEXER_URL is
+        set, a transaction with more than 20,000 frames answers 500 instead of a partial
+        list.'
       parameters:
       - description: Transaction hash (0x-prefixed)
         in: path
@@ -14882,7 +14934,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 frames
         "503":
           content:
             application/json:
@@ -14902,6 +14954,10 @@ paths:
         logs with full event payloads, including embedded addresses; eligibility requires
         an in-org grant through a non-default, non-system group, or org-admin membership
         without a grant. Other contracts and transactions remain separately filtered.
+        The list holds every log of the transaction, and is empty when the Indexer
+        has pruned the transaction's block from its history. When INDEXER_URL is set,
+        a transaction with more than 20,000 logs answers 500 instead of a partial
+        list.
       parameters:
       - description: Transaction hash (0x-prefixed)
         in: path
@@ -14923,7 +14979,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 logs
         "503":
           content:
             application/json:
@@ -14961,7 +15017,10 @@ paths:
       description: 'Returns the token transfers emitted by a transaction. Private
         network only (serves the explorer backend); not reachable through the public
         ingress. The response is privacy-filtered for the resolved viewer: transfers
-        are redacted per the viewer''s visibility.'
+        are redacted per the viewer''s visibility. The list holds every transfer of
+        the transaction, and is empty when the Indexer has pruned the transaction''s
+        block from its history. When INDEXER_URL is set, a transaction with more than
+        20,000 transfers answers 500 instead of a partial list.'
       parameters:
       - description: Transaction hash (0x-prefixed)
         in: path
@@ -14983,7 +15042,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 transfers
         "503":
           content:
             application/json:
@@ -15154,8 +15213,10 @@ paths:
     post:
       description: OAuth 2.0 token introspection. Accepts a form-encoded `token` (and
         optional `token_type_hint`) and reports whether it is currently active, with
-        basic metadata for active tokens. Per RFC 7662 the response is always 200
-        with `active:false` for unknown, expired, or revoked tokens. Rate-limited.
+        basic metadata for active tokens. `aud` is `ops:explorer:read` for Explorer
+        sign-in tokens, which are accepted only on the Explorer read routes; it is
+        absent for ordinary OPS tokens. Per RFC 7662 the response is always 200 with
+        `active:false` for unknown, expired, or revoked tokens. Rate-limited.
       requestBody:
         content:
           application/x-www-form-urlencoded:
@@ -15908,6 +15969,55 @@ paths:
       summary: Submit a Privado ID proof for an OAuth session (wallet callback)
       tags:
       - OAuth SSO
+  /oauth/refresh:
+    post:
+      description: Rotates an Explorer refresh token and issues a new Explorer access
+        token. Both tokens retain their Explorer scope.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+              - $ref: '#/components/schemas/privacy-proxy_internal_apimodels.RefreshRequest'
+                description: Explorer refresh token
+                summary: request
+        description: Explorer refresh token
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.AuthResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: invalid request body
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: refresh token invalid, expired, revoked, or not found
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: account is banned
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: failed to check or issue tokens
+      summary: Renew an Explorer session
+      tags:
+      - OAuth
   /oauth/session/{id}/info:
     get:
       description: Returns the underlying Privado authorization request for a pending
@@ -16095,11 +16205,11 @@ paths:
       - OAuth SSO
   /oauth/token:
     post:
-      description: Exchanges an authorization code for access and refresh tokens.
-        Only grant_type=authorization_code is supported; the code, client_id, and
-        redirect_uri must match the session, the code must be unexpired and unused
-        (single-use). First-party clients must additionally authenticate with their
-        client secret, via HTTP Basic (client_secret_basic) or the client_secret body
+      description: Exchanges an authorization code for Explorer-scoped access and
+        refresh tokens. Only grant_type=authorization_code is supported. The code,
+        client_id, and redirect_uri must match the session, and the code must be unexpired
+        and unused. First-party clients must additionally authenticate with their
+        client secret via HTTP Basic (client_secret_basic) or the client_secret body
         parameter (client_secret_post). Accepts JSON or form-encoded bodies. Rate-limited.
       requestBody:
         content:
@@ -16143,6 +16253,22 @@ paths:
       summary: OAuth 2.0 token endpoint
       tags:
       - OAuth SSO
+  /oauth/wallet-management:
+    get:
+      description: Redirects the browser to the wallet-management page on the configured
+        OPS frontend.
+      responses:
+        "302":
+          description: Redirect to the OPS frontend wallet page
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: OPS frontend URL is not configured
+      summary: Open OPS wallet management
+      tags:
+      - OAuth
   /openapi.json:
     get:
       description: The full generated OpenAPI document for this API — the same file

@@ -263,7 +263,7 @@ func TestOAuth_TokenEndpoint(t *testing.T) {
 				assert.Greater(t, resp.ExpiresIn, 0)
 
 				// Validate the access token
-				claims, err := srv.jwtService.ValidateAccessToken(resp.AccessToken)
+				claims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(resp.AccessToken)
 				require.NoError(t, err)
 				assert.Equal(t, "did:privado:test123", claims.Subject)
 				assert.True(t, claims.KYC)
@@ -938,9 +938,6 @@ func TestOAuth_FullFlow(t *testing.T) {
 	router.POST("/oauth/token", srv.handleOAuthToken)
 	router.GET("/oauth/session/:id/status", srv.handleOAuthSessionStatus)
 
-	// Enable mock login for testing
-	srv.config.AllowMockLogin = true
-
 	// Step 1: Start OAuth flow with authorize request
 	state := "unique-state-value-12345"
 	redirectURI := "http://localhost:3000/callback"
@@ -967,9 +964,10 @@ func TestOAuth_FullFlow(t *testing.T) {
 	require.NotEmpty(t, oauthSessionID)
 	require.NotEmpty(t, authSessionID)
 
-	// Step 2: Simulate Privado authentication callback with mock token
+	// Step 2: Privado authentication callback; the test verifier accepts the
+	// token and returns its DID
 	callbackBody := map[string]interface{}{
-		"token": "mock.token.did:privado:test_user_123",
+		"token": "header.payload.proof",
 	}
 	callbackBodyBytes, _ := json.Marshal(callbackBody)
 
@@ -1018,9 +1016,9 @@ func TestOAuth_FullFlow(t *testing.T) {
 	assert.Greater(t, tokenResp.ExpiresIn, 0)
 
 	// Validate the JWT
-	claims, err := srv.jwtService.ValidateAccessToken(tokenResp.AccessToken)
+	claims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(tokenResp.AccessToken)
 	require.NoError(t, err)
-	assert.Equal(t, "did:privado:test_user_123", claims.Subject)
+	assert.Equal(t, "did:privado:test123", claims.Subject)
 }
 
 // TestOAuth_SessionStoreCapacity tests the session store capacity limits
@@ -1134,22 +1132,6 @@ func TestOAuth_SessionInfo(t *testing.T) {
 		assert.Equal(t, false, resp["allow_mock"])
 	})
 
-	t.Run("returns allow_mock true when enabled in dev", func(t *testing.T) {
-		srv.config.AllowMockLogin = true
-		defer func() { srv.config.AllowMockLogin = false }()
-
-		oauthSessionID := createSessionWithAuthReq(t)
-
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/oauth/session/"+oauthSessionID+"/info", nil)
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		var resp map[string]interface{}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, true, resp["allow_mock"])
-	})
-
 	t.Run("returns 404 for nonexistent session", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/oauth/session/nonexistent-id/info", nil)
@@ -1241,55 +1223,6 @@ func TestOAuth_MockComplete(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
 
-	t.Run("completes session successfully in dev mode", func(t *testing.T) {
-		srv.config.AllowMockLogin = true
-		defer func() { srv.config.AllowMockLogin = false }()
-		oauthSessionID := createPendingSession(t)
-
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/oauth/session/"+oauthSessionID+"/mock-complete", nil)
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-		var resp map[string]interface{}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, true, resp["ok"])
-		assert.Contains(t, resp["did"].(string), "did:privado:mock_")
-
-		// Session should now have a code set
-		session := srv.oauthSessionStore.GetSession(oauthSessionID)
-		require.NotNil(t, session)
-		assert.NotEmpty(t, session.Code)
-	})
-
-	t.Run("returns 409 when session already completed", func(t *testing.T) {
-		srv.config.AllowMockLogin = true
-		defer func() { srv.config.AllowMockLogin = false }()
-		oauthSessionID := createPendingSession(t)
-
-		// Complete first time
-		w1 := httptest.NewRecorder()
-		req1 := httptest.NewRequest(http.MethodPost, "/oauth/session/"+oauthSessionID+"/mock-complete", nil)
-		router.ServeHTTP(w1, req1)
-		require.Equal(t, http.StatusOK, w1.Code)
-
-		// Try to complete again
-		w2 := httptest.NewRecorder()
-		req2 := httptest.NewRequest(http.MethodPost, "/oauth/session/"+oauthSessionID+"/mock-complete", nil)
-		router.ServeHTTP(w2, req2)
-		assert.Equal(t, http.StatusConflict, w2.Code)
-	})
-
-	t.Run("returns 404 for nonexistent session", func(t *testing.T) {
-		srv.config.AllowMockLogin = true
-		defer func() { srv.config.AllowMockLogin = false }()
-
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/oauth/session/nonexistent/mock-complete", nil)
-		router.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusNotFound, w.Code)
-	})
 }
 
 // TestOAuth_BrowserRedirect tests the browser-vs-JSON behavior of handleOAuthAuthorize
@@ -1393,12 +1326,10 @@ func TestOAuth_TokenExchange_ReturnsRefreshToken(t *testing.T) {
 
 	router := gin.New()
 	router.GET("/oauth/authorize", srv.handleOAuthAuthorize)
-	router.POST("/oauth/session/:id/mock-complete", srv.handleOAuthMockComplete)
+	router.POST("/oauth/callback", srv.handleOAuthCallback)
 	router.POST("/oauth/token", srv.handleOAuthToken)
+	router.POST("/oauth/refresh", srv.handleExplorerRefresh)
 	router.POST("/api/v1/refresh", srv.handleRefresh)
-
-	// Enable mock login for testing
-	srv.config.AllowMockLogin = true
 
 	// Step 1: Start OAuth flow with authorize request
 	state := "refresh-test-state"
@@ -1421,14 +1352,19 @@ func TestOAuth_TokenExchange_ReturnsRefreshToken(t *testing.T) {
 	require.NoError(t, err)
 
 	oauthSessionID := authorizeResp["oauth_session_id"].(string)
+	authSessionID := authorizeResp["auth_session_id"].(string)
 	require.NotEmpty(t, oauthSessionID)
+	require.NotEmpty(t, authSessionID)
 
-	// Step 2: Complete the session via mock-complete
-	mockCompleteReq := httptest.NewRequest("POST", "/oauth/session/"+oauthSessionID+"/mock-complete", nil)
-	mockCompleteW := httptest.NewRecorder()
-	router.ServeHTTP(mockCompleteW, mockCompleteReq)
+	// Step 2: Complete the session through the Privado callback; the test
+	// verifier accepts the token and returns its DID
+	callbackReq := httptest.NewRequest("POST", "/oauth/callback?session="+authSessionID+"&oauth_session="+oauthSessionID,
+		strings.NewReader(`{"token":"header.payload.proof"}`))
+	callbackReq.Header.Set("Content-Type", "application/json")
+	callbackW := httptest.NewRecorder()
+	router.ServeHTTP(callbackW, callbackReq)
 
-	require.Equal(t, http.StatusOK, mockCompleteW.Code)
+	require.Equal(t, http.StatusOK, callbackW.Code)
 
 	// Step 3: Get the authorization code from the session status
 	session := srv.oauthSessionStore.GetSession(oauthSessionID)
@@ -1462,22 +1398,26 @@ func TestOAuth_TokenExchange_ReturnsRefreshToken(t *testing.T) {
 	assert.Greater(t, tokenResp.ExpiresIn, 0, "expires_in must be positive")
 
 	// Validate the access token is a valid JWT
-	claims, err := srv.jwtService.ValidateAccessToken(tokenResp.AccessToken)
+	claims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(tokenResp.AccessToken)
 	require.NoError(t, err)
-	require.Equal(t, auth.PrincipalHuman, claims.PrincipalKind, "verified OAuth login must retain human approval eligibility")
-	assert.Contains(t, claims.Subject, "did:privado:mock_")
+	assert.Equal(t, "did:privado:test123", claims.Subject)
+	assert.True(t, claims.IsExplorerRead())
+	assert.Empty(t, claims.PrincipalKind, "Explorer read tokens carry no approval authority")
+	_, err = srv.jwtService.ValidateAccessToken(tokenResp.AccessToken)
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
 
 	// Step 6: Use the refresh token to get new tokens via POST /api/v1/refresh
 	refreshReqBody, _ := json.Marshal(apimodels.RefreshRequest{
 		RefreshToken: tokenResp.RefreshToken,
 	})
 
-	refreshReq := httptest.NewRequest("POST", "/api/v1/refresh", bytes.NewReader(refreshReqBody))
+	refreshReq := httptest.NewRequest("POST", "/oauth/refresh", bytes.NewReader(refreshReqBody))
 	refreshReq.Header.Set("Content-Type", "application/json")
 	refreshW := httptest.NewRecorder()
 	router.ServeHTTP(refreshW, refreshReq)
 
 	require.Equal(t, http.StatusOK, refreshW.Code)
+	require.Nil(t, findCookie(t, refreshW, auth.AccessCookieName))
 
 	var refreshResp apimodels.AuthResponse
 	err = json.Unmarshal(refreshW.Body.Bytes(), &refreshResp)
@@ -1494,10 +1434,40 @@ func TestOAuth_TokenExchange_ReturnsRefreshToken(t *testing.T) {
 	assert.NotEqual(t, tokenResp.RefreshToken, refreshResp.RefreshToken, "new refresh token should differ from old")
 
 	// Validate the new access token
-	newClaims, err := srv.jwtService.ValidateAccessToken(refreshResp.AccessToken)
+	newClaims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(refreshResp.AccessToken)
 	require.NoError(t, err)
-	require.Equal(t, auth.PrincipalHuman, newClaims.PrincipalKind)
+	require.Empty(t, newClaims.PrincipalKind, "a refreshed Explorer token still carries no approval authority")
 	assert.Equal(t, claims.Subject, newClaims.Subject, "subject should be preserved across refresh")
+	assert.True(t, newClaims.IsExplorerRead())
+	rotatedClaims, err := srv.jwtService.ValidateRefreshToken(refreshResp.RefreshToken)
+	require.NoError(t, err)
+	assert.True(t, rotatedClaims.IsExplorerRead())
+
+	// The general OPS refresh endpoint must preserve Explorer scope too.
+	rotatedBody, err := json.Marshal(apimodels.RefreshRequest{RefreshToken: refreshResp.RefreshToken})
+	require.NoError(t, err)
+	generalReq := httptest.NewRequest("POST", "/api/v1/refresh", bytes.NewReader(rotatedBody))
+	generalReq.Header.Set("Content-Type", "application/json")
+	generalW := httptest.NewRecorder()
+	router.ServeHTTP(generalW, generalReq)
+	require.Equal(t, http.StatusOK, generalW.Code)
+	require.Nil(t, findCookie(t, generalW, auth.AccessCookieName))
+	var generalResp apimodels.AuthResponse
+	require.NoError(t, json.Unmarshal(generalW.Body.Bytes(), &generalResp))
+	_, err = srv.jwtService.ValidateAccessToken(generalResp.AccessToken)
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
+
+	// The Explorer endpoint must never renew a legacy or ordinary OPS pair.
+	coreRefresh, err := srv.jwtService.IssueRefreshToken(claims.Subject)
+	require.NoError(t, err)
+	require.NoError(t, srv.db.SaveRefreshToken(t.Context(), auth.HashToken(coreRefresh), claims.Subject, time.Now().Add(time.Hour)))
+	coreBody, err := json.Marshal(apimodels.RefreshRequest{RefreshToken: coreRefresh})
+	require.NoError(t, err)
+	coreReq := httptest.NewRequest("POST", "/oauth/refresh", bytes.NewReader(coreBody))
+	coreReq.Header.Set("Content-Type", "application/json")
+	coreW := httptest.NewRecorder()
+	router.ServeHTTP(coreW, coreReq)
+	require.Equal(t, http.StatusUnauthorized, coreW.Code)
 
 	// Step 8: Verify the old refresh token no longer works (it was revoked during rotation)
 	oldRefreshReqBody, _ := json.Marshal(apimodels.RefreshRequest{

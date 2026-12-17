@@ -87,11 +87,11 @@ func setupImpersonationParity(t *testing.T) (*impersonationParityServer, *impers
 	// Production explorer mount (no localhost / no real JWT middleware —
 	// the simulated `subject` is the test's hook into getViewerDIDFromRequest).
 	explorer := api.Group("/explorer")
-	f.srv.Server.bindExplorerEndpoints(explorer)
+	f.srv.Server.bindExplorerEndpoints(explorer, explorer)
 
 	// Impersonation mount (full gate + explorer remount).
 	admin := api.Group("/admin")
-	f.srv.Server.registerImpersonationRoutes(admin)
+	f.srv.Server.registerImpersonationRoutes(admin, admin)
 
 	f.srv.testServerRBAC.router = router
 	return &impersonationParityServer{testServerRBAC: f.srv.testServerRBAC}, f

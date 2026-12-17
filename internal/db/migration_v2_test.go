@@ -25,8 +25,8 @@ func TestV2UpgradeFromMainPreservesPermissions(t *testing.T) {
 	m, err := migrate.NewMigrator(ctx, conn, "schema_version")
 	require.NoError(t, err)
 	require.NoError(t, m.LoadMigrations(migrations.FS))
-	require.Equal(t, "072_impersonation_log_indeterminate.sql", m.Migrations[71].Name)
-	require.NoError(t, m.MigrateTo(ctx, 72))
+	require.Equal(t, "073_eth_address_link_revoked_by.sql", m.Migrations[72].Name)
+	require.NoError(t, m.MigrateTo(ctx, 73))
 
 	org, group := uuid.NewString(), uuid.NewString()
 	_, err = conn.Exec(ctx, `INSERT INTO organizations(id,slug,name) VALUES($1,'v2-upgrade','V2 upgrade')`, org)
@@ -37,8 +37,8 @@ func TestV2UpgradeFromMainPreservesPermissions(t *testing.T) {
 	require.NoError(t, err)
 
 	// This is a source-history/schema rehearsal, not a deployed-binary upgrade
-	// qualification. The migration prefix through 072 is shared with the local
-	// main reference 9979b12c; no previous application binary runs in this test.
+	// qualification. The migration prefix through 073 is shared with V1 main
+	// (1c030e1b); no previous application binary runs in this test.
 	exec := func(query string, args ...any) {
 		t.Helper()
 		_, err := conn.Exec(ctx, query, args...)
@@ -78,7 +78,7 @@ func TestV2UpgradeFromMainPreservesPermissions(t *testing.T) {
 
 	// Compare stored rows, including expiry/revocation timestamps, deployment
 	// observations, and SQL NULL versus an empty function-rule array. Exclude
-	// only the additive credential-source column introduced after version 072.
+	// only the additive credential-source column introduced after version 073.
 	snapshot := func() map[string]string {
 		t.Helper()
 		out := map[string]string{}
@@ -95,7 +95,7 @@ func TestV2UpgradeFromMainPreservesPermissions(t *testing.T) {
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM rbac_audit_log`).Scan(&auditCount))
 
 	// Open the database exactly as the application does on upgrade. Main's
-	// published migrations through 072 must not be reinterpreted as V2 ones.
+	// published migrations through 073 must not be reinterpreted as V2 ones.
 	d, err := New(dsn)
 	require.NoError(t, err)
 	defer d.Close()

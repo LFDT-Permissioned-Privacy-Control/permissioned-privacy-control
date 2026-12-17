@@ -35,9 +35,27 @@ func RedactTransactions(input TransactionInput, ropts RedactOpts) ([]Transaction
 		adminAuditView = false
 		ropts.ListedTxHashes = nil
 	}
+	// (RD-1715) The admin exemptions apply only to rows of contracts the viewer
+	// administers (the viewerAdminContracts set of JSON-RPC): G10 below when the
+	// row calls such a contract — readprivacy.DecideTxEnvelope's IsAdminOnTo —
+	// or is sent by one (a top-level sender is a wallet, so in practice this
+	// adds nothing JSON-RPC would not admit).
+	adminOfRow := func(tx *Transaction) bool {
+		if !viewerIsAdmin || input.AdminContracts == nil {
+			return false
+		}
+		adminContracts := input.AdminContracts()
+		return tx.HasRecipient() && adminContracts[strings.ToLower(*tx.To)] ||
+			tx.From != "" && adminContracts[strings.ToLower(tx.From)]
+	}
 	// 3. Apply redactions
 	var redactedTxs []Transaction
 	for rowIndex, tx := range txs {
+		// (RD-1711) The audit view acts only on rows of an organization the
+		// viewer administers.
+		rowAudit := func() bool {
+			return adminAuditView && input.AuditScope != nil && input.AuditScope().CoversTransaction(&tx)
+		}
 		// Determine whether the viewer is a participant in this transaction.
 		// Four orthogonal signals; any one is sufficient.
 		//   1. tx-level from / to (the basic case).
@@ -121,10 +139,11 @@ func RedactTransactions(input TransactionInput, ropts RedactOpts) ([]Transaction
 		// value is revealed below, so that reveal is counted too.
 		bothHidden := IsNonIdentifiable(fromLevel) && IsNonIdentifiable(toLevel)
 		if bothHidden {
-			if !adminAuditView && !txKeptByUnion {
+			audit := rowAudit()
+			if !audit && !txKeptByUnion {
 				continue
 			}
-			if adminAuditView {
+			if audit {
 				ropts.RecordAdminReveal()
 			}
 		}
@@ -137,10 +156,11 @@ func RedactTransactions(input TransactionInput, ropts RedactOpts) ([]Transaction
 		//
 		deployHidden := tx.IsContractCreation() && IsNonIdentifiable(fromLevel)
 		if deployHidden && !bothHidden {
-			if !adminAuditView && !txKeptByUnion {
+			audit := rowAudit()
+			if !audit && !txKeptByUnion {
 				continue
 			}
-			if adminAuditView {
+			if audit {
 				ropts.RecordAdminReveal()
 			}
 		}
@@ -148,12 +168,15 @@ func RedactTransactions(input TransactionInput, ropts RedactOpts) ([]Transaction
 		// G10 fix: Non-participant, non-visibleTo txs where one side is hidden
 		// are dropped. This aligns explorer visibility with the RPC layer.
 		// Exceptions:
-		// - Admins see all contract activity (they need to audit the network)
+		// - An admin of the called (or sending) contract (RD-1715: that
+		//   contract's admins only, as readprivacy.DecideTxEnvelope's
+		//   IsAdminOnTo — not an admin of any organization)
+		// - A row the admin audit view keeps (§3.8)
 		// - Both sides Full = both identifiable, no information leak
-		if !viewerIsParticipant && !txVisibleToViewer && !viewerIsAdmin && !txKeptByUnion {
-			if IsNonIdentifiable(fromLevel) || IsNonIdentifiable(toLevel) {
-				continue
-			}
+		if !viewerIsParticipant && !txVisibleToViewer && !txKeptByUnion &&
+			(IsNonIdentifiable(fromLevel) || IsNonIdentifiable(toLevel)) &&
+			!adminOfRow(&tx) && !rowAudit() {
+			continue
 		}
 
 		redactedTx := tx
@@ -225,7 +248,7 @@ func RedactTransactions(input TransactionInput, ropts RedactOpts) ([]Transaction
 			// addresses) and nonce stays nil (it links a private account's txs) —
 			// the view reveals volume/timing, never identity.
 			//
-			if !adminAuditView {
+			if !rowAudit() {
 				redactedTx.Value = JSONString("")
 			}
 			redactedTx.InputData = ""
@@ -288,11 +311,30 @@ func RedactTransfers(input TransferInput, ropts RedactOpts) TransferOutput {
 		adminAuditView = false
 		ropts.ListedTxHashes = nil
 	}
+	// RD-1715: the admin exemptions (G10 below, the event-access strip) apply
+	// only to transfers of a token the viewer administers, or into or out of a
+	// contract they administer — not to every row for an admin of any
+	// organization.
 	var result []TokenTransfer
-	// exempt[i] marks result[i] as admitted by the strict event decision, which
-	// already covers event access; it is not re-filtered by GetBatchEventAccess.
+	// exempt[i] marks result[i] as needing no event-access check: admitted by
+	// the strict event decision (which already covers event access), a row of
+	// a contract the admin viewer administers, or a row the admin audit view
+	// keeps.
 	var exempt []bool
 	for _, t := range transfers {
+		// RD-1711: the audit view acts only on transfers of an organization the
+		// viewer administers.
+		rowAudit := func() bool {
+			return adminAuditView && input.AuditScope != nil && input.AuditScope().CoversTransfer(&t)
+		}
+		rowAdmin := func() bool {
+			if !viewerIsAdminT || input.AdminContracts == nil {
+				return false
+			}
+			ac := input.AdminContracts()
+			return ac[strings.ToLower(t.TokenAddress)] || ac[strings.ToLower(t.From)] || ac[strings.ToLower(t.To)]
+		}
+		adminExempt := func() bool { return viewerIsAdminT && (rowAdmin() || rowAudit()) }
 		viewerIsFrom := t.From != "" && viewerAddrs[strings.ToLower(t.From)]
 		viewerIsTo := t.To != "" && viewerAddrs[strings.ToLower(t.To)]
 		viewerIsParticipant := viewerIsFrom || viewerIsTo
@@ -350,17 +392,18 @@ func RedactTransfers(input TransferInput, ropts RedactOpts) TransferOutput {
 		// reveal is counted for audit logging.
 		//
 		if IsNonIdentifiable(fromLevel) && IsNonIdentifiable(toLevel) {
-			if !adminAuditView {
+			if !rowAudit() {
 				continue
 			}
 			ropts.RecordAdminReveal()
 		}
 
-		// G10: non-participant, non-visibleTo, non-admin, one side hidden → drop.
-		if !viewerIsParticipant && !txVisibleToViewer && !viewerIsAdminT {
-			if IsNonIdentifiable(fromLevel) || IsNonIdentifiable(toLevel) {
-				continue
-			}
+		// G10: non-participant, non-visibleTo, one side hidden → drop, unless
+		// the row is an administered contract's or the audit view keeps it.
+		if !viewerIsParticipant && !txVisibleToViewer &&
+			(IsNonIdentifiable(fromLevel) || IsNonIdentifiable(toLevel)) &&
+			!adminExempt() {
+			continue
 		}
 
 		redacted := t
@@ -393,7 +436,7 @@ func RedactTransfers(input TransferInput, ropts RedactOpts) TransferOutput {
 			// Elevated admin audit view preserves the transfer amount (consistent
 			// with the Transfer log the admin can already read); addresses remain
 			// [PRIVATE].
-			if !adminAuditView {
+			if !rowAudit() {
 				redacted.Value = JSONString("")
 			}
 			if IsZeroEVMAddress(t.From) {
@@ -403,7 +446,7 @@ func RedactTransfers(input TransferInput, ropts RedactOpts) TransferOutput {
 				redacted.To = t.To
 			}
 			result = append(result, redacted)
-			exempt = append(exempt, false)
+			exempt = append(exempt, adminExempt())
 			continue
 		}
 
@@ -414,7 +457,7 @@ func RedactTransfers(input TransferInput, ropts RedactOpts) TransferOutput {
 		setMeta(t.To, baseToLevel)
 
 		result = append(result, redacted)
-		exempt = append(exempt, false)
+		exempt = append(exempt, adminExempt())
 	}
 
 	return TransferOutput{result, exempt}
@@ -457,6 +500,16 @@ func RedactInternalTransactions(input InternalInput, ropts RedactOpts) ([]Intern
 
 	var result []InternalTransaction
 	for _, t := range itxs {
+		// RD-1711: the audit view acts only on calls whose parent transaction,
+		// and every registered contract the call touches, belong to an
+		// organization the viewer administers.
+		rowAudit := func() bool {
+			if !adminAuditView || input.AuditScope == nil {
+				return false
+			}
+			scope, parents := input.AuditScope()
+			return scope.CoversInternal(&t, parents[strings.ToLower(t.TxHash)])
+		}
 		ppSet, ppViewer := parentParticipantSet, viewerIsParentParticipant
 		if strict {
 			parent := parents[strings.ToLower(t.TxHash)]
@@ -556,7 +609,7 @@ func RedactInternalTransactions(input InternalInput, ropts RedactOpts) ([]Intern
 
 		bothHidden := IsNonIdentifiable(fromLevel) && IsNonIdentifiable(toLevel)
 		if bothHidden {
-			if !adminAuditView {
+			if !rowAudit() {
 				continue
 			}
 			ropts.RecordAdminReveal()
@@ -599,7 +652,7 @@ func RedactInternalTransactions(input InternalInput, ropts RedactOpts) ([]Intern
 			// (they can embed addresses / decoded private data).
 			// A strict parent participant may see the internal amount even
 			// when the unrelated frame counterparty remains private.
-			if !adminAuditView && !(strict && ppViewer) {
+			if !rowAudit() && !(strict && ppViewer) {
 				redacted.Value = JSONString("")
 			}
 			redacted.Input = nil

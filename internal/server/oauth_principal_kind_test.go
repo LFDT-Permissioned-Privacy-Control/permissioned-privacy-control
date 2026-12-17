@@ -13,7 +13,10 @@ import (
 	"privacy-proxy/internal/auth"
 )
 
-func TestOAuthSilentCompletionPreservesServiceAndLegacyKind(t *testing.T) {
+// An OAuth client receives Explorer read tokens, which carry no principal kind
+// whatever kind the caller's OPS session had, so a silent completion never
+// passes approval authority to the client.
+func TestOAuthSilentCompletionIssuesExplorerTokensWithoutKind(t *testing.T) {
 	srv := setupTestServerForOAuth(t)
 	defer srv.db.Close()
 	defer srv.oauthSessionStore.Stop()
@@ -25,7 +28,7 @@ func TestOAuthSilentCompletionPreservesServiceAndLegacyKind(t *testing.T) {
 	srv.config.OAuthFirstPartyClients["block-explorer"] = string(hash)
 	subject := "did:privado:service-shaped-did"
 	ensureUser(t, srv, subject)
-	for _, kind := range []auth.PrincipalKind{auth.PrincipalService, ""} {
+	for _, kind := range []auth.PrincipalKind{auth.PrincipalHuman, auth.PrincipalService, ""} {
 		token, err := srv.jwtService.IssueAccessTokenForPrincipal(subject, true, kind, nil)
 		require.NoError(t, err)
 		redirect := "http://localhost:3001/api/auth/callback"
@@ -47,11 +50,15 @@ func TestOAuthSilentCompletionPreservesServiceAndLegacyKind(t *testing.T) {
 		require.Equal(t, 200, response.Code, response.Body.String())
 		var tokens apimodels.OAuthTokenResponse
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &tokens))
-		claims, err := srv.jwtService.ValidateAccessToken(tokens.AccessToken)
+		_, err = srv.jwtService.ValidateAccessToken(tokens.AccessToken)
+		require.ErrorIs(t, err, auth.ErrInvalidToken, "an OAuth client never holds an OPS access token")
+		claims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(tokens.AccessToken)
 		require.NoError(t, err)
-		require.Equal(t, kind, claims.PrincipalKind)
+		require.True(t, claims.IsExplorerRead())
+		require.Empty(t, claims.PrincipalKind)
 		refresh, err := srv.jwtService.ValidateRefreshToken(tokens.RefreshToken)
 		require.NoError(t, err)
-		require.Equal(t, kind, refresh.PrincipalKind)
+		require.True(t, refresh.IsExplorerRead())
+		require.Empty(t, refresh.PrincipalKind)
 	}
 }

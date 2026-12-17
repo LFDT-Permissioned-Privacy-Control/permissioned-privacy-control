@@ -10,6 +10,10 @@ on:
       - '.github/workflows/approval-contract.yml'
       - 'go.mod'
       - 'go.sum'
+      - 'docker-compose.reth-demo.yml'
+      - 'scripts/reth-demo.sh'
+      - 'demo/reth-approvals/**'
+      - 'poc/reth-signed-approvals/**'
   push:
     branches: [main, release/2.0]
     paths:
@@ -21,6 +25,10 @@ on:
       - '.github/workflows/approval-contract.yml'
       - 'go.mod'
       - 'go.sum'
+      - 'docker-compose.reth-demo.yml'
+      - 'scripts/reth-demo.sh'
+      - 'demo/reth-approvals/**'
+      - 'poc/reth-signed-approvals/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: python3 -B -m unittest discover -s scripts/tests -p test_approval_contract.py
@@ -52,3 +60,17 @@ jobs:
           git diff --exit-code -- internal/nodeapproval/approvalpb
       - run: go test -race ./internal/nodeapproval/...
       - run: python3 scripts/approval_contract.py
+  # The Reth demo builds the integration from the pinned commit; its source,
+  # native builds and dependency audits run in gateway-fm/ops-node-integrations.
+  reth-demo:
+    name: Reth demo configuration
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate demo wrapper, lifecycle and Compose file
+        run: |
+          bash -n scripts/reth-demo.sh
+          python3 -B -m unittest discover -s poc/reth-signed-approvals -p test_docker_demo.py
+          docker compose --env-file /dev/null -f docker-compose.reth-demo.yml config --quiet

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -25,20 +26,26 @@ const (
 	PrincipalService PrincipalKind = "service"
 )
 
+const explorerReadAudience = "ops:explorer:read"
+
 // JWTService handles JWT token issuance and validation
 type JWTService struct {
-	accessSecret  []byte
-	refreshSecret []byte
-	accessTTL     time.Duration
-	refreshTTL    time.Duration
+	accessSecret          []byte
+	refreshSecret         []byte
+	accessTTL             time.Duration
+	refreshTTL            time.Duration
+	explorerAccessSecret  []byte
+	explorerRefreshSecret []byte
 
 	// Previous secrets accepted for VALIDATION only, never signing (RD-1164
 	// #15). Rotating a leaked/expiring signing secret otherwise invalidates
 	// every outstanding token at once (mass logout). With a rotation window the
 	// new secret signs, while tokens still bearing the old secret keep
 	// validating until they naturally expire. Empty by default (no window).
-	accessSecretsPrev  [][]byte
-	refreshSecretsPrev [][]byte
+	accessSecretsPrev          [][]byte
+	refreshSecretsPrev         [][]byte
+	explorerAccessSecretsPrev  [][]byte
+	explorerRefreshSecretsPrev [][]byte
 }
 
 // TokenClaims represents the claims in our JWT tokens
@@ -48,6 +55,10 @@ type TokenClaims struct {
 	KYC           bool          `json:"kyc"`                // KYC status (from verified proof)
 	ZKRoleClaims  *ZKRoleClaims `json:"zk_roles,omitempty"` // Optional ZK-attested role claims
 	jwt.RegisteredClaims
+}
+
+func (c *TokenClaims) IsExplorerRead() bool {
+	return len(c.Audience) == 1 && c.Audience[0] == explorerReadAudience
 }
 
 // ZKRoleClaims contains claims extracted from ZK credentials.
@@ -81,10 +92,12 @@ func NewJWTService(accessSecret, refreshSecret string, accessTTL, refreshTTL tim
 	}
 
 	return &JWTService{
-		accessSecret:  []byte(accessSecret),
-		refreshSecret: []byte(refreshSecret),
-		accessTTL:     accessTTL,
-		refreshTTL:    refreshTTL,
+		accessSecret:          []byte(accessSecret),
+		refreshSecret:         []byte(refreshSecret),
+		accessTTL:             accessTTL,
+		refreshTTL:            refreshTTL,
+		explorerAccessSecret:  explorerSigningKey([]byte(accessSecret), "access"),
+		explorerRefreshSecret: explorerSigningKey([]byte(refreshSecret), "refresh"),
 	}, nil
 }
 
@@ -99,6 +112,22 @@ func NewJWTService(accessSecret, refreshSecret string, accessTTL, refreshTTL tim
 func (j *JWTService) SetValidationSecrets(accessPrevious, refreshPrevious []string) {
 	j.accessSecretsPrev = toSecretBytes(accessPrevious)
 	j.refreshSecretsPrev = toSecretBytes(refreshPrevious)
+	j.explorerAccessSecretsPrev = nil
+	for _, secret := range j.accessSecretsPrev {
+		j.explorerAccessSecretsPrev = append(j.explorerAccessSecretsPrev, explorerSigningKey(secret, "access"))
+	}
+	j.explorerRefreshSecretsPrev = nil
+	for _, secret := range j.refreshSecretsPrev {
+		j.explorerRefreshSecretsPrev = append(j.explorerRefreshSecretsPrev, explorerSigningKey(secret, "refresh"))
+	}
+}
+
+// Explorer uses separate keys so older OPS servers reject these tokens during
+// a mixed-version rollout, even though they do not recognize the audience.
+func explorerSigningKey(secret []byte, purpose string) []byte {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("ops/v1/explorer/" + purpose))
+	return mac.Sum(nil)
 }
 
 // toSecretBytes converts non-blank secret strings to byte slices, dropping
@@ -133,6 +162,16 @@ func (j *JWTService) IssueAccessTokenForPrincipal(subject string, kyc bool, kind
 	if kind != "" && kind != PrincipalHuman && kind != PrincipalService {
 		return "", fmt.Errorf("invalid principal kind")
 	}
+	return j.issueAccessToken(subject, kyc, kind, zkClaims, nil, j.accessSecret)
+}
+
+// IssueExplorerAccessToken issues an Explorer read token. It carries no
+// principal kind, so it never holds approval authority.
+func (j *JWTService) IssueExplorerAccessToken(subject string, kyc bool) (string, error) {
+	return j.issueAccessToken(subject, kyc, "", nil, jwt.ClaimStrings{explorerReadAudience}, j.explorerAccessSecret)
+}
+
+func (j *JWTService) issueAccessToken(subject string, kyc bool, kind PrincipalKind, zkClaims *ZKRoleClaims, audience jwt.ClaimStrings, secret []byte) (string, error) {
 	now := time.Now()
 	claims := TokenClaims{
 		PrincipalKind: kind,
@@ -140,6 +179,7 @@ func (j *JWTService) IssueAccessTokenForPrincipal(subject string, kyc bool, kind
 		KYC:           kyc,
 		ZKRoleClaims:  zkClaims,
 		RegisteredClaims: jwt.RegisteredClaims{
+			Audience:  audience,
 			ID:        uuid.New().String(), // Unique token ID
 			ExpiresAt: jwt.NewNumericDate(now.Add(j.accessTTL)),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -148,7 +188,7 @@ func (j *JWTService) IssueAccessTokenForPrincipal(subject string, kyc bool, kind
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(j.accessSecret)
+	return token.SignedString(secret)
 }
 
 // IssueRefreshToken issues a new refresh token (long-lived, stored in DB)
@@ -160,11 +200,22 @@ func (j *JWTService) IssueRefreshTokenForPrincipal(subject string, kind Principa
 	if kind != "" && kind != PrincipalHuman && kind != PrincipalService {
 		return "", fmt.Errorf("invalid principal kind")
 	}
+	return j.issueRefreshToken(subject, kind, nil, j.refreshSecret)
+}
+
+// IssueExplorerRefreshToken issues an Explorer refresh token. Like the Explorer
+// access token, it carries no principal kind.
+func (j *JWTService) IssueExplorerRefreshToken(subject string) (string, error) {
+	return j.issueRefreshToken(subject, "", jwt.ClaimStrings{explorerReadAudience}, j.explorerRefreshSecret)
+}
+
+func (j *JWTService) issueRefreshToken(subject string, kind PrincipalKind, audience jwt.ClaimStrings, secret []byte) (string, error) {
 	now := time.Now()
 	claims := TokenClaims{
 		PrincipalKind: kind,
 		Subject:       subject,
 		RegisteredClaims: jwt.RegisteredClaims{
+			Audience:  audience,
 			ID:        uuid.New().String(), // Unique token ID for refresh token rotation
 			ExpiresAt: jwt.NewNumericDate(now.Add(j.refreshTTL)),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -173,7 +224,7 @@ func (j *JWTService) IssueRefreshTokenForPrincipal(subject string, kind Principa
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(j.refreshSecret)
+	return token.SignedString(secret)
 }
 
 // HashToken creates a hash of a token for storage (for refresh tokens)
@@ -187,9 +238,34 @@ func (j *JWTService) ValidateAccessToken(tokenString string) (*TokenClaims, erro
 	return j.validateToken(tokenString, j.accessSecret, j.accessSecretsPrev)
 }
 
+// ValidateAccessTokenForExplorerRead is for routes that explicitly accept
+// Explorer credentials as well as ordinary OPS access tokens.
+func (j *JWTService) ValidateAccessTokenForExplorerRead(tokenString string) (*TokenClaims, error) {
+	claims, err := j.ValidateAccessToken(tokenString)
+	if !errors.Is(err, ErrInvalidToken) {
+		return claims, err
+	}
+	return j.validateExplorerToken(tokenString, j.explorerAccessSecret, j.explorerAccessSecretsPrev)
+}
+
 // ValidateRefreshToken validates a refresh token and returns the claims
 func (j *JWTService) ValidateRefreshToken(tokenString string) (*TokenClaims, error) {
-	return j.validateToken(tokenString, j.refreshSecret, j.refreshSecretsPrev)
+	claims, err := j.validateToken(tokenString, j.refreshSecret, j.refreshSecretsPrev)
+	if !errors.Is(err, ErrInvalidToken) {
+		return claims, err
+	}
+	return j.validateExplorerToken(tokenString, j.explorerRefreshSecret, j.explorerRefreshSecretsPrev)
+}
+
+func (j *JWTService) validateExplorerToken(tokenString string, primary []byte, previous [][]byte) (*TokenClaims, error) {
+	claims, err := j.validateToken(tokenString, primary, previous)
+	if err != nil {
+		return nil, err
+	}
+	if !claims.IsExplorerRead() {
+		return nil, ErrInvalidToken
+	}
+	return claims, nil
 }
 
 // validateToken validates against the primary secret first, then each previous

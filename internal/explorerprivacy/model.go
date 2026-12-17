@@ -7,7 +7,9 @@ import (
 	"privacy-proxy/internal/readprivacyabi"
 )
 
-// Facts are resolved before this pure boundary. The kernel performs no I/O and
+// Facts are resolved before this pure boundary. The admin scope facts may be
+// supplied as accessors the caller resolves on first use, so a page where no
+// row needs an admin decision costs no lookup. The kernel performs no I/O and
 // makes no claim that caller-supplied values are provenance or permissions.
 // V1 adapters keep their old lookup/error behavior. V2 current-fact assemblers
 // must validate complete bounded context before invoking these row renderers.
@@ -59,20 +61,33 @@ type RedactOpts struct {
 	// address-scoped internal-tx handlers, which have no single parent tx.
 	ParentParticipants []string
 
-	// ViewerIsAdmin indicates the viewer has admin-level access (org admin
-	// or admin claim). Admins see all contract activity including txs from
-	// private users — G10 non-participant drop does not apply to admins.
+	// ViewerIsAdmin indicates the viewer holds admin rights somewhere (an org
+	// admin, or an admin claim, in any organization). It only enables the
+	// admin paths; each row is then checked against what the viewer
+	// administers (the AdminContracts and AuditScope inputs): the G10
+	// non-participant exemption and the event-access strips apply to rows of
+	// contracts the viewer administers (RD-1715), the audit view to their
+	// organizations (RD-1711).
 	ViewerIsAdmin bool
 
 	// OrgAdminViewUserTxs gates the elevated admin audit view. It is the
 	// per-request mirror of config.OrgAdminViewUserTxs. When true AND the
-	// viewer is an admin, user↔user rows that are otherwise dropped
-	// (both sides non-identifiable, deploys from private EOAs, internal
-	// txs between private EOAs) are kept and their value/amount is
-	// preserved. Counterparty addresses still render as [PRIVATE] — this is
-	// a volume/timing audit view, not real-address visibility. Default false
-	// reproduces the strict privacy behaviour exactly.
+	// viewer is an admin, rows that are otherwise dropped (both sides
+	// non-identifiable, deploys from private EOAs, internal txs between
+	// private EOAs) are kept and their value/amount is preserved — but only
+	// rows of an organization the viewer administers (AuditScope, RD-1711);
+	// every other row is treated as if the flag were off. Counterparty
+	// addresses still render as [PRIVATE] — this is a volume/timing audit
+	// view, not real-address visibility. Default false reproduces the strict
+	// privacy behaviour exactly.
 	OrgAdminViewUserTxs bool
+
+	// AdminScopeCache, when non-nil, carries what an admin viewer's scope
+	// lookups resolved across the redaction passes of one request (RD-1711,
+	// RD-1715), so each address is resolved at most once per request and kind.
+	// The server sets it for every admin viewer outside the strict profile;
+	// without it each pass resolves its own page.
+	AdminScopeCache *AdminScopeCache
 
 	// Stats, when non-nil, accumulates redaction outcomes the caller cares
 	// about. It is mutated through the pointer so it survives RedactOpts
@@ -90,13 +105,14 @@ type RedactStats struct {
 	AdminUserTxsRevealed int
 }
 
-// adminAuditView reports whether the elevated org-admin audit view applies
-// for this redaction pass.
+// AdminAuditView reports whether the elevated org-admin audit view is on for
+// this redaction pass. Each row still needs to be in the viewer's audit scope
+// (AuditScope) before the view keeps it or preserves its value.
 func (o RedactOpts) AdminAuditView() bool {
 	return o.ViewerIsAdmin && o.OrgAdminViewUserTxs
 }
 
-// recordAdminReveal bumps the reveal counter when stats tracking is enabled.
+// RecordAdminReveal bumps the reveal counter when stats tracking is enabled.
 func (o RedactOpts) RecordAdminReveal() {
 	if o.Stats != nil {
 		o.Stats.AdminUserTxsRevealed++
@@ -124,6 +140,13 @@ type TransactionInput struct {
 	LogParticipants      map[string]bool
 	CalldataParticipants []bool // position-aligned, not hash keyed; duplicate rows retain semantics
 	PseudonymKey         []byte
+	// AdminContracts returns the contracts among the rows' from/to the admin
+	// viewer administers (RD-1715); nil, or a nil result, admits no admin
+	// exemption.
+	AdminContracts func() map[string]bool
+	// AuditScope returns the admin viewer's audit scope over the rows
+	// (RD-1711); nil, or a nil result, keeps every row outside the audit view.
+	AuditScope func() *AdminAuditScope
 }
 type TransferInput struct {
 	Rows            []TokenTransfer
@@ -132,6 +155,13 @@ type TransferInput struct {
 	ViewerAddresses map[string]bool
 	StrictAdmitted  map[string]bool
 	PseudonymKey    []byte
+	// AdminContracts returns the contracts among the rows' token, from and to
+	// addresses the admin viewer administers (RD-1715); nil, or a nil result,
+	// admits no admin exemption.
+	AdminContracts func() map[string]bool
+	// AuditScope returns the admin viewer's audit scope over the rows
+	// (RD-1711); nil, or a nil result, keeps every row outside the audit view.
+	AuditScope func() *AdminAuditScope
 }
 type TransferOutput struct {
 	Rows              []TokenTransfer
@@ -144,6 +174,11 @@ type InternalInput struct {
 	ViewerAddresses map[string]bool
 	Parents         map[string]*Transaction
 	PseudonymKey    []byte
+	// AuditScope returns the admin viewer's audit scope over the calls and
+	// their parent transactions (RD-1711), with those parents keyed by
+	// lowercase hash; a call without a known parent, or a nil accessor or
+	// scope, is outside the audit view.
+	AuditScope func() (*AdminAuditScope, map[string]*Transaction)
 }
 type LogInput struct {
 	Rows                []Log

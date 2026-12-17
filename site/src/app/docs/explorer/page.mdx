@@ -60,7 +60,47 @@ The Open Privacy Suite exposes a set of internal REST endpoints specifically for
 | `GET /api/v1/explorer/transactions` | List recent transactions |
 | `GET /api/v1/explorer/addresses/:address/stats` | Get address-specific activity stats |
 | *(removed)* | The separate shared-logs endpoint has been replaced by `visibleTo` integration into regular views |
+| `GET /api/v1/explorer/stats` | Get public block statistics and available viewer totals |
 | `GET /api/v1/explorer/sync/status` | Get indexer synchronization levels |
+
+### Chain statistics
+
+When `INDEXER_URL` is set, the OPS API reads public block statistics only from
+the Indexer gRPC service. If the service fails, the affected values are marked
+unavailable; the OPS API does not fall back to the Indexer database. Without
+`INDEXER_URL`, the OPS API counts rows through `EXPLORER_DATABASE_URL`.
+
+Slow answers are waited for, so large chains on modest hardware still show
+their numbers; the stats card loads on its own and does not delay the rest of
+the page or sign-in. Only a request that hangs past a safety limit of a few
+seconds returns every value as unavailable.
+
+The `unavailable` array names fields whose zero values are placeholders. An
+unlisted zero is a measured zero. Block times without valid samples are marked
+unavailable, and so are Indexer totals while the Indexer backfills history.
+
+Raw chain totals include transactions the viewer cannot see, so a
+privacy-scoped view never shows them:
+
+- `totalTransactions` is the same number as the total on the viewer's
+  Transactions page. With `PRIVACY_READ_PROFILE=strict` it is exact. With the
+  standard profile both numbers may slightly overcount the transactions shown,
+  because the list hides some transactions only after they are counted.
+- `totalTokens` is always unavailable, and `totalAddresses` is the number of
+  known addresses visible to the viewer.
+
+Organization-pinned View-as shows public block statistics only.
+
+### Transaction and block lists
+
+A transaction's logs, token transfers and internal transactions, and a
+block's transactions and internal transactions, are returned whole, then
+privacy-filtered for the viewer. If the Indexer prunes old history
+(`PRUNE_RETAIN_BLOCKS` on the Indexer), these lists are empty for a block it
+no longer keeps and for that block's transactions. When `INDEXER_URL` is set,
+a transaction or block with more than 20,000 rows of one kind returns an error
+instead of part of the list. Block views still show such a block; a
+transaction count filtered for the viewer shows 0 for it.
 
 ## Identity Forwarding
 
@@ -104,7 +144,7 @@ sequenceDiagram
     Note over U,PP: User scans QR with Privado wallet,<br/>or clicks Mock Login in dev mode
     PP->>U: 302 → {redirect_uri}?code=YYY&state=ZZZ (Block Explorer callback)
     U->>BE: GET /api/auth/callback?code=YYY&state=ZZZ
-    BE->>PP: POST /oauth/token (exchange code for JWT)
+    BE->>PP: POST /oauth/token (exchange code for Explorer tokens)
     BE->>U: Set JWT cookie, redirect to explorer
 ```
 
@@ -115,7 +155,7 @@ The Block Explorer never handles authentication directly — all credential veri
 | Variable (Open Privacy Suite) | Description |
 |--------------------------|-------------|
 | `FRONTEND_URL` | URL of the Open Privacy Suite frontend (e.g. `http://localhost:5173`). When set, browser OAuth requests redirect to the React login page instead of serving inline HTML. Must be HTTPS in production. |
-| `ALLOW_MOCK_LOGIN` | Set `true` in development to show a "Mock Login (Skip Wallet)" button on the login page. **Never enable in production.** |
+| `ALLOW_MOCK_LOGIN` | Set `true` in development to show a "Mock Login (Skip Wallet)" button on the login page. Only dev images built with the `mockauth` tag accept mock logins; production images ignore this setting. **Never enable in production.** |
 
 | Variable (Block Explorer) | Description |
 |---------------------------|-------------|
@@ -190,12 +230,12 @@ However, **individual user wallets (EOAs) remain private** even to org admins an
 
 | Activity | Visible to org admin? | Why |
 |---|---|---|
-| Contract calls (user → contract) | Yes, but sender shows as `[PRIVATE]` | Contract is Full, user EOA is Hidden |
+| Contract calls (user → a contract the admin administers) | Yes, but sender shows as `[PRIVATE]` | Contract is Full, user EOA is Hidden. A call to a contract the admin only holds a grant on, or to a precompile, is not shown (as for any member) |
 | Contract-to-contract interactions | Fully visible | Both sides are org contracts (Full) |
 | Contract deployments from user EOAs | No (dropped), unless one of the deployment's token transfers involves an org contract (last row) | Deployer EOA is Hidden, `to` is NULL |
 | User-to-user ETH transfers | No (dropped) | Both sides are Hidden EOAs |
-| Token mints to user EOAs | Visible, but recipient shows as `[PRIVATE]` | From (zero addr) is public, to (EOA) is Hidden |
-| A user's transaction with a token transfer into or out of an org contract (the transaction and that transfer) | Yes, but the sender's wallet shows as `[PRIVATE]` (so do contracts the admin cannot see, except a transfer row's token address); calldata and nonce are cleared, and value too unless `ORG_ADMIN_VIEW_USER_TXS` is on | The transaction is kept so the transfer and its transaction agree; keeping it never reveals the sender's wallet. Other transfers and internal calls in the same transaction follow the rows above. A member who is not an admin gets such a transaction only when they can see both sides of one of its transfers (for example a mint into, or a burn from, a contract they hold a grant on) and their grant on the token includes event access |
+| Token mints to user EOAs | Yes for a token the admin administers, recipient shown as `[PRIVATE]`; no for other tokens | From (zero addr) is public, to (EOA) is Hidden; the admin reads the same mint in the token's events |
+| A user's transaction with a token transfer into or out of a contract the admin administers (the transaction and that transfer) | Yes, but the sender's wallet shows as `[PRIVATE]` (so do contracts the admin cannot see, except a transfer row's token address); calldata and nonce are cleared, and value too unless `ORG_ADMIN_VIEW_USER_TXS` is on and the transaction belongs to the admin's organization | The transaction is kept so the transfer and its transaction agree; keeping it never reveals the sender's wallet. Other transfers and internal calls in the same transaction follow the rows above. A member who is not an admin gets such a transaction only when they can see both sides of one of its transfers (for example a mint into, or a burn from, a contract they hold a grant on) and their grant on the token includes event access |
 
 To see consented user EOA activity, an org admin needs a disclosure grant and reads through the dedicated grant API. Regular Explorer and JSON-RPC endpoints ignore these grants. The Transactions page combines regular and grant-scoped transaction feeds, marks disclosed rows, and removes duplicates. This is a deliberate privacy boundary — org admins manage contracts, not user wallets.
 
@@ -205,9 +245,9 @@ To see consented user EOA activity, an org admin needs a disclosure grant and re
 
 ### Known Limitations and Design Decisions
 
-**One-side-hidden metadata leakage:** When only one party in a transaction is hidden and the other is public, the transaction survives the SQL visibility filter. The hidden side is masked as `[PRIVATE]`, but the viewer still learns that *some* private party interacted with the visible address — including timing, block number, and gas used. A stricter filter (drop if ANY side is hidden unless viewer is a participant) would eliminate this leak but reduce explorer utility. This is tracked as a design tradeoff.
+**One-side-hidden rows:** A transaction or token transfer with one private party is shown only to its participants, to viewers it was shared with through `visibleTo`, to admins of the contracts it involves (the contract a transaction calls; for a transfer, the token or a contract the tokens move into or out of), and, with `ORG_ADMIN_VIEW_USER_TXS`, to admins of its organization. An admin of another organization does not get it. Internal calls are not filtered this way yet: one with a visible side can appear on a transaction's internal-call tab even when the transaction itself is not shown.
 
-**Mint visibility:** Token mints from the zero address (`0x000...0`) to a private recipient are visible to non-participants because the zero address is treated as public. This reveals that a private user received tokens, when, and from which contract. This could be tightened if the stricter drop rule above is adopted.
+**Mint visibility:** Token mints from the zero address (`0x000...0`) to a private recipient are shown, recipient `[PRIVATE]`, only to the recipient, to viewers the mint's transaction was shared with through `visibleTo`, to admins of the token (who read the same mint in the token's events), and, with `ORG_ADMIN_VIEW_USER_TXS`, to admins of the recipient's organization when the token is unregistered.
 
 ### Nonce Redaction
 
