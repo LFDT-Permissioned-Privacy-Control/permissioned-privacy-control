@@ -22,6 +22,8 @@ package indexerclient
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 
 	indexerv1 "privacy-proxy/gen/go/chain_indexer/v1"
 	"privacy-proxy/internal/explorer"
@@ -52,8 +54,10 @@ func (b *Backend) GetBlocksFiltered(ctx context.Context, limit int, beforeBlock 
 	return blocks, nil
 }
 
-// GetBlockTransactionCountFiltered fetches every transaction in a block
-// (bounded — block tx counts are naturally small) and counts survivors.
+// GetBlockTransactionCountFiltered fetches every transaction in a block and
+// counts survivors. A block with more than MaxTxListRows transactions counts
+// 0: the block pages fail safe to 0 for a count they cannot establish
+// (RD-1176), and the blocks list must not fail because of one such block.
 func (b *Backend) GetBlockTransactionCountFiltered(ctx context.Context, blockNumber uint64, filter *explorer.VisibilityFilter) (int, error) {
 	if !explorerFilterActive(filter) {
 		// No filter: use the cheap per-block batch count RPC.
@@ -66,6 +70,10 @@ func (b *Backend) GetBlockTransactionCountFiltered(ctx context.Context, blockNum
 		return int(resp.GetCounts()[blockNumber]), nil
 	}
 	txs, err := b.GetTransactionsByBlock(ctx, blockNumber)
+	if errors.Is(err, ErrTxListTooLarge) {
+		slog.WarnContext(ctx, "explorer: block transaction list over the row cap; its visible count is reported as 0", "max_rows", MaxTxListRows)
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}

@@ -10956,7 +10956,8 @@ paths:
       description: 'Returns a page of blocks, newest first. Private network only (serves
         the explorer backend); not reachable through the public ingress. The response
         is privacy-filtered for the resolved viewer: each block''s transactionCount
-        reflects only transactions the viewer may see.'
+        reflects only transactions the viewer may see. When INDEXER_URL is set, a
+        privacy-filtered transactionCount is 0 for a block with more than 20,000 transactions.'
       parameters:
       - description: Max blocks to return
         in: query
@@ -10999,7 +11000,9 @@ paths:
       description: 'Returns a single block by number. Private network only (serves
         the explorer backend); not reachable through the public ingress. The response
         is privacy-filtered for the resolved viewer: the block''s transactionCount
-        reflects only transactions the viewer may see.'
+        reflects only transactions the viewer may see, and is 0 when that count cannot
+        be established (for example, when INDEXER_URL is set, for a block with more
+        than 20,000 transactions).'
       parameters:
       - description: Block number
         in: path
@@ -11047,7 +11050,10 @@ paths:
         Private network only (serves the explorer backend); not reachable through
         the public ingress. The response is privacy-filtered for the resolved viewer:
         frames fully hidden from the viewer are dropped and surviving rows are redacted
-        per the viewer''s visibility.'
+        per the viewer''s visibility. The list covers every frame of the block, and
+        is empty when the Indexer has pruned the block from its history. When INDEXER_URL
+        is set, a block with more than 20,000 frames answers 500 instead of a partial
+        list.'
       parameters:
       - description: Block number
         in: path
@@ -11075,7 +11081,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 frames
         "503":
           content:
             application/json:
@@ -11093,7 +11099,10 @@ paths:
         viewer cannot see are dropped and surviving rows are redacted per the viewer''s
         visibility. A transaction may also be kept because of one of its token transfers
         (for example a transfer into a contract the viewer manages); such a row shows
-        no address the viewer could not already see.'
+        no address the viewer could not already see. The list covers every transaction
+        of the block, and is empty when the Indexer has pruned the block from its
+        history. When INDEXER_URL is set, a block with more than 20,000 transactions
+        answers 500 instead of a partial list.'
       parameters:
       - description: Block number
         in: path
@@ -11121,7 +11130,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 transactions
         "503":
           content:
             application/json:
@@ -11136,7 +11145,9 @@ paths:
       description: 'Returns a single block by its hash. Private network only (serves
         the explorer backend); not reachable through the public ingress. The response
         is privacy-filtered for the resolved viewer: the block''s transactionCount
-        reflects only transactions the viewer may see.'
+        reflects only transactions the viewer may see, and is 0 when that count cannot
+        be established (for example, when INDEXER_URL is set, for a block with more
+        than 20,000 transactions).'
       parameters:
       - description: Block hash (0x-prefixed)
         in: path
@@ -12123,7 +12134,11 @@ paths:
         network only (serves the explorer backend); not reachable through the public
         ingress. The response is privacy-filtered for the resolved viewer: frames
         are redacted per the viewer''s visibility, with the parent transaction''s
-        own counterparties revealed only to a viewer who is themselves a parent participant.'
+        own counterparties revealed only to a viewer who is themselves a parent participant.
+        The list holds every frame of the transaction, and is empty when the Indexer
+        has pruned the transaction''s block from its history. When INDEXER_URL is
+        set, a transaction with more than 20,000 frames answers 500 instead of a partial
+        list.'
       parameters:
       - description: Transaction hash (0x-prefixed)
         in: path
@@ -12145,7 +12160,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 frames
         "503":
           content:
             application/json:
@@ -12165,6 +12180,10 @@ paths:
         logs with full event payloads, including embedded addresses; eligibility requires
         an in-org grant through a non-default, non-system group, or org-admin membership
         without a grant. Other contracts and transactions remain separately filtered.
+        The list holds every log of the transaction, and is empty when the Indexer
+        has pruned the transaction's block from its history. When INDEXER_URL is set,
+        a transaction with more than 20,000 logs answers 500 instead of a partial
+        list.
       parameters:
       - description: Transaction hash (0x-prefixed)
         in: path
@@ -12186,7 +12205,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 logs
         "503":
           content:
             application/json:
@@ -12224,7 +12243,10 @@ paths:
       description: 'Returns the token transfers emitted by a transaction. Private
         network only (serves the explorer backend); not reachable through the public
         ingress. The response is privacy-filtered for the resolved viewer: transfers
-        are redacted per the viewer''s visibility.'
+        are redacted per the viewer''s visibility. The list holds every transfer of
+        the transaction, and is empty when the Indexer has pruned the transaction''s
+        block from its history. When INDEXER_URL is set, a transaction with more than
+        20,000 transfers answers 500 instead of a partial list.'
       parameters:
       - description: Transaction hash (0x-prefixed)
         in: path
@@ -12246,7 +12268,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
-          description: lookup or redaction failed
+          description: lookup or redaction failed, or more than 20,000 transfers
         "503":
           content:
             application/json:
