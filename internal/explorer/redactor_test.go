@@ -4075,6 +4075,7 @@ func TestRedactTransactions_TokenTransferStrippedWithoutEventAccess(t *testing.T
 		name              string
 		eventAccess       map[string]bool
 		viewerIsAdmin     bool
+		administered      bool // the admin administers the contract (RD-1715)
 		wantTransferCount int
 		wantTokenTransfer bool
 	}{
@@ -4091,11 +4092,19 @@ func TestRedactTransactions_TokenTransferStrippedWithoutEventAccess(t *testing.T
 			wantTokenTransfer: true,
 		},
 		{
-			name:              "admin bypasses event access check",
+			name:              "admin of the contract bypasses event access check",
 			eventAccess:       map[string]bool{},
 			viewerIsAdmin:     true,
+			administered:      true,
 			wantTransferCount: 3,
 			wantTokenTransfer: true,
+		},
+		{
+			name:              "admin of another organization does not (RD-1715)",
+			eventAccess:       map[string]bool{},
+			viewerIsAdmin:     true,
+			wantTransferCount: 0,
+			wantTokenTransfer: false,
 		},
 	}
 
@@ -4119,6 +4128,7 @@ func TestRedactTransactions_TokenTransferStrippedWithoutEventAccess(t *testing.T
 			var opts []RedactOpts
 			if tt.viewerIsAdmin {
 				opts = append(opts, RedactOpts{ViewerIsAdmin: true})
+				engine.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{contract: tt.administered}})
 			}
 
 			result, err := engine.RedactTransactions(context.Background(), txs, "did:test", opts...)
@@ -4187,6 +4197,7 @@ func TestRedactTransfers_DroppedWithoutEventAccess(t *testing.T) {
 		name          string
 		eventAccess   map[string]bool
 		viewerIsAdmin bool
+		administered  bool // the admin administers the token (RD-1715)
 		wantCount     int
 	}{
 		{
@@ -4200,10 +4211,17 @@ func TestRedactTransfers_DroppedWithoutEventAccess(t *testing.T) {
 			wantCount:   1,
 		},
 		{
-			name:          "admin bypasses event access check",
+			name:          "admin of the token bypasses event access check",
 			eventAccess:   map[string]bool{},
 			viewerIsAdmin: true,
+			administered:  true,
 			wantCount:     1,
+		},
+		{
+			name:          "admin of another organization does not (RD-1715)",
+			eventAccess:   map[string]bool{},
+			viewerIsAdmin: true,
+			wantCount:     0,
 		},
 	}
 
@@ -4226,6 +4244,7 @@ func TestRedactTransfers_DroppedWithoutEventAccess(t *testing.T) {
 			var opts []RedactOpts
 			if tt.viewerIsAdmin {
 				opts = append(opts, RedactOpts{ViewerIsAdmin: true})
+				engine.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{tokenAddr: tt.administered}})
 			}
 
 			result, err := engine.RedactTransfers(context.Background(), transfers, "did:test", opts...)

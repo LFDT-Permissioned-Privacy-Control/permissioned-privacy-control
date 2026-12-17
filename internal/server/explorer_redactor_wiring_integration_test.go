@@ -145,7 +145,7 @@ func TestExplorerRedactorWiring_FullStack(t *testing.T) {
 	// resolver-style setter to RedactionEngine without updating
 	// wireExplorerRedactor (and this list), this assertion fires —
 	// before the gap can ship as another silently-disabled resolver.
-	expectedSetters := []string{"SetABIResolver", "SetAdminAuditScopeResolver", "SetAdminContractsResolver", "SetDynamicPayloadAllowedResolver", "SetEventRuleChecker", "SetLogParticipantStore", "SetTxDataResolver", "SetVisibleToUnlockResolver"}
+	expectedSetters := []string{"SetABIResolver", "SetAdminScopeResolver", "SetAdminContractsResolver", "SetDynamicPayloadAllowedResolver", "SetEventRuleChecker", "SetLogParticipantStore", "SetTxDataResolver", "SetVisibleToUnlockResolver"}
 	require.Equal(t, sortedStrings(expectedSetters), interfaceTypedSetters(engine),
 		"wireExplorerRedactor must wire every interface-typed Set* method on RedactionEngine; mismatch means a setter was added/removed without updating the helper. See wireExplorerRedactor doc-comment.")
 
@@ -204,6 +204,18 @@ func TestExplorerRedactorWiring_FullStack(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, kept, 1, "the admin audit view keeps an in-scope row through the wired resolver")
 	require.Equal(t, "9", string(kept[0].Value))
+
+	// RD-1715: with the flag off, the org admin's G10 exemption covers rows of
+	// the contracts they administer only — a member's call to an org contract
+	// is kept, the same member's call to a precompile is not.
+	exemptTxs := []explorer.Transaction{
+		{Hash: "0xorgcall", From: viewerLinked, To: strPtrWiring(contractRules), Value: "1"},
+		{Hash: "0xprecompile", From: viewerLinked, To: strPtrWiring("0x0000000000000000000000000000000000000001"), Value: "1"},
+	}
+	kept, err = engine.RedactTransactions(ctx, exemptTxs, "did:viewer:orgadmin", explorer.RedactOpts{ViewerIsAdmin: true})
+	require.NoError(t, err)
+	require.Len(t, kept, 1, "only the administered contract's row keeps the admin exemption")
+	require.Equal(t, "0xorgcall", kept[0].Hash)
 
 	// Exercise the strict indexed-self decision through the same production
 	// resolver wiring. The regular viewer sees the event naming their linked

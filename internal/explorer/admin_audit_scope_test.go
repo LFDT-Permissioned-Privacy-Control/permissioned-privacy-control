@@ -12,16 +12,31 @@ import (
 	"privacy-proxy/internal/rbac"
 )
 
-// stubAuditScope is an AdminAuditScopeResolver for unit tests. all=true makes
+// stubAuditScope is an AdminScopeResolver for unit tests. all=true makes
 // every requested address that is not a contract a member's address (every
 // row in scope); members lists member addresses.
 type stubAuditScope struct {
-	all       bool
-	contracts map[string]bool
-	members   map[string]bool
-	err       error
-	calls     int
-	requested []string
+	all           bool
+	contracts     map[string]bool
+	members       map[string]bool
+	err           error
+	calls         int // ResolveAdminAuditScope
+	contractCalls int // ResolveAdministeredContracts
+	requested     []string
+}
+
+func (s *stubAuditScope) ResolveAdministeredContracts(_ context.Context, _ string, addrs []string) (map[string]bool, error) {
+	s.contractCalls++
+	if s.err != nil {
+		return nil, s.err
+	}
+	out := map[string]bool{}
+	for _, a := range addrs {
+		if adm, ok := s.contracts[strings.ToLower(a)]; ok {
+			out[strings.ToLower(a)] = adm
+		}
+	}
+	return out, nil
 }
 
 func (s *stubAuditScope) ResolveAdminAuditScope(_ context.Context, _ string, addrs []string) (AdminAuditScope, error) {
@@ -47,7 +62,7 @@ func (s *stubAuditScope) ResolveAdminAuditScope(_ context.Context, _ string, add
 // allInAuditScope wires a resolver under which every row is in the viewer's
 // audit scope, and the given parent transactions for internal calls.
 func allInAuditScope(e *RedactionEngine, parents ...Transaction) *RedactionEngine {
-	e.SetAdminAuditScopeResolver(&stubAuditScope{all: true})
+	e.SetAdminScopeResolver(&stubAuditScope{all: true})
 	if len(parents) > 0 {
 		e.SetTxDataResolver(parentTxData(parents...))
 	}
@@ -74,7 +89,7 @@ const (
 	auditUnregC   = "0xa0d10000000000000000000000000000000000f9" // unregistered contract
 )
 
-func auditEngine(resolver AdminAuditScopeResolver) *RedactionEngine {
+func auditEngine(resolver AdminScopeResolver) *RedactionEngine {
 	e := newEngine(VisibilityMap{
 		auditEOA1:     VisibilityHidden,
 		auditEOA2:     VisibilityHidden,
@@ -86,7 +101,7 @@ func auditEngine(resolver AdminAuditScopeResolver) *RedactionEngine {
 		auditUnregC:   VisibilityHidden,
 	})
 	if resolver != nil {
-		e.SetAdminAuditScopeResolver(resolver)
+		e.SetAdminScopeResolver(resolver)
 	}
 	return e
 }
@@ -147,7 +162,7 @@ func TestAdminAuditScope_Transactions_RD1711(t *testing.T) {
 
 func TestAdminAuditScope_Transfers_RD1711(t *testing.T) {
 	scope := &stubAuditScope{
-		contracts: map[string]bool{auditOwnToken: true, auditOthToken: false},
+		contracts: map[string]bool{auditOwnToken: true, auditOthToken: false, auditOwnC: true},
 		members:   map[string]bool{auditEOA1: true},
 	}
 	unregistered := auditUnregC
@@ -244,7 +259,7 @@ func TestAdminAuditScope_CachedPerRequestAndLazy_RD1711(t *testing.T) {
 	scope := &stubAuditScope{all: true}
 	e := auditEngine(scope)
 	opts := auditFlagOn
-	opts.AuditScopeCache = NewAdminAuditScopeCache()
+	opts.AdminScopeCache = NewAdminScopeCache()
 	page := []Transaction{{Hash: "0x01", From: auditEOA1, To: strPtr(auditEOA2), Value: "1"}}
 	for i := 0; i < 3; i++ {
 		if _, err := e.RedactTransactions(context.Background(), page, "did:admin", opts); err != nil {
@@ -277,7 +292,7 @@ func TestAdminAuditScope_CacheRules_RD1711(t *testing.T) {
 		scope := &stubAuditScope{all: true}
 		e := auditEngine(scope)
 		opts := auditFlagOn
-		opts.AuditScopeCache = NewAdminAuditScopeCache()
+		opts.AdminScopeCache = NewAdminScopeCache()
 		if _, err := e.RedactTransactions(context.Background(), row(auditEOA1, auditEOA2), "did:admin", opts); err != nil {
 			t.Fatal(err)
 		}
@@ -293,7 +308,7 @@ func TestAdminAuditScope_CacheRules_RD1711(t *testing.T) {
 		scope := &stubAuditScope{all: true, err: errors.New("db down")}
 		e := auditEngine(scope)
 		opts := auditFlagOn
-		opts.AuditScopeCache = NewAdminAuditScopeCache()
+		opts.AdminScopeCache = NewAdminScopeCache()
 		if got, _ := e.RedactTransactions(context.Background(), row(auditEOA1, auditEOA2), "did:admin", opts); len(got) != 0 {
 			t.Fatalf("failed lookup must drop, got %v", got)
 		}
@@ -309,7 +324,7 @@ func TestAdminAuditScope_CacheRules_RD1711(t *testing.T) {
 		scope := &stubAuditScope{all: true}
 		e := auditEngine(scope)
 		opts := auditFlagOn
-		opts.AuditScopeCache = NewAdminAuditScopeCache()
+		opts.AdminScopeCache = NewAdminScopeCache()
 		if got, _ := e.RedactTransactions(context.Background(), row(auditEOA1, auditEOA2), "did:admin", opts); len(got) != 1 {
 			t.Fatalf("first viewer keeps the row, got %v", got)
 		}
@@ -325,7 +340,7 @@ func TestAdminAuditScope_FailClosed_RD1711(t *testing.T) {
 	tx := []Transaction{{Hash: "0x01", From: auditEOA1, To: strPtr(auditEOA2), Value: "1"}}
 	tr := []TokenTransfer{{ID: 1, TokenAddress: auditOwnToken, From: auditEOA1, To: auditEOA2, Value: "1"}}
 	itx := []InternalTransaction{{ID: 1, TxHash: "0x01", From: auditEOA1, To: strPtr(auditEOA2), Value: "1"}}
-	for name, resolver := range map[string]AdminAuditScopeResolver{
+	for name, resolver := range map[string]AdminScopeResolver{
 		"no resolver":     nil,
 		"resolver errors": &stubAuditScope{all: true, err: errors.New("db down")},
 	} {
@@ -410,4 +425,158 @@ func containsFold(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// RD-1715, flag off: the admin exemptions (G10, the event-access strip, the
+// transfer-count strip) cover only rows of contracts the viewer administers.
+func TestAdminExemptions_RowsOfAdministeredContracts_RD1715(t *testing.T) {
+	const precompile = "0x0000000000000000000000000000000000000001"
+	const zero = "0x0000000000000000000000000000000000000000"
+	engine := func(resolver AdminScopeResolver) *RedactionEngine {
+		e := newEngine(VisibilityMap{
+			auditEOA2:     VisibilityHidden,
+			auditOwnC:     VisibilityFull,
+			auditOtherC:   VisibilityRedacted,
+			auditOwnToken: VisibilityFull,
+			auditOthToken: VisibilityRedacted,
+			precompile:    VisibilityFull,
+		})
+		if resolver != nil {
+			e.SetAdminScopeResolver(resolver)
+		}
+		return e
+	}
+	admin := RedactOpts{ViewerIsAdmin: true}
+	txs := []Transaction{
+		{Hash: "0x01", From: auditEOA2, To: strPtr(auditOwnC), Value: "1"},  // calls an administered contract: kept
+		{Hash: "0x02", From: auditEOA2, To: strPtr(precompile), Value: "2"}, // calls a precompile: G10 drop
+		{Hash: "0x03", From: auditOwnC, To: strPtr(auditEOA2), Value: "3"},  // from an administered contract: kept
+	}
+	transfers := []TokenTransfer{
+		{ID: 1, TokenAddress: auditOthToken, From: zero, To: auditEOA2, Value: "1"},      // another org's mint: dropped
+		{ID: 2, TokenAddress: auditOwnToken, From: zero, To: auditEOA2, Value: "2"},      // own token's mint: kept
+		{ID: 3, TokenAddress: auditOthToken, From: auditEOA2, To: auditOwnC, Value: "3"}, // into an administered contract: kept
+	}
+	hashes := func(got []Transaction) []string {
+		out := []string{}
+		for _, tx := range got {
+			out = append(out, tx.Hash)
+		}
+		return out
+	}
+	ids := func(got []TokenTransfer) []int64 {
+		out := []int64{}
+		for _, tr := range got {
+			out = append(out, tr.ID)
+		}
+		return out
+	}
+
+	scope := &stubAuditScope{contracts: map[string]bool{auditOwnC: true, auditOwnToken: true, auditOtherC: false, auditOthToken: false}}
+	e := engine(scope)
+	gotTx, err := e.RedactTransactions(context.Background(), txs, "did:admin", admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hashes(gotTx); strings.Join(got, ",") != "0x01,0x03" {
+		t.Errorf("transactions = %v, want 0x01,0x03", got)
+	}
+	gotTr, err := e.RedactTransfers(context.Background(), transfers, "did:admin", admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(gotTr); len(got) != 2 || got[0] != 2 || got[1] != 3 {
+		t.Errorf("transfers = %v, want [2 3]", got)
+	}
+	if scope.calls != 0 || scope.contractCalls != 2 {
+		t.Errorf("lookups: %d audit, %d contracts; want 0 and one per pass", scope.calls, scope.contractCalls)
+	}
+
+	// The transfer count of a row whose `to` is another org's token is
+	// stripped; an administered token keeps it.
+	counted := []Transaction{
+		{Hash: "0x11", From: auditEOA2, To: strPtr(auditOthToken), TokenTransferCount: 2, TxCategories: []string{"token_transfer"}},
+		{Hash: "0x12", From: auditEOA2, To: strPtr(auditOwnToken), TokenTransferCount: 2, TxCategories: []string{"token_transfer"}},
+	}
+	kept := admin
+	kept.VisibleTxHashes = map[string]bool{"0x11": true} // kept by the transfer union
+	gotTx, err = engine(scope).RedactTransactions(context.Background(), counted, "did:admin", kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotTx) != 2 || gotTx[0].TokenTransferCount != 0 || gotTx[1].TokenTransferCount != 2 {
+		t.Errorf("transfer counts = %+v, want 0 for another org's token, 2 for the own token", gotTx)
+	}
+
+	// Fail closed: without a resolver, or when it fails, the admin gets the
+	// non-admin answer.
+	for name, resolver := range map[string]AdminScopeResolver{
+		"no resolver":     nil,
+		"resolver errors": &stubAuditScope{err: errors.New("db down")},
+	} {
+		gotTx, err := engine(resolver).RedactTransactions(context.Background(), txs, "did:admin", admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(gotTx) != 0 {
+			t.Errorf("%s: transactions = %v, want none (non-admin answer)", name, hashes(gotTx))
+		}
+		gotTr, err := engine(resolver).RedactTransfers(context.Background(), transfers, "did:admin", admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(gotTr) != 0 {
+			t.Errorf("%s: transfers = %v, want none (non-admin answer)", name, ids(gotTr))
+		}
+	}
+
+	// Non-admins and the strict profile never look anything up.
+	for name, c := range map[string]struct {
+		opts    RedactOpts
+		profile rbac.ReadProfile
+	}{"non-admin": {RedactOpts{}, rbac.ReadProfileStandard}, "strict": {admin, rbac.ReadProfileStrict}} {
+		s := &stubAuditScope{contracts: map[string]bool{auditOwnC: true}}
+		e := engine(s)
+		e.readProfile = c.profile
+		if _, err := e.RedactTransactions(context.Background(), txs, "did:admin", c.opts); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.RedactTransfers(context.Background(), transfers, "did:admin", c.opts); err != nil {
+			t.Fatal(err)
+		}
+		if s.calls+s.contractCalls != 0 {
+			t.Errorf("%s: %d lookups, want 0", name, s.calls+s.contractCalls)
+		}
+	}
+}
+
+// A request's cache keeps one entry per address and lookup kind: contracts
+// resolved for the admin exemptions are not asked again, and a later audit
+// lookup asks only for what it lacks (the members of those addresses).
+func TestAdminScopeCache_PerKind_RD1715(t *testing.T) {
+	scope := &stubAuditScope{contracts: map[string]bool{auditOwnC: true}, members: map[string]bool{auditEOA1: true}}
+	e := auditEngine(scope)
+	cache := NewAdminScopeCache()
+	set := func() map[string]bool { return map[string]bool{auditOwnC: true, auditEOA1: true} }
+	for i := 0; i < 2; i++ {
+		got := e.administeredContracts(context.Background(), "did:admin", set, cache)
+		if !got[auditOwnC] || got[auditEOA1] {
+			t.Fatalf("administered = %v", got)
+		}
+	}
+	if scope.contractCalls != 1 {
+		t.Errorf("contracts resolved %d times, want 1", scope.contractCalls)
+	}
+	full := e.adminAuditScope(context.Background(), "did:admin", set, cache)
+	if full == nil || !full.Contracts[auditOwnC] || !full.Members[auditEOA1] {
+		t.Fatalf("audit scope = %+v", full)
+	}
+	if scope.calls != 1 {
+		t.Errorf("audit scope resolved %d times, want 1 (members were not known yet)", scope.calls)
+	}
+	_ = e.adminAuditScope(context.Background(), "did:admin", set, cache)
+	_ = e.administeredContracts(context.Background(), "did:admin", set, cache)
+	if scope.calls != 1 || scope.contractCalls != 1 {
+		t.Errorf("after both kinds are known: %d audit and %d contract lookups, want 1 and 1", scope.calls, scope.contractCalls)
+	}
 }

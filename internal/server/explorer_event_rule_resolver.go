@@ -69,8 +69,8 @@ func wireExplorerRedactor(redactor *explorer.RedactionEngine, store rbac.Store, 
 		// RD-1711: scope of the ORG_ADMIN_VIEW_USER_TXS audit view. The
 		// production store (*db.DB) implements it; without it the audit view
 		// reveals nothing (fail closed).
-		if scope, ok := store.(explorer.AdminAuditScopeResolver); ok {
-			redactor.SetAdminAuditScopeResolver(scope)
+		if scope, ok := store.(explorer.AdminScopeResolver); ok {
+			redactor.SetAdminScopeResolver(scope)
 		}
 	}
 	if accessCtrl != nil {

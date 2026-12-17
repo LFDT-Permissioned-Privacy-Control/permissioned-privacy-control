@@ -25,7 +25,8 @@ import (
 // and the tx survives. Documented in PR description.
 func TestCrossRedactorRowSurvival_RD1009(t *testing.T) {
 	// Fixture: an EOA wallet calls a token contract (both hidden to the admin
-	// viewer). The token-transfer log credits an admin-visible orgmate.
+	// viewer). The token-transfer log credits a contract the admin
+	// administers (named visibleOrgMate for history).
 	walletEOA := "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	tokenContract := "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	visibleOrgMate := "0xcccccccccccccccccccccccccccccccccccccccc"
@@ -39,6 +40,9 @@ func TestCrossRedactorRowSurvival_RD1009(t *testing.T) {
 		visibleOrgMate: VisibilityFull,
 	}
 	engine := newEngine(visMap)
+	// RD-1715: the admin exemptions cover rows of contracts the viewer
+	// administers; the visible recipient stands for such a contract.
+	engine.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{visibleOrgMate: true, tokenContract: false}})
 
 	// The same tx hash appears in both the tx row and its derived transfer row.
 	const sharedTxHash = "0xdeadbeefcafebabe"
@@ -61,8 +65,9 @@ func TestCrossRedactorRowSurvival_RD1009(t *testing.T) {
 	ctx := context.Background()
 
 	// ---- Transfer-side: the row survives because the recipient is visible.
-	// (Admin viewer; admin bypasses the per-contract event-access strip at the
-	// end of RedactTransfers, which is unrelated to the cross-redactor bug.)
+	// (Admin of the recipient contract, so the per-contract event-access strip
+	// at the end of RedactTransfers — unrelated to the cross-redactor bug —
+	// does not apply.)
 	gotTransfers, err := engine.RedactTransfers(ctx, transfers, "did:admin",
 		RedactOpts{ViewerIsAdmin: true})
 	if err != nil {
@@ -146,15 +151,18 @@ func TestCrossRedactorRowSurvival_RD1009_FullVisibility(t *testing.T) {
 		to:    VisibilityFull,
 		token: VisibilityFull,
 	})
+	// RD-1715: the viewer administers the token, so the event-access strip
+	// does not apply.
+	engine.SetAdminScopeResolver(&stubAuditScope{contracts: map[string]bool{token: true}})
 
 	const txHash = "0xfeedfacefeedface"
 	txs := []Transaction{{Hash: txHash, From: from, To: strPtr(token), Value: "0"}}
 	transfers := []TokenTransfer{{TxHash: txHash, TokenAddress: token, From: from, To: to, Value: "1000"}}
 
 	ctx := context.Background()
-	// No VisibleTxHashes — these survive on their own merits. Admin flag set
-	// so RedactTransfers skips the per-contract event-access strip (irrelevant
-	// to the cross-redactor invariant being pinned here).
+	// No VisibleTxHashes — these survive on their own merits. Admin of the
+	// token, so RedactTransfers skips the per-contract event-access strip
+	// (irrelevant to the cross-redactor invariant being pinned here).
 	gotTxs, err := engine.RedactTransactions(ctx, txs, "did:viewer",
 		RedactOpts{ViewerIsAdmin: true})
 	if err != nil {
