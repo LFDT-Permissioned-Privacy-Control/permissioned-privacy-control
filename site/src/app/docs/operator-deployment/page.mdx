@@ -156,6 +156,12 @@ Generate a new `secret`/`hash` pair, update both secrets in Secrets Manager, res
 
 For the full field-by-field reference see [Configuration → Compliance and Retention](/docs/configuration#compliance-and-retention) (the `OAUTH_FIRST_PARTY_CLIENTS` row) and [Block Explorer → Authentication](/docs/explorer#authentication--login-flow) (the `SSO_CLIENT_*` rows).
 
+### Explorer session scope and upgrades
+
+The V1 authorization-code exchange issues an Explorer access token and a scoped refresh token. The Explorer backend renews this pair through `POST /oauth/refresh`. Scope limits the token to Explorer reads, linked-address listing, chain statistics, and the existing organization-checked View-as reads. Users manage wallets in OPS.
+
+Upgrade all OPS replicas and the Explorer backend together. Explorer sessions created before the upgrade are not scoped. To end them at cutover, rotate both `JWT_SECRET` and `JWT_REFRESH_SECRET` across the OPS replicas without carrying the outgoing keys in either `*_PREVIOUS` list. This rotation signs out every OPS and Explorer user, and they sign in again.
+
 ---
 
 ## Super-admin maintenance endpoints

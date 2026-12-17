@@ -1312,6 +1312,15 @@ components:
       properties:
         active:
           type: boolean
+        aud:
+          description: |-
+            Aud is the token's audience. Explorer sign-in tokens carry
+            "ops:explorer:read" and are accepted only on the Explorer read routes.
+            Absent for ordinary OPS tokens.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         exp:
           description: Expiration time
           type: integer
@@ -12439,8 +12448,10 @@ paths:
     post:
       description: OAuth 2.0 token introspection. Accepts a form-encoded `token` (and
         optional `token_type_hint`) and reports whether it is currently active, with
-        basic metadata for active tokens. Per RFC 7662 the response is always 200
-        with `active:false` for unknown, expired, or revoked tokens. Rate-limited.
+        basic metadata for active tokens. `aud` is `ops:explorer:read` for Explorer
+        sign-in tokens, which are accepted only on the Explorer read routes; it is
+        absent for ordinary OPS tokens. Per RFC 7662 the response is always 200 with
+        `active:false` for unknown, expired, or revoked tokens. Rate-limited.
       requestBody:
         content:
           application/x-www-form-urlencoded:
@@ -13123,6 +13134,55 @@ paths:
       summary: Submit a Privado ID proof for an OAuth session (wallet callback)
       tags:
       - OAuth SSO
+  /oauth/refresh:
+    post:
+      description: Rotates an Explorer refresh token and issues a new Explorer access
+        token. Both tokens retain their Explorer scope.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+              - $ref: '#/components/schemas/privacy-proxy_internal_apimodels.RefreshRequest'
+                description: Explorer refresh token
+                summary: request
+        description: Explorer refresh token
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.AuthResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: invalid request body
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: refresh token invalid, expired, revoked, or not found
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: account is banned
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: failed to check or issue tokens
+      summary: Renew an Explorer session
+      tags:
+      - OAuth
   /oauth/session/{id}/info:
     get:
       description: Returns the underlying Privado authorization request for a pending
@@ -13310,11 +13370,11 @@ paths:
       - OAuth SSO
   /oauth/token:
     post:
-      description: Exchanges an authorization code for access and refresh tokens.
-        Only grant_type=authorization_code is supported; the code, client_id, and
-        redirect_uri must match the session, the code must be unexpired and unused
-        (single-use). First-party clients must additionally authenticate with their
-        client secret, via HTTP Basic (client_secret_basic) or the client_secret body
+      description: Exchanges an authorization code for Explorer-scoped access and
+        refresh tokens. Only grant_type=authorization_code is supported. The code,
+        client_id, and redirect_uri must match the session, and the code must be unexpired
+        and unused. First-party clients must additionally authenticate with their
+        client secret via HTTP Basic (client_secret_basic) or the client_secret body
         parameter (client_secret_post). Accepts JSON or form-encoded bodies. Rate-limited.
       requestBody:
         content:
@@ -13358,6 +13418,22 @@ paths:
       summary: OAuth 2.0 token endpoint
       tags:
       - OAuth SSO
+  /oauth/wallet-management:
+    get:
+      description: Redirects the browser to the wallet-management page on the configured
+        OPS frontend.
+      responses:
+        "302":
+          description: Redirect to the OPS frontend wallet page
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/privacy-proxy_internal_apimodels.APIError'
+          description: OPS frontend URL is not configured
+      summary: Open OPS wallet management
+      tags:
+      - OAuth
   /openapi.json:
     get:
       description: The full generated OpenAPI document for this API — the same file

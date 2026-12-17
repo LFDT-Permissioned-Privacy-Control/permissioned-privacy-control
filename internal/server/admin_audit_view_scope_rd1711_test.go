@@ -237,7 +237,7 @@ func setupR1711Fixture(t *testing.T) *r1711Fixture {
 	f.router = gin.New()
 	g := f.router.Group("/api/v1/explorer")
 	g.Use(auth.OptionalJWTAuthMiddleware(srv.jwtService, srv.db))
-	srv.bindExplorerEndpoints(g)
+	srv.bindExplorerEndpoints(g, g)
 	return f
 }
 
@@ -570,7 +570,7 @@ func TestAdminAuditView_NotAppliedUnderViewAs_RD1711(t *testing.T) {
 		setImpersonationContext(c, f.viewers["dual"], f.viewers["admin_s"], f.orgS)
 		c.Next()
 	})
-	f.srv.bindExplorerEndpoints(g)
+	f.srv.bindExplorerEndpoints(g, g)
 	viewAsRouter := f.router
 	f.router = viewAs
 	defer func() { f.router = viewAsRouter }()

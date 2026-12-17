@@ -100,8 +100,10 @@ func setupRD1318Fixture(t *testing.T) *rd1318Fixture {
 		}
 		c.Next()
 	})
-	srv.bindExplorerEndpoints(api.Group("/explorer"))
-	srv.registerImpersonationRoutes(api.Group("/admin"))
+	explorerRoutes := api.Group("/explorer")
+	admin := api.Group("/admin")
+	srv.bindExplorerEndpoints(explorerRoutes, explorerRoutes)
+	srv.registerImpersonationRoutes(admin, admin)
 
 	return &rd1318Fixture{
 		srv: srv, router: router, orgID: orgID, grantID: grantID, txHash: txHash,

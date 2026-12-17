@@ -58,7 +58,7 @@ func setupImpersonationTestServer(t *testing.T) *impersonationTestServer {
 		c.Next()
 	})
 	admin := api.Group("/admin")
-	ts.registerImpersonationRoutes(admin)
+	ts.registerImpersonationRoutes(admin, admin)
 	ts.router = router
 	return &impersonationTestServer{testServerRBAC: ts}
 }

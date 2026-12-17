@@ -54,7 +54,7 @@ func TestRegularExplorerIgnoresDisclosureGrantsRD1353(t *testing.T) {
 				router := gin.New()
 				group := router.Group("/api/v1/explorer")
 				group.Use(auth.OptionalJWTAuthMiddleware(srv.jwtService, database))
-				srv.bindExplorerEndpoints(group)
+				srv.bindExplorerEndpoints(group, group)
 				get := func(path string) *httptest.ResponseRecorder {
 					t.Helper()
 					req := httptest.NewRequest(http.MethodGet, "/api/v1/explorer"+path, nil)
