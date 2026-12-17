@@ -110,6 +110,16 @@ The review must check for:
    - `TestAccessVisibilitySymmetry` in `e2e/access_visibility_symmetry_test.go` — `CheckAccess` vs `GetBatchVisibility` parity; extend when adding new access paths.
    - `TestExplorerRedactorWiring_FullStack` in `internal/server/explorer_redactor_wiring_integration_test.go` — `rbac.FilterEventLogs` vs `RedactionEngine.RedactLogs` parity; also verifies every interface-typed `Set*Resolver` on `RedactionEngine` is wired by `wireExplorerRedactor`. Extend when adding new event-rule semantics or a new explorer resolver.
 
+## Security Fixes in This Public Repository
+
+This repository is public. `SECURITY.md` applies: a vulnerability stays private until a release with the fix or a mitigation is available. When a change fixes a security problem:
+
+- Describe the change and the intended behaviour, not the attack. PR titles, PR descriptions, commit messages, code comments, test names and docs must not say who could see or do what, how to reproduce it, which versions or deployments are affected, or how severe it is.
+- Write the security review as what was checked ("admin exemptions apply only to administered contracts"), not as what was exploitable ("an admin of org A could read org B's rows").
+- Keep the details (reproduction, impact, affected deployments) in the private issue tracker and refer to it by issue ID only.
+- If the maintainers ask for it, develop the fix in a private GitHub security advisory fork instead of a public branch.
+- After the fix is released, the maintainers decide whether and when to publish an advisory.
+
 ## Documentation Site
 
 The docs site lives in `site/` (Next.js + MDX). When changing auth, RBAC, security, compliance, or other user-facing logic, update the corresponding docs page in `site/src/app/docs/`. Docs should be updated in the same PR as the code change.
