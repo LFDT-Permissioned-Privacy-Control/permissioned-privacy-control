@@ -133,7 +133,7 @@ sequenceDiagram
     Note over U,PP: User scans QR with Privado wallet,<br/>or clicks Mock Login in dev mode
     PP->>U: 302 → {redirect_uri}?code=YYY&state=ZZZ (Block Explorer callback)
     U->>BE: GET /api/auth/callback?code=YYY&state=ZZZ
-    BE->>PP: POST /oauth/token (exchange code for JWT)
+    BE->>PP: POST /oauth/token (exchange code for Explorer tokens)
     BE->>U: Set JWT cookie, redirect to explorer
 ```
 

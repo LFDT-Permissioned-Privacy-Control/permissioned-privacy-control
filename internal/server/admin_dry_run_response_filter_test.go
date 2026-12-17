@@ -191,7 +191,8 @@ func setupDRFFixture(t *testing.T) *drfFixture {
 		c.Next()
 	})
 	api.POST("/admin/orgs/:org_id/dry-run", ts.handleDryRun)
-	ts.registerImpersonationRoutes(api.Group("/admin"))
+	admin := api.Group("/admin")
+	ts.registerImpersonationRoutes(admin, admin)
 	f.router = router
 	return f
 }

@@ -126,12 +126,14 @@ var errImpersonationTargetNotFound = errors.New("user not found")
 // auth.OptionalJWTAuthMiddleware is NOT applied here — the admin gate
 // already validated the caller's JWT, and we don't want an anonymous viewer
 // fallback under this tree.
-func (s *Server) registerImpersonationRoutes(adminGroup *gin.RouterGroup) {
+func (s *Server) registerImpersonationRoutes(adminGroup, explorerReadAdminGroup *gin.RouterGroup) {
 	// Explicit-org subtree: /impersonate/:target_did/in/:org_id/...
 	impIn := adminGroup.Group("/impersonate/:target_did/in/:org_id")
 	// RD-1299: the strict read profile refuses every View-as data surface,
 	// after the gate so the attempt is still authorised and audited.
 	impIn.Use(s.impersonationGateMiddleware(), s.strictReadProfileRefusesViewAs())
+	impInReads := explorerReadAdminGroup.Group("/impersonate/:target_did/in/:org_id",
+		s.impersonationGateMiddleware(), s.strictReadProfileRefusesViewAs())
 
 	// Explorer subtree is re-mounted at /api/v1/explorer (matching its
 	// production prefix) so the BFF just prepends
@@ -139,9 +141,10 @@ func (s *Server) registerImpersonationRoutes(adminGroup *gin.RouterGroup) {
 	// was going to call. Reuse the same log-redaction middleware production
 	// explorer routes use — impersonated paths can still embed Ethereum
 	// addresses we don't want in access logs.
-	explorerImp := impIn.Group("/api/v1/explorer")
-	explorerImp.Use(explorerLogRedactionMiddleware())
-	s.bindExplorerEndpoints(explorerImp)
+	s.bindExplorerEndpoints(
+		impInReads.Group("/api/v1/explorer", explorerLogRedactionMiddleware()),
+		impIn.Group("/api/v1/explorer", explorerLogRedactionMiddleware()),
+	)
 
 	// RPC subtree: mirror the production /rpc and /rpc/:nested_org_id shapes.
 	// /rpc has no /api/v1 prefix in production so it sits directly under

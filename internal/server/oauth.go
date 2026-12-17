@@ -734,7 +734,7 @@ func (s *Server) handleOAuthCallback(c *gin.Context) {
 // Exchanges authorization code for JWT access token
 //
 // @Summary      OAuth 2.0 token endpoint
-// @Description  Exchanges an authorization code for access and refresh tokens. Only grant_type=authorization_code is supported; the code, client_id, and redirect_uri must match the session, the code must be unexpired and unused (single-use). First-party clients must additionally authenticate with their client secret, via HTTP Basic (client_secret_basic) or the client_secret body parameter (client_secret_post). Accepts JSON or form-encoded bodies. Rate-limited.
+// @Description  Exchanges an authorization code for Explorer-scoped access and refresh tokens. Only grant_type=authorization_code is supported. The code, client_id, and redirect_uri must match the session, and the code must be unexpired and unused. First-party clients must additionally authenticate with their client secret via HTTP Basic (client_secret_basic) or the client_secret body parameter (client_secret_post). Accepts JSON or form-encoded bodies. Rate-limited.
 // @Tags         OAuth SSO
 // @Accept       json
 // @Accept       x-www-form-urlencoded
@@ -847,8 +847,9 @@ func (s *Server) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
-	// Issue access token (same JWT format as regular auth)
-	accessToken, err := s.jwtService.IssueAccessToken(session.UserDID, session.KYC)
+	// Authorization-code clients share the Explorer read scope. Ordinary
+	// OPS sessions are issued by the separate sign-in flow.
+	accessToken, err := s.jwtService.IssueExplorerAccessToken(session.UserDID, session.KYC)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, apimodels.OAuthErrorResponse{
 			Error:            "server_error",
@@ -861,7 +862,7 @@ func (s *Server) handleOAuthToken(c *gin.Context) {
 	// a full re-authentication. The access token is intentionally short-lived
 	// (AccessTokenTTL = 5 min) so that banning a user takes effect within one
 	// TTL window — banned users are rejected at refresh time.
-	refreshToken, err := s.jwtService.IssueRefreshToken(session.UserDID)
+	refreshToken, err := s.jwtService.IssueExplorerRefreshToken(session.UserDID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, apimodels.OAuthErrorResponse{
 			Error:            "server_error",
@@ -886,6 +887,23 @@ func (s *Server) handleOAuthToken(c *gin.Context) {
 		TokenType:    "Bearer",
 		ExpiresIn:    int(AccessTokenTTL.Seconds()),
 	})
+}
+
+// handleWalletManagementRedirect sends browsers to the configured OPS UI.
+//
+// @Summary      Open OPS wallet management
+// @Description  Redirects the browser to the wallet-management page on the configured OPS frontend.
+// @Tags         OAuth
+// @Success      302 "Redirect to the OPS frontend wallet page"
+// @Failure      503 {object} apimodels.APIError "OPS frontend URL is not configured"
+// @Router       /oauth/wallet-management [get]
+func (s *Server) handleWalletManagementRedirect(c *gin.Context) {
+	frontend, err := url.Parse(s.config.FrontendURL)
+	if err != nil || frontend.Host == "" || (frontend.Scheme != "https" && frontend.Scheme != "http") {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "OPS frontend URL is not configured"})
+		return
+	}
+	c.Redirect(http.StatusFound, frontend.JoinPath("link-wallet").String())
 }
 
 // handleOAuthSessionStatus handles GET /oauth/session/:id/status - poll for OAuth session completion

@@ -1328,6 +1328,25 @@ func (d *DB) SaveRefreshToken(ctx context.Context, tokenHash, subject string, ex
 	return err
 }
 
+// RotateRefreshToken consumes a refresh token and stores its replacement
+// atomically. Concurrent requests using the same token can rotate it once.
+func (d *DB) RotateRefreshToken(ctx context.Context, oldHash, newHash string, expiresAt time.Time) (bool, error) {
+	result, err := d.conn.ExecContext(ctx, `
+		WITH consumed AS (
+			UPDATE refresh_tokens SET revoked = true, revoked_at = CURRENT_TIMESTAMP
+			WHERE token_hash = $1 AND NOT revoked AND expires_at > CURRENT_TIMESTAMP
+			RETURNING subject
+		)
+		INSERT INTO refresh_tokens (token_hash, subject, expires_at)
+		SELECT $2, subject, $3 FROM consumed
+	`, oldHash, newHash, expiresAt.UTC())
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}
+
 // GetRefreshToken retrieves a refresh token by hash
 func (d *DB) GetRefreshToken(ctx context.Context, tokenHash string) (*RefreshToken, error) {
 	query := `SELECT token_hash, subject, created_at, expires_at, revoked, revoked_at

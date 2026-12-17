@@ -263,7 +263,7 @@ func TestOAuth_TokenEndpoint(t *testing.T) {
 				assert.Greater(t, resp.ExpiresIn, 0)
 
 				// Validate the access token
-				claims, err := srv.jwtService.ValidateAccessToken(resp.AccessToken)
+				claims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(resp.AccessToken)
 				require.NoError(t, err)
 				assert.Equal(t, "did:privado:test123", claims.Subject)
 				assert.True(t, claims.KYC)
@@ -1016,7 +1016,7 @@ func TestOAuth_FullFlow(t *testing.T) {
 	assert.Greater(t, tokenResp.ExpiresIn, 0)
 
 	// Validate the JWT
-	claims, err := srv.jwtService.ValidateAccessToken(tokenResp.AccessToken)
+	claims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(tokenResp.AccessToken)
 	require.NoError(t, err)
 	assert.Equal(t, "did:privado:test123", claims.Subject)
 }
@@ -1328,6 +1328,7 @@ func TestOAuth_TokenExchange_ReturnsRefreshToken(t *testing.T) {
 	router.GET("/oauth/authorize", srv.handleOAuthAuthorize)
 	router.POST("/oauth/callback", srv.handleOAuthCallback)
 	router.POST("/oauth/token", srv.handleOAuthToken)
+	router.POST("/oauth/refresh", srv.handleExplorerRefresh)
 	router.POST("/api/v1/refresh", srv.handleRefresh)
 
 	// Step 1: Start OAuth flow with authorize request
@@ -1397,21 +1398,25 @@ func TestOAuth_TokenExchange_ReturnsRefreshToken(t *testing.T) {
 	assert.Greater(t, tokenResp.ExpiresIn, 0, "expires_in must be positive")
 
 	// Validate the access token is a valid JWT
-	claims, err := srv.jwtService.ValidateAccessToken(tokenResp.AccessToken)
+	claims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(tokenResp.AccessToken)
 	require.NoError(t, err)
 	assert.Equal(t, "did:privado:test123", claims.Subject)
+	assert.True(t, claims.IsExplorerRead())
+	_, err = srv.jwtService.ValidateAccessToken(tokenResp.AccessToken)
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
 
 	// Step 6: Use the refresh token to get new tokens via POST /api/v1/refresh
 	refreshReqBody, _ := json.Marshal(apimodels.RefreshRequest{
 		RefreshToken: tokenResp.RefreshToken,
 	})
 
-	refreshReq := httptest.NewRequest("POST", "/api/v1/refresh", bytes.NewReader(refreshReqBody))
+	refreshReq := httptest.NewRequest("POST", "/oauth/refresh", bytes.NewReader(refreshReqBody))
 	refreshReq.Header.Set("Content-Type", "application/json")
 	refreshW := httptest.NewRecorder()
 	router.ServeHTTP(refreshW, refreshReq)
 
 	require.Equal(t, http.StatusOK, refreshW.Code)
+	require.Nil(t, findCookie(t, refreshW, auth.AccessCookieName))
 
 	var refreshResp apimodels.AuthResponse
 	err = json.Unmarshal(refreshW.Body.Bytes(), &refreshResp)
@@ -1428,9 +1433,39 @@ func TestOAuth_TokenExchange_ReturnsRefreshToken(t *testing.T) {
 	assert.NotEqual(t, tokenResp.RefreshToken, refreshResp.RefreshToken, "new refresh token should differ from old")
 
 	// Validate the new access token
-	newClaims, err := srv.jwtService.ValidateAccessToken(refreshResp.AccessToken)
+	newClaims, err := srv.jwtService.ValidateAccessTokenForExplorerRead(refreshResp.AccessToken)
 	require.NoError(t, err)
 	assert.Equal(t, claims.Subject, newClaims.Subject, "subject should be preserved across refresh")
+	assert.True(t, newClaims.IsExplorerRead())
+	rotatedClaims, err := srv.jwtService.ValidateRefreshToken(refreshResp.RefreshToken)
+	require.NoError(t, err)
+	assert.True(t, rotatedClaims.IsExplorerRead())
+
+	// The general OPS refresh endpoint must preserve Explorer scope too.
+	rotatedBody, err := json.Marshal(apimodels.RefreshRequest{RefreshToken: refreshResp.RefreshToken})
+	require.NoError(t, err)
+	generalReq := httptest.NewRequest("POST", "/api/v1/refresh", bytes.NewReader(rotatedBody))
+	generalReq.Header.Set("Content-Type", "application/json")
+	generalW := httptest.NewRecorder()
+	router.ServeHTTP(generalW, generalReq)
+	require.Equal(t, http.StatusOK, generalW.Code)
+	require.Nil(t, findCookie(t, generalW, auth.AccessCookieName))
+	var generalResp apimodels.AuthResponse
+	require.NoError(t, json.Unmarshal(generalW.Body.Bytes(), &generalResp))
+	_, err = srv.jwtService.ValidateAccessToken(generalResp.AccessToken)
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
+
+	// The Explorer endpoint must never renew a legacy or ordinary OPS pair.
+	coreRefresh, err := srv.jwtService.IssueRefreshToken(claims.Subject)
+	require.NoError(t, err)
+	require.NoError(t, srv.db.SaveRefreshToken(t.Context(), auth.HashToken(coreRefresh), claims.Subject, time.Now().Add(time.Hour)))
+	coreBody, err := json.Marshal(apimodels.RefreshRequest{RefreshToken: coreRefresh})
+	require.NoError(t, err)
+	coreReq := httptest.NewRequest("POST", "/oauth/refresh", bytes.NewReader(coreBody))
+	coreReq.Header.Set("Content-Type", "application/json")
+	coreW := httptest.NewRecorder()
+	router.ServeHTTP(coreW, coreReq)
+	require.Equal(t, http.StatusUnauthorized, coreW.Code)
 
 	// Step 8: Verify the old refresh token no longer works (it was revoked during rotation)
 	oldRefreshReqBody, _ := json.Marshal(apimodels.RefreshRequest{

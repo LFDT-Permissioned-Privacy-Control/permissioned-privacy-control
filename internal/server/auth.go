@@ -653,6 +653,28 @@ func (s *Server) handleAuthSessionStatus(c *gin.Context) {
 // @Failure      500 {object} apimodels.APIError "failed to check or issue tokens"
 // @Router       /api/v1/refresh [post]
 func (s *Server) handleRefresh(c *gin.Context) {
+	s.refreshSession(c, false)
+}
+
+// handleExplorerRefresh rotates an Explorer refresh token.
+//
+// @Summary      Renew an Explorer session
+// @Description  Rotates an Explorer refresh token and issues a new Explorer access token. Both tokens retain their Explorer scope.
+// @Tags         OAuth
+// @Accept       json
+// @Produce      json
+// @Param        request body apimodels.RefreshRequest true "Explorer refresh token"
+// @Success      200 {object} apimodels.AuthResponse
+// @Failure      400 {object} apimodels.APIError "invalid request body"
+// @Failure      401 {object} apimodels.APIError "refresh token invalid, expired, revoked, or not found"
+// @Failure      403 {object} apimodels.APIError "account is banned"
+// @Failure      500 {object} apimodels.APIError "failed to check or issue tokens"
+// @Router       /oauth/refresh [post]
+func (s *Server) handleExplorerRefresh(c *gin.Context) {
+	s.refreshSession(c, true)
+}
+
+func (s *Server) refreshSession(c *gin.Context, explorerOnly bool) {
 	var req apimodels.RefreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondBadRequestAndLog(c, "invalid request body",
@@ -670,6 +692,11 @@ func (s *Server) handleRefresh(c *gin.Context) {
 			slog.Warn("auth: refresh token validation failed", "err", err, "ip", c.ClientIP())
 			respondUnauthorized(c, "invalid refresh token")
 		}
+		return
+	}
+
+	if explorerOnly && !claims.IsExplorerRead() {
+		respondUnauthorized(c, "invalid refresh token")
 		return
 	}
 
@@ -714,8 +741,11 @@ func (s *Server) handleRefresh(c *gin.Context) {
 		}
 	}
 
-	// Issue new access token
-	accessToken, err := s.jwtService.IssueAccessToken(claims.Subject, kyc)
+	issueAccess, issueRefresh := s.jwtService.IssueAccessToken, s.jwtService.IssueRefreshToken
+	if claims.IsExplorerRead() {
+		issueAccess, issueRefresh = s.jwtService.IssueExplorerAccessToken, s.jwtService.IssueExplorerRefreshToken
+	}
+	accessToken, err := issueAccess(claims.Subject, kyc)
 	if err != nil {
 		respondInternalErrorAndLog(c, "failed to issue access token",
 			"auth: refresh→IssueAccessToken failed",
@@ -723,9 +753,7 @@ func (s *Server) handleRefresh(c *gin.Context) {
 		return
 	}
 
-	// Optionally rotate refresh token (security best practice)
-	// For now, we'll issue a new refresh token and revoke the old one
-	newRefreshToken, err := s.jwtService.IssueRefreshToken(claims.Subject)
+	newRefreshToken, err := issueRefresh(claims.Subject)
 	if err != nil {
 		respondInternalErrorAndLog(c, "failed to issue new refresh token",
 			"auth: refresh→IssueRefreshToken failed",
@@ -733,19 +761,17 @@ func (s *Server) handleRefresh(c *gin.Context) {
 		return
 	}
 
-	// Revoke old refresh token
-	if err := s.db.RevokeRefreshToken(c.Request.Context(), tokenHash); err != nil {
-		// Log error but continue (non-critical)
-		slog.Warn("failed to revoke old refresh token", "error", err)
-	}
-
-	// Store new refresh token
 	newTokenHash := auth.HashToken(newRefreshToken)
 	newExpiresAt := time.Now().Add(RefreshTokenTTL)
-	if err := s.db.SaveRefreshToken(c.Request.Context(), newTokenHash, claims.Subject, newExpiresAt); err != nil {
+	rotated, err := s.db.RotateRefreshToken(c.Request.Context(), tokenHash, newTokenHash, newExpiresAt)
+	if err != nil {
 		respondInternalErrorAndLog(c, "failed to save new refresh token",
-			"auth: refresh→SaveRefreshToken failed",
+			"auth: refresh→RotateRefreshToken failed",
 			"subject", claims.Subject, "err", err)
+		return
+	}
+	if !rotated {
+		respondUnauthorized(c, "refresh token revoked or expired")
 		return
 	}
 
@@ -753,7 +779,9 @@ func (s *Server) handleRefresh(c *gin.Context) {
 
 	// RD-1008: refresh the access-token cookie alongside the JSON response
 	// so browser navigations keep working after rotation.
-	auth.SetAccessCookie(c, accessToken, AccessTokenTTL)
+	if !claims.IsExplorerRead() {
+		auth.SetAccessCookie(c, accessToken, AccessTokenTTL)
+	}
 
 	c.JSON(http.StatusOK, apimodels.AuthResponse{
 		AccessToken:  accessToken,
@@ -790,7 +818,7 @@ func (s *Server) handleIntrospect(c *gin.Context) {
 	}
 
 	// Try to validate as access token first
-	accessClaims, accessErr := s.jwtService.ValidateAccessToken(req.Token)
+	accessClaims, accessErr := s.jwtService.ValidateAccessTokenForExplorerRead(req.Token)
 	if accessErr == nil && accessClaims != nil {
 		// Check if token is revoked
 		tokenID := auth.HashToken(req.Token)
@@ -860,7 +888,7 @@ func (s *Server) handleRevoke(c *gin.Context) {
 
 	// Revoke access token if provided (for immediate invalidation)
 	if req.AccessToken != "" {
-		accessClaims, err := s.jwtService.ValidateAccessToken(req.AccessToken)
+		accessClaims, err := s.jwtService.ValidateAccessTokenForExplorerRead(req.AccessToken)
 		if err == nil && accessClaims != nil {
 			// Token is valid, revoke it by adding to blacklist
 			tokenID := auth.HashToken(req.AccessToken)

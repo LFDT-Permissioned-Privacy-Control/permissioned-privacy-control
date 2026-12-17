@@ -69,10 +69,12 @@ func (s *Server) registerExplorerRoutes(router *gin.Engine) {
 	explorer := router.Group("/api/v1/explorer")
 	explorer.Use(middleware.BodyLimit(MaxRequestBodySize))
 	explorer.Use(s.localhostOnlyMiddleware())
-	explorer.Use(auth.OptionalJWTAuthMiddleware(s.jwtService, s.db))
 	// G15: Redact Ethereum addresses from access log paths
 	explorer.Use(explorerLogRedactionMiddleware())
-	s.bindExplorerEndpoints(explorer)
+	s.bindExplorerEndpoints(
+		explorer.Group("", auth.OptionalExplorerReadJWTAuthMiddleware(s.jwtService, s.db)),
+		explorer.Group("", auth.OptionalJWTAuthMiddleware(s.jwtService, s.db)),
+	)
 }
 
 // bindExplorerEndpoints attaches every explorer handler to the given route
@@ -82,7 +84,7 @@ func (s *Server) registerExplorerRoutes(router *gin.Engine) {
 // different middleware chain (tier-2 admin gate + viewer-DID override). Keep
 // parametric-vs-specific ordering identical to the production tree to avoid
 // Gin route-precedence surprises.
-func (s *Server) bindExplorerEndpoints(rg *gin.RouterGroup) {
+func (s *Server) bindExplorerEndpoints(rg, writes *gin.RouterGroup) {
 	rg.GET("/viewable-addresses", s.getViewableAddresses)
 
 	// Resolve address_id to real address (for explorer backend internal use)
@@ -126,7 +128,7 @@ func (s *Server) bindExplorerEndpoints(rg *gin.RouterGroup) {
 	rg.GET("/addresses/:address/logs", s.getExplorerAddressLogs)
 	rg.GET("/addresses/:address/contract", s.getExplorerAddressContract)
 	rg.GET("/addresses/:address/is-contract", s.getExplorerAddressIsContract)
-	rg.POST("/addresses/:address/abi", s.updateExplorerAddressABI)
+	writes.POST("/addresses/:address/abi", s.updateExplorerAddressABI)
 
 	// Logs
 	rg.GET("/logs", s.getExplorerLogs)
@@ -152,7 +154,7 @@ func (s *Server) bindExplorerEndpoints(rg *gin.RouterGroup) {
 	rg.GET("/sync/catchup", s.getExplorerCatchupProgress)
 
 	// Indexing
-	rg.POST("/index/block/:number", s.indexExplorerBlock)
+	writes.POST("/index/block/:number", s.indexExplorerBlock)
 }
 
 // getViewerIdentity was removed in RD-1028. It read the viewer DID only from

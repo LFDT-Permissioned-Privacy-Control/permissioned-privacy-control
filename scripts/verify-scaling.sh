@@ -42,39 +42,15 @@ admin() {
 login() {
     local proxy="$1" did="$2"
 
-    # Start OAuth session (Accept: application/json to get JSON instead of HTML)
-    local auth_resp
-    auth_resp=$(curl -s "${proxy}/oauth/authorize?redirect_uri=http://localhost:19999/callback&state=s&response_type=code&client_id=privacy-proxy" \
-        -H "Accept: application/json")
-    local oauth_session_id
-    oauth_session_id=$(echo "$auth_resp" | python3 -c "import sys,json; print(json.load(sys.stdin)['oauth_session_id'])")
-
-    # Mock-complete with specific DID
-    curl -s -X POST "${proxy}/oauth/session/${oauth_session_id}/mock-complete" \
+    # This script verifies general RPC and admin permissions. Use the dev
+    # OPS sign-in flow, since authorization codes issue Explorer credentials.
+    local auth_resp session_id verify_body token_resp
+    auth_resp=$(curl -fsS -X POST "${proxy}/auth/request" -H "Content-Type: application/json" -d '{}') || return 1
+    session_id=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["session_id"])' <<< "$auth_resp") || return 1
+    verify_body=$(python3 -c 'import json, sys; print(json.dumps({"session_id": sys.argv[1], "jwz_token": "mock." + sys.argv[2]}))' "$session_id" "$did") || return 1
+    token_resp=$(curl -fsS -X POST "${proxy}/auth/verify" \
         -H "Content-Type: application/json" \
-        -d "{\"did\":\"${did}\"}" > /dev/null
-
-    # Get the code from session status (code is in the redirect_url query params)
-    local status_resp code
-    status_resp=$(curl -s "${proxy}/oauth/session/${oauth_session_id}/status")
-    code=$(echo "$status_resp" | python3 -c "
-import sys,json
-from urllib.parse import urlparse, parse_qs
-d = json.load(sys.stdin)
-url = d.get('redirect_url','')
-qs = parse_qs(urlparse(url).query)
-print(qs.get('code',[''])[0])
-")
-
-    if [[ -z "$code" ]]; then
-        echo ""; return 1
-    fi
-
-    # Exchange code for tokens
-    local token_resp
-    token_resp=$(curl -s -X POST "${proxy}/oauth/token" \
-        -H "Content-Type: application/json" \
-        -d "{\"grant_type\":\"authorization_code\",\"code\":\"${code}\",\"redirect_uri\":\"http://localhost:19999/callback\",\"client_id\":\"privacy-proxy\"}")
+        -d "$verify_body") || return 1
 
     ACCESS_TOKEN=$(echo "$token_resp" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
     REFRESH_TOKEN=$(echo "$token_resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('refresh_token',''))")
