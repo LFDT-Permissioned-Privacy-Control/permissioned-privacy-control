@@ -2280,6 +2280,7 @@ func (s *Server) updateExplorerAddressABI(c *gin.Context) {
 // @Param        to query int false "End block (inclusive)"
 // @Param        limit query int false "Max rows to return (1-1000)" default(100)
 // @Success      200 {array} explorer.Log
+// @Failure      400 {object} apimodels.APIError "the chain-data source rejects the query (for example, no filter)"
 // @Failure      500 {object} apimodels.APIError "lookup or redaction failed"
 // @Failure      503 {object} apimodels.APIError "explorer store not configured"
 // @Router       /api/v1/explorer/logs [get]
@@ -2319,6 +2320,14 @@ func (s *Server) getExplorerLogs(c *gin.Context) {
 
 	logs, err := s.explorerStore.GetLogs(c.Request.Context(), address, topic0, fromBlock, toBlock, limit)
 	if err != nil {
+		// The indexer refuses some queries outright, for example one with no
+		// address, topic or block range: the caller's error, not a failure.
+		if st, ok := grpcstatus.FromError(err); ok && st.Code() == grpccodes.InvalidArgument {
+			respondBadRequestAndLog(c, "invalid log query",
+				"explorer: GetLogs rejected by the indexer",
+				"address", address, "topic0", topic0, "from_block", fromBlock, "to_block", toBlock, "err", err)
+			return
+		}
 		respondInternalErrorAndLog(c, "failed to get logs",
 			"explorer: GetLogs failed",
 			"address", address, "topic0", topic0, "from_block", fromBlock, "to_block", toBlock, "limit", limit, "err", err)

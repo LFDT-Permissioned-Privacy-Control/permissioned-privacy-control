@@ -17056,6 +17056,16 @@
                         },
                         "description": "OK"
                     },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/privacy-proxy_internal_apimodels.APIError"
+                                }
+                            }
+                        },
+                        "description": "the chain-data source rejects the query (for example, no filter)"
+                    },
                     "500": {
                         "content": {
                             "application/json": {
