@@ -1191,7 +1191,7 @@ func (s *Server) setupRouter() *gin.Engine {
 	router.POST("/oauth/callback", authRL, s.handleOAuthCallback)
 	router.POST("/oauth/token", authRL, s.handleOAuthToken)
 	router.POST("/oauth/refresh", authRL, s.handleExplorerRefresh)
-	router.GET("/oauth/wallet-management", s.handleWalletManagementRedirect)
+	router.GET("/oauth/wallet-management", authRL, s.handleWalletManagementRedirect)
 	router.GET("/oauth/session/:id/info", authRL, s.handleOAuthSessionInfo)
 	router.GET("/oauth/session/:id/status", s.handleOAuthSessionStatus) // no rate limit: read-only polling during QR scan
 	router.POST("/oauth/session/:id/mock-complete", authRL, s.handleOAuthMockComplete)

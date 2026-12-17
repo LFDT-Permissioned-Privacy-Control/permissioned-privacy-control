@@ -1,11 +1,16 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"privacy-proxy/internal/apimodels"
+	"privacy-proxy/internal/auth"
 	"privacy-proxy/internal/metrics"
 
 	"github.com/stretchr/testify/require"
@@ -15,6 +20,8 @@ func TestExplorerOAuthScope_Routes(t *testing.T) {
 	f := setupImpersonationFixture(t)
 	s := f.srv.Server
 	s.metrics = metrics.New("test")
+	s.authRateLimiter = NewAuthRateLimiter(DevAuthRateLimiterConfig())
+	t.Cleanup(s.authRateLimiter.Stop)
 	s.config.FrontendURL = "http://localhost:5173"
 	s.jsonrpcProcessor = newEnvelopeCanaryProcessor(f.srv.testServerRBAC, newEnvelopeCanaryNode(t))
 	router := s.setupRouter()
@@ -59,4 +66,38 @@ func TestExplorerOAuthScope_Routes(t *testing.T) {
 			require.Equal(t, tt.status, rec.Code, rec.Body.String())
 		})
 	}
+}
+
+func TestExplorerOAuthScope_IntrospectReportsAudience(t *testing.T) {
+	f := setupImpersonationFixture(t)
+	s := f.srv.Server
+	s.metrics = metrics.New("test")
+	s.authRateLimiter = NewAuthRateLimiter(DevAuthRateLimiterConfig())
+	t.Cleanup(s.authRateLimiter.Stop)
+	router := s.setupRouter()
+
+	explorerAccess, err := s.jwtService.IssueExplorerAccessToken(f.userDID, true)
+	require.NoError(t, err)
+	explorerRefresh, err := s.jwtService.IssueExplorerRefreshToken(f.userDID)
+	require.NoError(t, err)
+	require.NoError(t, s.db.SaveRefreshToken(t.Context(), auth.HashToken(explorerRefresh), f.userDID, time.Now().Add(time.Hour)))
+	coreAccess, err := s.jwtService.IssueAccessToken(f.userDID, true)
+	require.NoError(t, err)
+
+	introspect := func(t *testing.T, token string) apimodels.IntrospectResponse {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/introspect", strings.NewReader(url.Values{"token": {token}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var resp apimodels.IntrospectResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.True(t, resp.Active)
+		return resp
+	}
+
+	require.Equal(t, []string{"ops:explorer:read"}, introspect(t, explorerAccess).Aud)
+	require.Equal(t, []string{"ops:explorer:read"}, introspect(t, explorerRefresh).Aud)
+	require.Empty(t, introspect(t, coreAccess).Aud)
 }

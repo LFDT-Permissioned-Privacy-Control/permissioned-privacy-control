@@ -74,4 +74,8 @@ type IntrospectResponse struct {
 	Iat       int64  `json:"iat,omitempty"`        // Issued at time
 	TokenType string `json:"token_type,omitempty"` // "access_token" or "refresh_token"
 	KYC       bool   `json:"kyc,omitempty"`        // KYC status (only for access tokens)
+	// Aud is the token's audience. Explorer sign-in tokens carry
+	// "ops:explorer:read" and are accepted only on the Explorer read routes.
+	// Absent for ordinary OPS tokens.
+	Aud []string `json:"aud,omitempty"`
 }

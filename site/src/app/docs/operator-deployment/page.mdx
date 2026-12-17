@@ -160,7 +160,7 @@ For the full field-by-field reference see [Configuration → Compliance and Rete
 
 The V1 authorization-code exchange issues an Explorer access token and a scoped refresh token. The Explorer backend renews this pair through `POST /oauth/refresh`. Scope limits the token to Explorer reads, linked-address listing, chain statistics, and the existing organization-checked View-as reads. Users manage wallets in OPS.
 
-Upgrade all OPS replicas and the Explorer backend together. Older Explorer sessions were issued the same tokens as ordinary OPS sessions. To invalidate those credentials at cutover, rotate both `JWT_SECRET` and `JWT_REFRESH_SECRET` across the OPS replicas without carrying the outgoing keys in either `*_PREVIOUS` list. Existing users sign in again after that rotation.
+Upgrade all OPS replicas and the Explorer backend together. Explorer sessions created before the upgrade are not scoped. To end them at cutover, rotate both `JWT_SECRET` and `JWT_REFRESH_SECRET` across the OPS replicas without carrying the outgoing keys in either `*_PREVIOUS` list. This rotation signs out every OPS and Explorer user, and they sign in again.
 
 ---
 

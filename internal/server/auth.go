@@ -801,7 +801,7 @@ type IntrospectRequest struct {
 // Allows clients to validate tokens and retrieve basic token metadata
 //
 // @Summary      Introspect a token (RFC 7662)
-// @Description  OAuth 2.0 token introspection. Accepts a form-encoded `token` (and optional `token_type_hint`) and reports whether it is currently active, with basic metadata for active tokens. Per RFC 7662 the response is always 200 with `active:false` for unknown, expired, or revoked tokens. Rate-limited.
+// @Description  OAuth 2.0 token introspection. Accepts a form-encoded `token` (and optional `token_type_hint`) and reports whether it is currently active, with basic metadata for active tokens. `aud` is `ops:explorer:read` for Explorer sign-in tokens, which are accepted only on the Explorer read routes; it is absent for ordinary OPS tokens. Per RFC 7662 the response is always 200 with `active:false` for unknown, expired, or revoked tokens. Rate-limited.
 // @Tags         Auth
 // @Accept       x-www-form-urlencoded
 // @Produce      json
@@ -835,6 +835,7 @@ func (s *Server) handleIntrospect(c *gin.Context) {
 			Iat:       accessClaims.IssuedAt.Unix(),
 			TokenType: "access_token",
 			KYC:       accessClaims.KYC,
+			Aud:       accessClaims.Audience,
 		})
 		return
 	}
@@ -856,6 +857,7 @@ func (s *Server) handleIntrospect(c *gin.Context) {
 			Exp:       refreshClaims.ExpiresAt.Unix(),
 			Iat:       refreshClaims.IssuedAt.Unix(),
 			TokenType: "refresh_token",
+			Aud:       refreshClaims.Audience,
 		})
 		return
 	}

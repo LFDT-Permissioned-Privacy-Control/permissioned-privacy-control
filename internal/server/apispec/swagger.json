@@ -1891,6 +1891,14 @@
                     "active": {
                         "type": "boolean"
                     },
+                    "aud": {
+                        "description": "Aud is the token's audience. Explorer sign-in tokens carry\n\"ops:explorer:read\" and are accepted only on the Explorer read routes.\nAbsent for ordinary OPS tokens.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "exp": {
                         "description": "Expiration time",
                         "type": "integer"
@@ -18242,7 +18250,7 @@
         },
         "/api/v1/introspect": {
             "post": {
-                "description": "OAuth 2.0 token introspection. Accepts a form-encoded `token` (and optional `token_type_hint`) and reports whether it is currently active, with basic metadata for active tokens. Per RFC 7662 the response is always 200 with `active:false` for unknown, expired, or revoked tokens. Rate-limited.",
+                "description": "OAuth 2.0 token introspection. Accepts a form-encoded `token` (and optional `token_type_hint`) and reports whether it is currently active, with basic metadata for active tokens. `aud` is `ops:explorer:read` for Explorer sign-in tokens, which are accepted only on the Explorer read routes; it is absent for ordinary OPS tokens. Per RFC 7662 the response is always 200 with `active:false` for unknown, expired, or revoked tokens. Rate-limited.",
                 "requestBody": {
                     "content": {
                         "application/x-www-form-urlencoded": {
