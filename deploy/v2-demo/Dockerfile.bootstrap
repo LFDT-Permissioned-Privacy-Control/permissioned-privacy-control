@@ -1,6 +1,6 @@
 # Offline demo initialization and explicitly public test wallet only. This image
 # is separate from the production OPS runtime and never supplies Core tokens.
-FROM golang:1.26.11-trixie AS builder
+FROM golang:1.26.12-trixie AS builder
 WORKDIR /app
 ENV GOMAXPROCS=2 CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY go.mod go.sum ./
@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -p=1 -tags production,prover_disabled -o /out/ops-v2-demo-init ./cmd/ops-v2-demo-init \
     && go build -p=1 -tags production,prover_disabled -o /out/ops-v2 ./cmd/ops-v2
 
-FROM node:24.22.1-trixie-slim
+FROM node:24.22.3-trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
