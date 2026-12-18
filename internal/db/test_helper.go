@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -184,11 +185,11 @@ var harnessDatabaseSequence uint64
 func uniqueHarnessDatabaseURL(baseURL string) (string, error) {
 	parsed, err := url.Parse(baseURL)
 	if err != nil {
-		return "", fmt.Errorf("parse E2E_DATABASE_URL: %w", err)
+		return "", fmt.Errorf("parse test database URL: %w", err)
 	}
 	baseName := strings.TrimPrefix(parsed.Path, "/")
 	if baseName == "" || strings.Contains(baseName, "/") {
-		return "", fmt.Errorf("E2E_DATABASE_URL must contain one database name")
+		return "", fmt.Errorf("test database URL must contain one database name")
 	}
 
 	var sanitized strings.Builder
@@ -216,29 +217,25 @@ func uniqueHarnessDatabaseURL(baseURL string) (string, error) {
 	return parsed.String(), nil
 }
 
-// SetupTestContainer creates a fresh child database on the harness-owned
-// PostgreSQL server, or starts an isolated PostgreSQL testcontainer.
-// Callers that intentionally support TEST_DATABASE_URL must opt in before
-// calling this helper.
-// There is deliberately no implicit localhost fallback: ResetTestDatabase deletes
-// data, so a failed testcontainer must never redirect a run to an unowned database.
-func SetupTestContainer(t *testing.T) (string, func()) {
-	ctx := context.Background()
+// sharedTestPostgres is the PostgreSQL container shared by every
+// SetupTestContainer call in one test process. Starting a container per test
+// cost about two seconds per test (RD-1372); a fresh database per test keeps
+// the same isolation. The container is removed by testcontainers' reaper
+// (Ryuk) when the test process exits; with TESTCONTAINERS_RYUK_DISABLED=true it
+// outlives the run. A failed start is not remembered: the next test tries again.
+var sharedTestPostgres struct {
+	mu  sync.Mutex
+	url string
+}
 
-	if baseURL := strings.TrimSpace(os.Getenv("E2E_DATABASE_URL")); baseURL != "" {
-		dbURL, err := uniqueHarnessDatabaseURL(baseURL)
-		if err != nil {
-			t.Fatalf("invalid E2E_DATABASE_URL: %v", err)
-		}
-		if err := EnsureTestDatabase(dbURL); err != nil {
-			t.Fatalf("could not create a fresh database on harness-owned PostgreSQL: %v", err)
-		}
-		t.Log("using a fresh child database on harness-owned PostgreSQL")
-		return dbURL, func() {}
+func sharedTestPostgresURL() (string, error) {
+	sharedTestPostgres.mu.Lock()
+	defer sharedTestPostgres.mu.Unlock()
+	if sharedTestPostgres.url != "" {
+		return sharedTestPostgres.url, nil
 	}
-
-	// Start an isolated PostgreSQL container.
-	postgresContainer, err := postgres.RunContainer(ctx,
+	ctx := context.Background()
+	container, err := postgres.RunContainer(ctx,
 		testcontainers.WithImage("postgres:15-alpine"),
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("testuser"),
@@ -253,24 +250,67 @@ func SetupTestContainer(t *testing.T) (string, func()) {
 		),
 	)
 	if err != nil {
-		t.Fatalf("failed to start isolated PostgreSQL testcontainer: %v (Docker is required; no implicit external fallback is used)", err)
+		return "", err
 	}
-
-	// Get connection string
-	connStr, err := postgresContainer.ConnectionString(ctx, "sslmode=disable")
+	connStr, err := container.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {
-		if terminateErr := postgresContainer.Terminate(ctx); terminateErr != nil {
-			t.Logf("failed to terminate PostgreSQL testcontainer after connection-string error: %v", terminateErr)
-		}
-		t.Fatalf("failed to get isolated PostgreSQL testcontainer connection string: %v", err)
+		_ = container.Terminate(ctx)
+		return "", err
 	}
+	sharedTestPostgres.url = connStr
+	return connStr, nil
+}
 
-	// Cleanup function
+// SetupTestContainer returns a fresh, empty database: a child database on the
+// harness-owned PostgreSQL server when E2E_DATABASE_URL is set, otherwise on an
+// isolated PostgreSQL testcontainer shared by this test process. The cleanup
+// drops the database, so roles a test created hold no privileges afterwards
+// and the next test can drop or recreate them. Roles and other server-wide
+// objects are shared between the tests of one process.
+// Callers that intentionally support TEST_DATABASE_URL must opt in before
+// calling this helper.
+// There is deliberately no implicit localhost fallback: ResetTestDatabase deletes
+// data, so a failed testcontainer must never redirect a run to an unowned database.
+func SetupTestContainer(t *testing.T) (string, func()) {
+	t.Helper()
+	baseURL := strings.TrimSpace(os.Getenv("E2E_DATABASE_URL"))
+	if baseURL == "" {
+		var err error
+		if baseURL, err = sharedTestPostgresURL(); err != nil {
+			t.Fatalf("failed to start isolated PostgreSQL testcontainer: %v (Docker is required; no implicit external fallback is used)", err)
+		}
+	}
+	dbURL, err := uniqueHarnessDatabaseURL(baseURL)
+	if err != nil {
+		t.Fatalf("invalid test database URL: %v", err)
+	}
+	if err := EnsureTestDatabase(dbURL); err != nil {
+		t.Fatalf("could not create a fresh test database: %v", err)
+	}
 	cleanup := func() {
-		if err := postgresContainer.Terminate(ctx); err != nil {
-			t.Logf("failed to terminate container: %v", err)
+		if err := dropTestDatabase(dbURL); err != nil {
+			t.Logf("failed to drop test database: %v", err)
 		}
 	}
+	return dbURL, cleanup
+}
 
-	return connStr, cleanup
+// dropTestDatabase drops a database created by SetupTestContainer, closing
+// any connection a test left open.
+func dropTestDatabase(dbURL string) error {
+	parsed, err := url.Parse(dbURL)
+	if err != nil {
+		return err
+	}
+	name := strings.TrimPrefix(parsed.Path, "/")
+	parsed.Path = "/postgres"
+	conn, err := sql.Open("pgx", parsed.String())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, err = conn.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+	return err
 }

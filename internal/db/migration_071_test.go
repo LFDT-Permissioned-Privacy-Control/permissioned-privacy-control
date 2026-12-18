@@ -23,9 +23,6 @@ import (
 func TestMigration071_ExpandsWildcardAllowedMethods(t *testing.T) {
 	connStr, cleanup := SetupTestContainer(t)
 	defer cleanup()
-	if strings.Contains(connStr, "privacy_proxy_test") {
-		t.Skip("needs an isolated, non-migrated database (testcontainers unavailable)")
-	}
 	ctx := context.Background()
 
 	pgxConn, err := pgx.Connect(ctx, connStr)

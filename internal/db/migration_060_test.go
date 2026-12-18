@@ -25,12 +25,6 @@ func TestMigration060_OrgAdminCleanup(t *testing.T) {
 	connStr, cleanup := SetupTestContainer(t)
 	defer cleanup()
 
-	// SetupTestContainer falls back to the SHARED external Postgres when Docker is
-	// unavailable. Driving migrations down/up on the shared DB would corrupt every
-	// other test, so we only run when we have an isolated container.
-	if strings.Contains(connStr, "privacy_proxy_test") {
-		t.Skip("needs an isolated, non-migrated database (testcontainers unavailable)")
-	}
 	ctx := context.Background()
 
 	pgxConn, err := pgx.Connect(ctx, connStr)

@@ -49,28 +49,9 @@ All services wait for their dependencies to be healthy before starting.
 
 ## Unit Tests with testcontainers-go
 
-Unit tests use `testcontainers-go` to automatically spin up PostgreSQL containers. No manual database setup is required.
+Unit tests use `testcontainers-go` to start PostgreSQL automatically. No manual database setup is required, but Docker must be running.
 
-```go
-func SetupTestContainer(t *testing.T) (string, func()) {
-    postgresContainer, err := postgres.RunContainer(ctx,
-        testcontainers.WithImage("postgres:15-alpine"),
-        postgres.WithDatabase("testdb"),
-        postgres.WithUsername("testuser"),
-        postgres.WithPassword("testpass"),
-    )
-
-    // If Docker unavailable, fall back to external PostgreSQL
-    if err != nil {
-        dbURL := "postgres://postgres:postgres@localhost:5432/privacy_proxy_test?sslmode=disable"
-        return dbURL, func() {}
-    }
-
-    return connStr, cleanup
-}
-```
-
-**Fallback behavior:** If testcontainers fails (Docker not available, network issues), tests fall back to external PostgreSQL at `localhost:5432`. Set `TEST_DATABASE_URL` to override.
+Each test package starts one PostgreSQL container. Every test that calls `SetupTestContainer` gets its own fresh, empty database on it, which is dropped when the test ends. There is no fallback to a local PostgreSQL. Tests that support `TEST_DATABASE_URL` use that database instead when it is set.
 
 ## E2E Tests (Go-based)
 

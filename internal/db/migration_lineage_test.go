@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -18,9 +17,6 @@ func lineageDB(t *testing.T, to int32) (*pgx.Conn, string) {
 	t.Helper()
 	dsn, cleanup := SetupTestContainer(t)
 	t.Cleanup(cleanup)
-	if strings.Contains(dsn, "privacy_proxy_test") {
-		t.Skip("needs an isolated, non-migrated database (testcontainers unavailable)")
-	}
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, dsn)
 	require.NoError(t, err)
