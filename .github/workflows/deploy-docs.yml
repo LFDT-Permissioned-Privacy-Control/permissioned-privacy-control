@@ -71,6 +71,10 @@ jobs:
 
   deploy:
     needs: build
+    # The site has one live copy, deployed from main (the github-pages
+    # environment accepts only main). A tag push checks that its docs build;
+    # deploying it would replace the published docs or fail.
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
