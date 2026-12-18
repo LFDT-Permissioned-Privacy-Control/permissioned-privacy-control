@@ -1,6 +1,7 @@
 package explorer
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 
 	"privacy-proxy/internal/rbac"
 )
@@ -1928,11 +1928,19 @@ func redactTopicAddress(addr string, level VisibilityLevel) string {
 // scan (a no-op when either is absent — the caller's deny-when-no-ABI gate has
 // already run, so an admitted log always has a resolvable ABI in production).
 func RedactLogAddressFields(topics []*string, data string, contractABI json.RawMessage, topic0 *string, visMap VisibilityMap) ([]*string, string) {
+	var inputs abi.Arguments
+	if data != "" {
+		inputs = logEventInputs(contractABI, topic0)
+	}
+	return redactLogAddressFields(topics, data, inputs, visMap)
+}
+
+func redactLogAddressFields(topics []*string, data string, inputs abi.Arguments, visMap VisibilityMap) ([]*string, string) {
 	redTopics := make([]*string, len(topics))
 	for i, t := range topics {
 		redTopics[i] = redactTopicField(t, visMap)
 	}
-	redData := redactLogData(data, contractABI, topic0, visMap)
+	redData := redactLogData(data, inputs, visMap)
 	return redTopics, redData
 }
 
@@ -1961,7 +1969,8 @@ func ExtractLogAddresses(topics []*string, data string, contractABI json.RawMess
 		}
 	}
 	if data != "" && topic0 != nil && len(contractABI) > 0 {
-		for _, a := range extractDataAddresses(data, contractABI, topic0) {
+		inputs := logEventInputs(contractABI, topic0)
+		for _, a := range extractDataAddresses(data, inputs) {
 			add(a)
 		}
 	}
@@ -1986,8 +1995,65 @@ func redactTopicField(topic *string, visMap VisibilityMap) *string {
 	return &redacted
 }
 
-// eventHasDynamicNonIndexedParam mirrors rbac.eventHasDynamicNonIndexedParam:
-// reports whether the event matching topic0 in contractABI declares any
+type logEventLayout struct {
+	inputs    abi.Arguments
+	ambiguous bool
+}
+
+// logEventInputCache lives for one redaction call. It stores ABI layout only;
+// every log still goes through the viewer's current rules and visibility map.
+type logEventInputCache map[string]map[string]logEventLayout
+
+func (c logEventInputCache) inputs(contractABI json.RawMessage, topic0 *string) abi.Arguments {
+	if len(contractABI) == 0 || topic0 == nil || *topic0 == "" {
+		return nil
+	}
+	layouts, ok := c[string(contractABI)]
+	if !ok {
+		events := logABIEvents(contractABI)
+		layouts = make(map[string]logEventLayout, len(events))
+		for _, event := range events {
+			topic := event.ID.Hex()
+			if _, duplicate := layouts[topic]; duplicate {
+				layouts[topic] = logEventLayout{ambiguous: true}
+				continue
+			}
+			layouts[topic] = logEventLayout{inputs: event.Inputs.NonIndexed()}
+		}
+		c[string(contractABI)] = layouts
+	}
+	layout := layouts[strings.ToLower(*topic0)]
+	if layout.ambiguous {
+		// A signature can be declared with different indexed layouts. Keep
+		// the original first-match lookup for those declarations.
+		return logEventInputs(contractABI, topic0)
+	}
+	return layout.inputs
+}
+
+func logABIEvents(contractABI json.RawMessage) map[string]abi.Event {
+	parsed, err := abi.JSON(bytes.NewReader(contractABI))
+	if err != nil {
+		return nil
+	}
+	return parsed.Events
+}
+
+func logEventInputs(contractABI json.RawMessage, topic0 *string) abi.Arguments {
+	if len(contractABI) == 0 || topic0 == nil || *topic0 == "" {
+		return nil
+	}
+	topic := strings.ToLower(*topic0)
+	for _, event := range logABIEvents(contractABI) {
+		if event.ID.Hex() == topic {
+			return event.Inputs.NonIndexed()
+		}
+	}
+	return nil
+}
+
+// eventHasDynamicNonIndexedParam mirrors rbac.eventHasDynamicNonIndexedParam.
+// It reports whether the matched event declares any
 // non-indexed parameter of a dynamically-sized ABI type (`bytes`,
 // `string`, dynamic arrays / fixed arrays of dynamic types, or tuples
 // containing any dynamic field).
@@ -2001,31 +2067,8 @@ func redactTopicField(topic *string, visMap VisibilityMap) *string {
 // Conservatively returns false on ABI parse failure or unknown topic0
 // — at that point the deny-when-no-ABI gate (RD-889) has already taken
 // over.
-func eventHasDynamicNonIndexedParam(contractABI json.RawMessage, topic0 string) bool {
-	if len(contractABI) == 0 || topic0 == "" {
-		return false
-	}
-	parsed, err := abi.JSON(strings.NewReader(string(contractABI)))
-	if err != nil {
-		return false
-	}
-	topic0Lower := strings.ToLower(topic0)
-	var matched *abi.Event
-	for _, ev := range parsed.Events {
-		sig := "0x" + hex.EncodeToString(crypto.Keccak256([]byte(ev.Sig)))
-		if strings.ToLower(sig) == topic0Lower {
-			ev := ev
-			matched = &ev
-			break
-		}
-	}
-	if matched == nil {
-		return false
-	}
-	for _, inp := range matched.Inputs {
-		if inp.Indexed {
-			continue
-		}
+func eventHasDynamicNonIndexedParam(inputs abi.Arguments) bool {
+	for _, inp := range inputs {
 		if isDynamicABIType(inp.Type) {
 			return true
 		}
@@ -2060,36 +2103,8 @@ func isDynamicABIType(t abi.Type) bool {
 // extractDataAddresses parses the ABI-encoded Data field of a log and returns the lowercase
 // "0x"-prefixed addresses found in any non-indexed address-typed parameter slots.
 // Returns nil if the ABI cannot be parsed, the event is not found, or no address params exist.
-func extractDataAddresses(data string, contractABI json.RawMessage, topic0 *string) []string {
-	if data == "" || len(contractABI) == 0 || topic0 == nil {
-		return nil
-	}
-	parsedABI, err := abi.JSON(strings.NewReader(string(contractABI)))
-	if err != nil {
-		return nil
-	}
-	// Find the event matching topic0 (keccak256 of its signature).
-	topic0Lower := strings.ToLower(*topic0)
-	var matchedEvent *abi.Event
-	for _, ev := range parsedABI.Events {
-		sig := "0x" + hex.EncodeToString(crypto.Keccak256([]byte(ev.Sig)))
-		if strings.ToLower(sig) == topic0Lower {
-			ev := ev // capture
-			matchedEvent = &ev
-			break
-		}
-	}
-	if matchedEvent == nil {
-		return nil
-	}
-	// Collect non-indexed inputs in declaration order.
-	var nonIndexed []abi.Argument
-	for _, inp := range matchedEvent.Inputs {
-		if !inp.Indexed {
-			nonIndexed = append(nonIndexed, inp)
-		}
-	}
-	if len(nonIndexed) == 0 {
+func extractDataAddresses(data string, nonIndexed abi.Arguments) []string {
+	if data == "" || len(nonIndexed) == 0 {
 		return nil
 	}
 
@@ -2132,34 +2147,8 @@ func extractDataAddresses(data string, contractABI json.RawMessage, topic0 *stri
 // and zeros any slot whose address is private (non-Full visibility).
 // Returns the original data unchanged if no ABI is registered, the event is not found,
 // no address fields exist, or the data cannot be decoded.
-func redactLogData(data string, contractABI json.RawMessage, topic0 *string, visMap VisibilityMap) string {
-	if data == "" || len(contractABI) == 0 || topic0 == nil {
-		return data
-	}
-	parsedABI, err := abi.JSON(strings.NewReader(string(contractABI)))
-	if err != nil {
-		return data
-	}
-	topic0Lower := strings.ToLower(*topic0)
-	var matchedEvent *abi.Event
-	for _, ev := range parsedABI.Events {
-		sig := "0x" + hex.EncodeToString(crypto.Keccak256([]byte(ev.Sig)))
-		if strings.ToLower(sig) == topic0Lower {
-			ev := ev
-			matchedEvent = &ev
-			break
-		}
-	}
-	if matchedEvent == nil {
-		return data
-	}
-	var nonIndexed []abi.Argument
-	for _, inp := range matchedEvent.Inputs {
-		if !inp.Indexed {
-			nonIndexed = append(nonIndexed, inp)
-		}
-	}
-	if len(nonIndexed) == 0 {
+func redactLogData(data string, nonIndexed abi.Arguments, visMap VisibilityMap) string {
+	if data == "" || len(nonIndexed) == 0 {
 		return data
 	}
 
@@ -2362,6 +2351,7 @@ func (r *RedactionEngine) RedactLogsWithOpts(ctx context.Context, logs []Log, vi
 	// ABI resolvable?". When the resolver is not wired, fall back to the
 	// pre-RD-889 ContractStore lookup so legacy tests keep working.
 	contractABIs := make(map[string]json.RawMessage) // address → ABI (nil if not found)
+	eventInputs := make(logEventInputCache)
 	if r.store != nil || r.abiResolver != nil {
 		abiDataAddrMap := make(map[string]bool)
 		for _, l := range logs {
@@ -2376,7 +2366,7 @@ func (r *RedactionEngine) RedactLogsWithOpts(ctx context.Context, logs []Log, vi
 			if len(contractABIs[addrKey]) == 0 {
 				continue
 			}
-			for _, a := range extractDataAddresses(l.Data, contractABIs[addrKey], l.Topic0) {
+			for _, a := range extractDataAddresses(l.Data, eventInputs.inputs(contractABIs[addrKey], l.Topic0)) {
 				if _, alreadyKnown := visMap[a]; !alreadyKnown {
 					abiDataAddrMap[a] = true
 				}
@@ -2563,11 +2553,8 @@ func (r *RedactionEngine) RedactLogsWithOpts(ctx context.Context, logs []Log, vi
 		} else if resolvedABI != "" {
 			abiForCheck = json.RawMessage(resolvedABI)
 		}
-		if l.Topic0 != nil {
-			if len(abiForCheck) > 0 && !allowDynamicPayload[contractAddr] &&
-				eventHasDynamicNonIndexedParam(abiForCheck, *l.Topic0) {
-				facts.DynamicPayloadDropped = true
-			}
+		if !allowDynamicPayload[contractAddr] && eventHasDynamicNonIndexedParam(eventInputs.inputs(abiForCheck, l.Topic0)) {
+			facts.DynamicPayloadDropped = true
 		}
 		// Strict read profile (RD-1299): the same IndexedSelf predicate the RPC
 		// filter applies, on the same ABI. No ABI → never matches.
@@ -2683,9 +2670,13 @@ func (r *RedactionEngine) RedactLogsWithOpts(ctx context.Context, logs []Log, vi
 			// GetBatchVisibilityDetailed, so the two layers zero identical
 			// addresses by construction.
 			topicABI := contractABIs[strings.ToLower(l.Address)]
-			redTopics, redData := RedactLogAddressFields(
+			var inputs abi.Arguments
+			if l.Data != "" {
+				inputs = eventInputs.inputs(topicABI, l.Topic0)
+			}
+			redTopics, redData := redactLogAddressFields(
 				[]*string{l.Topic0, l.Topic1, l.Topic2, l.Topic3},
-				l.Data, topicABI, l.Topic0, visMap,
+				l.Data, inputs, visMap,
 			)
 			redacted.Topic0, redacted.Topic1, redacted.Topic2, redacted.Topic3 =
 				redTopics[0], redTopics[1], redTopics[2], redTopics[3]
@@ -2703,8 +2694,8 @@ func (r *RedactionEngine) RedactLogsWithOpts(ctx context.Context, logs []Log, vi
 					setMeta(a, visMap[a])
 				}
 			}
-			if l.Data != "" && l.Topic0 != nil && len(topicABI) > 0 {
-				for _, a := range extractDataAddresses(l.Data, topicABI, l.Topic0) {
+			if l.Data != "" {
+				for _, a := range extractDataAddresses(l.Data, eventInputs.inputs(topicABI, l.Topic0)) {
 					setMeta(a, visMap[a])
 				}
 			}

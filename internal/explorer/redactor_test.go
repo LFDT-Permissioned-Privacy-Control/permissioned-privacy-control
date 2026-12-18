@@ -4533,11 +4533,37 @@ func TestEventHasDynamicNonIndexedParam_TypeMatrix(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			topic := eventTopic0(tc.sig)
-			got := eventHasDynamicNonIndexedParam([]byte(tc.abi), topic)
+			inputs := logEventInputs([]byte(tc.abi), &topic)
+			got := eventHasDynamicNonIndexedParam(inputs)
 			if got != tc.expected {
 				t.Errorf("expected %v, got %v", tc.expected, got)
 			}
 		})
+	}
+}
+
+func TestLogEventInputCacheSeparatesLayouts(t *testing.T) {
+	const nonIndexed = `{"type":"event","name":"Event","inputs":[{"name":"owner","type":"address","indexed":false}]}`
+	const indexed = `{"type":"event","name":"Event","inputs":[{"name":"owner","type":"address","indexed":true}]}`
+	topic := strings.ToUpper(eventTopic0("Event(address)"))
+	cache := make(logEventInputCache)
+	if inputs := cache.inputs([]byte("["+nonIndexed+"]"), &topic); len(inputs) != 1 {
+		t.Fatalf("expected one non-indexed input, got %v", inputs)
+	}
+	if inputs := cache.inputs([]byte("["+indexed+"]"), &topic); len(inputs) != 0 {
+		t.Fatalf("expected the indexed layout to have no data inputs, got %v", inputs)
+	}
+	if len(cache) != 2 {
+		t.Fatalf("expected two cached layouts, got %d", len(cache))
+	}
+	ambiguousABI := "[" + nonIndexed + "," + indexed + "]"
+	cache.inputs([]byte(ambiguousABI), &topic)
+	if layout := cache[ambiguousABI][strings.ToLower(topic)]; !layout.ambiguous || len(layout.inputs) != 0 {
+		t.Fatal("an arbitrary layout was cached for an ambiguous signature")
+	}
+	unknownTopic := eventTopic0("Unknown(address)")
+	if inputs := cache.inputs([]byte(ambiguousABI), &unknownTopic); len(inputs) != 0 || len(cache[ambiguousABI]) != 1 {
+		t.Fatal("an unknown topic affected the cached layouts")
 	}
 }
 
