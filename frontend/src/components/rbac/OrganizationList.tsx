@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAdminTabExtensions } from '@/admin/extensions';
 import type { Organization } from '@/types/rbac';
 import { useOrgContext } from './RBACManager';
 import OrganizationForm from './OrganizationForm';
@@ -40,6 +42,7 @@ export default function OrganizationList() {
   // readonly). We use the per-org adminOrgIds set populated by
   // /me/admin-status to decide per-row.
   const { adminOrgIds } = useAdmin();
+  const organizationExtensions = useAdminTabExtensions().filter(({ config }) => config.organizationAction);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
@@ -141,6 +144,15 @@ export default function OrganizationList() {
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center justify-end gap-2">
+                    {organizationExtensions.map(({ config }) => (
+                      <Button key={config.id} variant="outline" size="sm" asChild>
+                        <Link to={config.routePath + '?' + new URLSearchParams({ org: org.id, view: 'organization' })}
+                          onClick={event => event.stopPropagation()}
+                          aria-label={config.label + ' for ' + org.name}>
+                          {config.label}
+                        </Link>
+                      </Button>
+                    ))}
                     {/* Edit visible only on rows where the caller is a full
                         is_org_admin of THIS org. Read-only-admin rows and any
                         other-org leakage rows (shouldn't appear after the

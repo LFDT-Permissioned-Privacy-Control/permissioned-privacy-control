@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, cleanup } from '@testing-library/react';
+import { screen, waitFor, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import {
+  __resetAdminTabExtensionsForTests,
+} from '@/admin/extensions';
 import { http, HttpResponse, delay } from 'msw';
 import { server } from '@/test/mocks/server';
 import { renderWithRBACContext } from './test-utils';
+import { evaluateExtensionScript } from '@/test/adminExtensionScript';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
   mockContracts,
@@ -34,6 +38,90 @@ describe('ContractList', () => {
   // Ensure cleanup happens before handlers are reset to prevent pending state updates
   afterEach(() => {
     cleanup();
+  });
+
+  it('opens sharing in place and filters across contract pages', async () => {
+    const user = userEvent.setup();
+    const first = mockContracts[0];
+    const second = mockContracts[1];
+    const address = (first.address || first.contract_address)!.toLowerCase();
+    server.use(http.get('/api/v1/admin/orgs/:orgId/contracts', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const offset = Number(params.get('offset'));
+      const data = params.get('limit') === '100' ? [offset ? first : second] : [first, second];
+      return HttpResponse.json({ data, total: 2, limit: data.length, offset });
+    }));
+    __resetAdminTabExtensionsForTests();
+    vi.stubGlobal('__runtimeConfig', { adminExtensions: [{
+      id: 'sharing-test', label: 'Share contract', routePath: '/admin/sharing',
+      scriptUrl: '/extensions/sharing-test.js', placement: 'contracts',
+    }] });
+    const loadContractShares = vi.fn().mockResolvedValue({ [address]: { status: 'shared', recipients: 1, wallets: 1, schemas: [{ name: 'ERC-20 balances', wallets: 1 }] } });
+    const register = () => window.registerAdminTabExtension!({
+      id: 'sharing-test',
+      loadContractShares,
+      render: (container) => {
+        const scope = container.closest('[data-extension-placement]') as HTMLElement;
+        container.textContent = scope.dataset.extensionPlacement === 'contract-wizard'
+          ? 'Share wizard' : 'Grants for ' + scope.dataset.extensionContract;
+      },
+    });
+
+    try {
+      renderWithRBACContext(<ContractList />, { initialRoute: '/admin/rbac/contracts' });
+      await evaluateExtensionScript('/extensions/sharing-test.js', register);
+      const manage = await screen.findByRole('button', { name: /^sharing/i });
+      expect(manage).toHaveAccessibleName(/Sharing active.*1 org.*ERC-20 balances.*1 wallet/);
+      await user.click(screen.getByRole('button', { name: 'Share contract' }));
+      expect(await within(screen.getByRole('dialog')).findByText('Share wizard')).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await user.click(manage);
+      const popover = await screen.findByRole('dialog', { name: 'Inlay Sharing' });
+      expect(await within(popover).findByText(`Grants for ${address}`)).toBeInTheDocument();
+      expect(within(popover).getByText(first.name!)).toBeInTheDocument();
+      await user.click(within(popover).getByRole('button', { name: 'Close Inlay Sharing' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Shared only' }));
+      expect(await screen.findByText(first.name!)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText(second.name!)).not.toBeInTheDocument());
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+      __resetAdminTabExtensionsForTests();
+    }
+  });
+
+  it('shows received contracts with scoped details even when the recipient registry is empty', async () => {
+    const user = userEvent.setup();
+    const address = '0x' + '7'.repeat(40);
+    server.use(http.get('/api/v1/admin/orgs/:orgId/contracts', () => HttpResponse.json({ data: [], total: 0 })));
+    __resetAdminTabExtensionsForTests();
+    vi.stubGlobal('__runtimeConfig', { adminExtensions: [{
+      id: 'received-test', label: 'Share contract', routePath: '/admin/sharing',
+      scriptUrl: '/extensions/received-test.js', placement: 'contracts',
+    }] });
+    const register = () => window.registerAdminTabExtension!({
+      id: 'received-test',
+      loadContractShares: async () => ({ [address]: {
+        status: 'shared', recipients: 1, wallets: 3, received: { name: 'CompanyToken', issuers: ['Tenant A'],
+          scope: { status: 'shared', stateLabel: 'Shared with you', recipients: 1, wallets: 3 } },
+      } }),
+      render: container => { container.textContent = 'Recipient grant details'; },
+    });
+    try {
+      renderWithRBACContext(<ContractList />, { initialRoute: '/admin/rbac/contracts' });
+      await evaluateExtensionScript('/extensions/received-test.js', register);
+      const received = await screen.findByRole('region', { name: 'Shared with you' });
+      expect(within(received).getByText('Tenant A')).toBeInTheDocument();
+      expect(within(received).queryByTitle('Edit contract')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('checkbox', { name: 'Shared only' }));
+      await user.click(await within(received).findByRole('button', { name: /Shared with you.*3 wallets/ }));
+      expect(await screen.findByText('Recipient grant details')).toBeInTheDocument();
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+      __resetAdminTabExtensionsForTests();
+    }
   });
 
   describe('Rendering', () => {
