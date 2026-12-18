@@ -41,9 +41,8 @@ type PruneResult struct {
 	// last_pruned_id (set inside the same transaction as the DELETE).
 	HighestID int64
 	// AnchorHash is the entry_hash now persisted in audit_chain_anchor for
-	// chain "access_logs". Equals the deleted row's stored entry_hash, or
-	// the previous anchor when that row's entry_hash was NULL (process crash
-	// between insert and UpdateAccessLogHash).
+	// the chain holding HighestID: the last non-empty entry_hash at or below
+	// the cut in that chain, or its previous anchor when there is none.
 	AnchorHash string
 }
 

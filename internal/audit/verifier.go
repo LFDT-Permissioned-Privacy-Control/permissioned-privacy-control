@@ -35,12 +35,16 @@ const (
 // entry_hash is NULL — surfaced separately because they typically mean
 // "writer crashed before storing the hash" (legacy / pre-RD-858) and
 // not "tampering" but the verifier still flags them so the operator
-// can decide.
+// can decide. The walk skips them and continues from the last verified
+// hash; NullHashIDs lists the first maxNullHashIDs of them. Any NULL row
+// fails the run; FirstMismatchReason is null_entry_hash only when no
+// other failure was found.
 type Result struct {
 	Chain               ChainName
 	OK                  bool
 	ScannedRows         int64
 	NullHashRows        int64
+	NullHashIDs         []int64
 	Seed                string
 	TailHash            string
 	FirstMismatchID     int64
@@ -50,6 +54,34 @@ type Result struct {
 	FirstMismatchReason string
 	StartedAt           time.Time
 	FinishedAt          time.Time
+
+	firstNullTime time.Time
+}
+
+const maxNullHashIDs = 100
+
+func (r *Result) noteNullHash(id int64, at time.Time) {
+	if r.NullHashRows == 0 {
+		r.firstNullTime = at
+	}
+	r.NullHashRows++
+	if len(r.NullHashIDs) < maxNullHashIDs {
+		r.NullHashIDs = append(r.NullHashIDs, id)
+	}
+}
+
+// failOnGaps fails a run that skipped NULL-hash rows. Another failure
+// keeps precedence in FirstMismatch*.
+func (r *Result) failOnGaps() {
+	if r.NullHashRows == 0 {
+		return
+	}
+	r.OK = false
+	if r.FirstMismatchReason == "" {
+		r.FirstMismatchReason = ReasonNullEntryHash
+		r.FirstMismatchID = r.NullHashIDs[0]
+		r.FirstMismatchTime = r.firstNullTime
+	}
 }
 
 // Reason strings for FirstMismatchReason. Kept as exported constants
@@ -155,14 +187,22 @@ func NewVerifier(conn *sql.DB, seedFn SeedReader) *Verifier {
 // Verify walks the named chain and returns a Result. ctx cancels the
 // walk between rows; long chains can take seconds.
 func (v *Verifier) Verify(ctx context.Context, chain ChainName) (*Result, error) {
+	var (
+		res *Result
+		err error
+	)
 	switch chain {
 	case ChainAccessLogs:
-		return v.verifyAccessLogs(ctx)
+		res, err = v.verifyAccessLogs(ctx)
 	case ChainRBACAuditLog:
-		return v.verifyRBACAuditLog(ctx)
+		res, err = v.verifyRBACAuditLog(ctx)
 	default:
 		return nil, fmt.Errorf("unknown chain: %q", chain)
 	}
+	if res != nil {
+		res.failOnGaps()
+	}
+	return res, err
 }
 
 // verifyOneAccessLogChain walks a single chain_name and returns its Result.
@@ -218,18 +258,10 @@ func (v *Verifier) verifyOneAccessLogChain(ctx context.Context, chainName string
 		res.ScannedRows++
 
 		if !entryHash.Valid || entryHash.String == "" {
-			res.NullHashRows++
-			if res.OK {
-				res.OK = false
-				res.FirstMismatchReason = ReasonNullEntryHash
-				res.FirstMismatchID = id
-				res.FirstMismatchTime = createdAt
-			}
-			// Cannot advance the chain past a NULL-hash row — its
-			// content can't be verified, and the next row's prev hash
-			// would be unknown. Stop the walk; the caller decides
-			// whether to continue from a manually-supplied anchor.
-			break
+			// Writers never chain onto a NULL-hash row, so the next row
+			// links to the last verified hash.
+			res.noteNullHash(id, createdAt)
+			continue
 		}
 
 		if hashFormatVersion != 2 {
@@ -266,7 +298,8 @@ func (v *Verifier) verifyOneAccessLogChain(ctx context.Context, chainName string
 // mis-chain interleaved per-instance chains, so we verify each separately and
 // apply the signed-checkpoint truncation guard per chain. Chains that have a
 // signed checkpoint but no rows are included so a fully-truncated chain is
-// flagged (presence), not silently skipped. The first failing chain wins.
+// flagged (presence), not silently skipped. The first chain with a real
+// failure wins; NULL-hash gaps are aggregated across chains.
 func (v *Verifier) verifyAccessLogs(ctx context.Context) (*Result, error) {
 	agg := &Result{Chain: ChainAccessLogs, StartedAt: time.Now().UTC(), OK: true}
 	defer func() { agg.FinishedAt = time.Now().UTC() }()
@@ -281,7 +314,11 @@ func (v *Verifier) verifyAccessLogs(ctx context.Context) (*Result, error) {
 		r, err := v.verifyOneAccessLogChain(ctx, cn)
 		if r != nil {
 			agg.ScannedRows += r.ScannedRows
+			if agg.NullHashRows == 0 && r.NullHashRows > 0 {
+				agg.firstNullTime = r.firstNullTime
+			}
 			agg.NullHashRows += r.NullHashRows
+			agg.NullHashIDs = append(agg.NullHashIDs, r.NullHashIDs[:min(len(r.NullHashIDs), maxNullHashIDs-len(agg.NullHashIDs))]...)
 			agg.TailHash = r.TailHash
 		}
 		if err != nil {
@@ -405,14 +442,8 @@ func (v *Verifier) verifyRBACAuditLog(ctx context.Context) (*Result, error) {
 		res.ScannedRows++
 
 		if !entryHash.Valid || entryHash.String == "" {
-			res.NullHashRows++
-			if res.OK {
-				res.OK = false
-				res.FirstMismatchReason = ReasonNullEntryHash
-				res.FirstMismatchID = id
-				res.FirstMismatchTime = createdAt
-			}
-			break
+			res.noteNullHash(id, createdAt)
+			continue
 		}
 
 		if hashFormatVersion != 1 {

@@ -419,6 +419,127 @@ func TestAuditWiredMultiChain_IndependentVerification(t *testing.T) {
 	}
 }
 
+// TestAuditWiredMultiChain_GapDoesNotHideOtherChains pins that a chain with
+// only NULL-hash gaps no longer stops the aggregate walk: a tamper in a later
+// chain_name is still reported, with the gap counted.
+func TestAuditWiredMultiChain_GapDoesNotHideOtherChains(t *testing.T) {
+	database := setupIntegrityTestDB(t)
+	ctx := context.Background()
+	seedAccessLogChain(t, database, audit.NewHashChain(""), "instance-a", 2)
+	chB := audit.NewHashChain("")
+	respOK := 200
+	for i := uint64(101); i <= 102; i++ {
+		rec := db.AccessLogRecord{ExternalID: "did:test:inst-b", Method: "eth_chainId", StatusCode: 200, IPAddress: "203.0.113.50", ResponseStatus: &respOK}
+		if _, err := database.SealBufferedAccessLog(ctx, chB, rec, i, "instance-b"); err != nil {
+			t.Fatalf("seal into instance-b: %v", err)
+		}
+	}
+
+	var gapID, tamperedID int64
+	if err := database.Conn().QueryRowContext(ctx,
+		`UPDATE access_logs SET entry_hash = NULL WHERE id = (SELECT max(id) FROM access_logs WHERE chain_name = 'instance-a') RETURNING id`,
+	).Scan(&gapID); err != nil {
+		t.Fatalf("null chain-A head: %v", err)
+	}
+	if err := database.Conn().QueryRowContext(ctx,
+		`UPDATE access_logs SET method = 'eth_tampered' WHERE id = (SELECT max(id) FROM access_logs WHERE chain_name = 'instance-b') RETURNING id`,
+	).Scan(&tamperedID); err != nil {
+		t.Fatalf("tamper chain-B head: %v", err)
+	}
+
+	res, err := audit.NewVerifier(database.Conn(), database).Verify(ctx, audit.ChainAccessLogs)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if res.FirstMismatchReason != audit.ReasonHashMismatch || res.FirstMismatchID != tamperedID {
+		t.Fatalf("expected hash_mismatch at chain-B id=%d, got reason=%s id=%d", tamperedID, res.FirstMismatchReason, res.FirstMismatchID)
+	}
+	if res.NullHashRows != 1 || len(res.NullHashIDs) != 1 || res.NullHashIDs[0] != gapID {
+		t.Fatalf("expected gap ids [%d], got rows=%d ids=%v", gapID, res.NullHashRows, res.NullHashIDs)
+	}
+}
+
+// TestAuditWiredPrune_NullCutKeepsChainVerifiable pins that a prune whose cut
+// row has no entry_hash anchors on the last non-NULL hash, so the next hashed
+// row still verifies: only the surviving gap is reported.
+func TestAuditWiredPrune_NullCutKeepsChainVerifiable(t *testing.T) {
+	database := setupIntegrityTestDB(t)
+	ctx := context.Background()
+	chain := audit.NewHashChain("")
+	write := func(c db.RBACAuditChain) int64 {
+		id, _, _, err := database.LogAccessChained(ctx, c, "did:test:user", "eth_chainId", 200, "203.0.113.7", "", nil, nil, "", "")
+		if err != nil {
+			t.Fatalf("LogAccessChained: %v", err)
+		}
+		return id
+	}
+	write(chain)
+	write(nil)
+	gapID := write(nil)
+	write(chain)
+
+	if _, err := database.TrimAccessLogsFIFOBatch(ctx, 2, 1000); err != nil {
+		t.Fatalf("trim: %v", err)
+	}
+	res, err := audit.NewVerifier(database.Conn(), database).Verify(ctx, audit.ChainAccessLogs)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if res.FirstMismatchReason != audit.ReasonNullEntryHash || res.FirstMismatchID != gapID {
+		t.Fatalf("expected only the gap at id=%d, got reason=%s id=%d", gapID, res.FirstMismatchReason, res.FirstMismatchID)
+	}
+}
+
+// TestAuditWiredPrune_TTLKeepsIDPrefix pins that a TTL prune with timestamps
+// out of id order deletes only the contiguous old prefix, so the anchor never
+// moves past a retained row and every retained row is still verified.
+func TestAuditWiredPrune_TTLKeepsIDPrefix(t *testing.T) {
+	database := setupIntegrityTestDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	old := now.Add(-2 * time.Hour)
+	chain := audit.NewHashChain("")
+	insertAccessLogRow(t, database, chain, db.ChainNameAccessLogs, old)
+	insertAccessLogRow(t, database, chain, db.ChainNameAccessLogs, now)
+	insertAccessLogRow(t, database, chain, db.ChainNameAccessLogs, old)
+
+	pr, err := database.CleanupAccessLogs(ctx, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("CleanupAccessLogs: %v", err)
+	}
+	res, err := audit.NewVerifier(database.Conn(), database).Verify(ctx, audit.ChainAccessLogs)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if pr.Deleted != 1 || !res.OK || res.ScannedRows != 2 {
+		t.Fatalf("expected 1 deleted and 2 verified rows, got deleted=%d OK=%v scanned=%d reason=%s", pr.Deleted, res.OK, res.ScannedRows, res.FirstMismatchReason)
+	}
+}
+
+// TestAuditWiredPrune_AnchorsEachChainOnItsOwnHash pins that a FIFO prune
+// anchors each chain_name on its own last hash, never on another chain's.
+func TestAuditWiredPrune_AnchorsEachChainOnItsOwnHash(t *testing.T) {
+	database := setupIntegrityTestDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	chainA := audit.NewHashChain("")
+	insertAccessLogRow(t, database, chainA, db.ChainNameAccessLogs, now)
+	insertAccessLogRow(t, database, audit.NewHashChain(""), "instance-b", now)
+	insertAccessLogRow(t, database, nil, db.ChainNameAccessLogs, now)
+	insertAccessLogRow(t, database, chainA, db.ChainNameAccessLogs, now)
+
+	if _, err := database.TrimAccessLogsFIFOBatch(ctx, 1, 1000); err != nil {
+		t.Fatalf("trim: %v", err)
+	}
+	res, err := audit.NewVerifier(database.Conn(), database).Verify(ctx, audit.ChainAccessLogs)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !res.OK || res.ScannedRows != 1 {
+		t.Fatalf("expected the retained row to verify, got OK=%v scanned=%d reason=%s id=%d", res.OK, res.ScannedRows, res.FirstMismatchReason, res.FirstMismatchID)
+	}
+}
+
 // --- helpers ---
 
 // countAccessLogRows returns the number of access_logs rows on chainName.
@@ -474,4 +595,33 @@ func signAndWriteCheckpoint(ctx context.Context, t *testing.T, store audit.Check
 		return err
 	}
 	return store.WriteCheckpoint(ctx, c)
+}
+
+// insertAccessLogRow writes one access_logs row with an explicit created_at.
+// With a chain it links the row through chain.Append, like the production
+// writers; with nil it leaves entry_hash NULL.
+func insertAccessLogRow(t *testing.T, database *db.DB, chain *audit.HashChain, chainName string, createdAt time.Time) int64 {
+	t.Helper()
+	ctx := context.Background()
+	const ext, method, ip = "did:test:user", "eth_chainId", "203.0.113.7"
+	var id int64
+	if err := database.Conn().QueryRowContext(ctx, `
+		INSERT INTO access_logs (external_id, method, status_code, ip_address, response_status, hash_format_version, created_at, chain_name)
+		VALUES ($1, $2, 200, $3, 200, 2, $4, $5) RETURNING id`,
+		ext, method, ip, createdAt, chainName).Scan(&id); err != nil {
+		t.Fatalf("insert access_logs row: %v", err)
+	}
+	if chain == nil {
+		return id
+	}
+	if _, err := chain.Append(func(string) (string, func(string) error, error) {
+		content := audit.AccessLogChainContentV2(id, ext, method, ip, 200, 200, createdAt, "", "")
+		return content, func(hash string) error {
+			_, err := database.Conn().ExecContext(ctx, `UPDATE access_logs SET entry_hash = $1 WHERE id = $2`, hash, id)
+			return err
+		}, nil
+	}); err != nil {
+		t.Fatalf("chain access_logs row %d: %v", id, err)
+	}
+	return id
 }
