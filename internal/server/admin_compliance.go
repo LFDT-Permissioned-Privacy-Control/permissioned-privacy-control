@@ -174,8 +174,8 @@ func (s *Server) updateComplianceConfig(c *gin.Context) {
 	var input struct {
 		Enabled            *bool                          `json:"enabled"`
 		ThresholdFiat      *float64                       `json:"threshold_fiat"`
-		UnknownPricePolicy *compliance.UnknownPricePolicy `json:"unknown_price_policy"`
-		EnforcementMode    *compliance.EnforcementMode    `json:"enforcement_mode"`
+		UnknownPricePolicy *compliance.UnknownPricePolicy `json:"unknown_price_policy" enums:"allowed,forbidden"`
+		EnforcementMode    *compliance.EnforcementMode    `json:"enforcement_mode" enums:"enforce,monitor"`
 		// RD-1158: per-org currency. This is now a normal per-org setting the
 		// org admin owns (no cross-org blast radius), so it lives on this
 		// per-org, org-admin-gated config endpoint rather than the global

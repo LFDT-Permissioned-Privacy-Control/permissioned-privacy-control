@@ -105,7 +105,7 @@ type CreateRecordRequest struct {
 	OriginatorActorID  string                  `json:"originatorActorId"`
 	OriginatorData     json.RawMessage         `json:"originatorData"`
 	BeneficiaryData    json.RawMessage         `json:"beneficiaryData"`
-	TransferType       compliance.TransferType `json:"transferType"`
+	TransferType       compliance.TransferType `json:"transferType" enums:"eth,erc20"`
 	TokenAddress       string                  `json:"tokenAddress" optional:"true"`
 	BeneficiaryAddress string                  `json:"beneficiaryAddress"`
 	AmountWei          string                  `json:"amountWei"`
@@ -116,7 +116,7 @@ type RecordDTO struct {
 	OriginatorActorID  string                  `json:"originatorActorId"`
 	OriginatorData     json.RawMessage         `json:"originatorData,omitempty"`
 	BeneficiaryData    json.RawMessage         `json:"beneficiaryData,omitempty"`
-	TransferType       compliance.TransferType `json:"transferType"`
+	TransferType       compliance.TransferType `json:"transferType" enums:"eth,erc20"`
 	TokenAddress       string                  `json:"tokenAddress"`
 	BeneficiaryAddress string                  `json:"beneficiaryAddress"`
 	AmountWei          string                  `json:"amountWei"`

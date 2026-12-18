@@ -13,10 +13,12 @@
 # seeded from the post-move document in the same commit that introduced both,
 # so there is no earlier baseline for the append-only rule to compare against.
 
-big.Int  # RD-1287: renamed to math_big.Int. A generated-name artifact, not a shape change.
-         # The only reference is protocol.ZeroKnowledgeProofRequest.extendedID, whose JSON is
-         # unchanged. swag names a schema after the package path it resolves the type through,
-         # and internal/policydsl (which uses math/big) entering the parse graph made it
-         # resolve the fully qualified name instead of the short one.
 privacy-proxy_internal_apimodels.ExplorerABIUpdateResponse  # endpoint removed: POST /api/v1/explorer/addresses/{address}/abi wrote a column no component reads (the indexer never serves ABI; the standalone explorer keeps verification in its own table), and had no callers
 privacy-proxy_internal_apimodels.ExtraWildcardInfo # the status API extra_wildcards field was removed with prefix-wildcard namespaces; extra_passthrough and supported_methods replace it
+math_big.Int  # back to big.Int, the name the V1 spec publishes. A generated-name artifact: on a
+             # clean checkout swag resolves math/big by its short package name. Shape unchanged.
+privacy-proxy_internal_compliance.EnforcementMode  # emitted inline with its values (enum tags); the fields keep the same JSON
+privacy-proxy_internal_compliance.TransferType  # emitted inline with its values (enum tags); the fields keep the same JSON
+privacy-proxy_internal_compliance.UnknownPricePolicy  # emitted inline with its values (enum tags); the fields keep the same JSON
+privacy-proxy_internal_policydsl.AddressSource  # emitted inline with its values (enum tags); never in a released spec
+privacy-proxy_internal_policydsl.CallType  # emitted inline with its values (enum tags); never in a released spec

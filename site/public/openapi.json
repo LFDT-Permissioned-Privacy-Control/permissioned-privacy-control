@@ -4,262 +4,6 @@
             "big.Int": {
                 "type": "object"
             },
-            "compliance.AddressThresholdOverride": {
-                "properties": {
-                    "address": {
-                        "description": "lowercased 0x-prefixed",
-                        "type": "string"
-                    },
-                    "created_at": {
-                        "type": "string"
-                    },
-                    "id": {
-                        "type": "string"
-                    },
-                    "note": {
-                        "type": "string"
-                    },
-                    "org_id": {
-                        "type": "string"
-                    },
-                    "threshold_fiat": {
-                        "type": "number"
-                    },
-                    "updated_at": {
-                        "type": "string"
-                    }
-                },
-                "type": "object"
-            },
-            "compliance.ComplianceConfig": {
-                "properties": {
-                    "created_at": {
-                        "type": "string"
-                    },
-                    "currency": {
-                        "description": "Currency is the per-org fiat currency (usd/eur/chf/gbp/aed) that\nthreshold_fiat is denominated in and that transfers are valued against\n(RD-1158). Per-org so one org's currency choice can never fail-close\nanother org. An empty value resolves to the global base_currency setting,\nthen to \"usd\" (see Server.orgCurrency).",
-                        "type": "string"
-                    },
-                    "enabled": {
-                        "type": "boolean"
-                    },
-                    "enforcement_mode": {
-                        "description": "EnforcementMode is enforce (block, default) or monitor (allow + record)\nfor monitor-eligible violations. An empty value resolves to the cluster\ndefault (COMPLIANCE_DEFAULT_MODE), which itself defaults to enforce.",
-                        "type": "string"
-                    },
-                    "id": {
-                        "type": "string"
-                    },
-                    "org_id": {
-                        "type": "string"
-                    },
-                    "threshold_fiat": {
-                        "type": "number"
-                    },
-                    "unknown_price_policy": {
-                        "type": "string"
-                    },
-                    "updated_at": {
-                        "type": "string"
-                    }
-                },
-                "type": "object"
-            },
-            "compliance.ComplianceLog": {
-                "properties": {
-                    "amount_fiat": {
-                        "type": "number"
-                    },
-                    "amount_wei": {
-                        "type": "string"
-                    },
-                    "correlation_id": {
-                        "type": "string"
-                    },
-                    "created_at": {
-                        "type": "string"
-                    },
-                    "currency": {
-                        "type": "string"
-                    },
-                    "decision": {
-                        "description": "\"allowed\" or \"denied\"",
-                        "type": "string"
-                    },
-                    "denial_reason": {
-                        "type": "string"
-                    },
-                    "from_address": {
-                        "type": "string"
-                    },
-                    "id": {
-                        "type": "integer"
-                    },
-                    "org_id": {
-                        "type": "string"
-                    },
-                    "threshold_fiat": {
-                        "type": "number"
-                    },
-                    "to_address": {
-                        "type": "string"
-                    },
-                    "token_address": {
-                        "type": "string"
-                    },
-                    "transfer_type": {
-                        "type": "string"
-                    },
-                    "travel_rule_record_id": {
-                        "type": "string"
-                    },
-                    "user_external_id": {
-                        "type": "string"
-                    },
-                    "user_id": {
-                        "type": "string"
-                    },
-                    "would_block": {
-                        "description": "WouldBlock marks a monitor-mode violation: the transfer was allowed to\nproceed (Decision=\"allowed\") but WOULD have been blocked under enforce\nmode. DenialReason carries the would-have-blocked reason. Lets auditors\ndistinguish a monitored violation from a genuinely-compliant allow.",
-                        "type": "boolean"
-                    }
-                },
-                "type": "object"
-            },
-            "compliance.SanctionedAddress": {
-                "properties": {
-                    "added_by_user_id": {
-                        "type": "string"
-                    },
-                    "address": {
-                        "type": "string"
-                    },
-                    "created_at": {
-                        "type": "string"
-                    },
-                    "id": {
-                        "type": "string"
-                    },
-                    "org_id": {
-                        "description": "nil = global",
-                        "type": "string"
-                    },
-                    "reason": {
-                        "type": "string"
-                    },
-                    "source": {
-                        "type": "string"
-                    },
-                    "updated_at": {
-                        "type": "string"
-                    }
-                },
-                "type": "object"
-            },
-            "compliance.TokenPrice": {
-                "properties": {
-                    "coingecko_id": {
-                        "description": "when set, price resolves from system_token_prices",
-                        "type": "string"
-                    },
-                    "created_at": {
-                        "type": "string"
-                    },
-                    "decimals": {
-                        "type": "integer"
-                    },
-                    "id": {
-                        "type": "string"
-                    },
-                    "org_id": {
-                        "type": "string"
-                    },
-                    "price_fiat": {
-                        "description": "price in the active base currency",
-                        "type": "number"
-                    },
-                    "prices_by_currency": {
-                        "additionalProperties": {
-                            "type": "number"
-                        },
-                        "description": "all manually-set currency prices",
-                        "type": "object"
-                    },
-                    "symbol": {
-                        "type": "string"
-                    },
-                    "token_address": {
-                        "description": "\"native\" for ETH, or lowercase 0x-prefixed contract address",
-                        "type": "string"
-                    },
-                    "updated_at": {
-                        "type": "string"
-                    },
-                    "updated_by_user_id": {
-                        "type": "string"
-                    }
-                },
-                "type": "object"
-            },
-            "compliance.TravelRuleRecord": {
-                "properties": {
-                    "amount_fiat": {
-                        "type": "number"
-                    },
-                    "amount_wei": {
-                        "type": "string"
-                    },
-                    "beneficiary_address": {
-                        "type": "string"
-                    },
-                    "beneficiary_data": {
-                        "additionalProperties": {},
-                        "type": "object"
-                    },
-                    "created_at": {
-                        "type": "string"
-                    },
-                    "currency": {
-                        "type": "string"
-                    },
-                    "expires_at": {
-                        "type": "string"
-                    },
-                    "id": {
-                        "type": "string"
-                    },
-                    "org_id": {
-                        "type": "string"
-                    },
-                    "originator_data": {
-                        "additionalProperties": {},
-                        "type": "object"
-                    },
-                    "originator_external_id": {
-                        "type": "string"
-                    },
-                    "originator_user_id": {
-                        "type": "string"
-                    },
-                    "token_address": {
-                        "type": "string"
-                    },
-                    "transfer_type": {
-                        "type": "string"
-                    },
-                    "used_at": {
-                        "type": "string"
-                    },
-                    "used_tx_hash": {
-                        "type": "string"
-                    },
-                    "warning": {
-                        "description": "non-persisted, advisory only",
-                        "type": "string"
-                    }
-                },
-                "type": "object"
-            },
             "data": {
                 "properties": {
                     "data": {
@@ -3879,6 +3623,278 @@
                         "type": "string"
                     },
                     "viewer_wallet": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "privacy-proxy_internal_compliance.AddressThresholdOverride": {
+                "properties": {
+                    "address": {
+                        "description": "lowercased 0x-prefixed",
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "note": {
+                        "type": "string"
+                    },
+                    "org_id": {
+                        "type": "string"
+                    },
+                    "threshold_fiat": {
+                        "type": "number"
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "privacy-proxy_internal_compliance.ComplianceConfig": {
+                "properties": {
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "description": "Currency is the per-org fiat currency (usd/eur/chf/gbp/aed) that\nthreshold_fiat is denominated in and that transfers are valued against\n(RD-1158). Per-org so one org's currency choice can never fail-close\nanother org. An empty value resolves to the global base_currency setting,\nthen to \"usd\" (see Server.orgCurrency).",
+                        "type": "string"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "enforcement_mode": {
+                        "description": "EnforcementMode is enforce (block, default) or monitor (allow + record)\nfor monitor-eligible violations. An empty value resolves to the cluster\ndefault (COMPLIANCE_DEFAULT_MODE), which itself defaults to enforce.",
+                        "enum": [
+                            "enforce",
+                            "monitor"
+                        ],
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "org_id": {
+                        "type": "string"
+                    },
+                    "threshold_fiat": {
+                        "type": "number"
+                    },
+                    "unknown_price_policy": {
+                        "enum": [
+                            "allowed",
+                            "forbidden"
+                        ],
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "privacy-proxy_internal_compliance.ComplianceLog": {
+                "properties": {
+                    "amount_fiat": {
+                        "type": "number"
+                    },
+                    "amount_wei": {
+                        "type": "string"
+                    },
+                    "correlation_id": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "decision": {
+                        "description": "\"allowed\" or \"denied\"",
+                        "type": "string"
+                    },
+                    "denial_reason": {
+                        "type": "string"
+                    },
+                    "from_address": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "org_id": {
+                        "type": "string"
+                    },
+                    "threshold_fiat": {
+                        "type": "number"
+                    },
+                    "to_address": {
+                        "type": "string"
+                    },
+                    "token_address": {
+                        "type": "string"
+                    },
+                    "transfer_type": {
+                        "enum": [
+                            "eth",
+                            "erc20"
+                        ],
+                        "type": "string"
+                    },
+                    "travel_rule_record_id": {
+                        "type": "string"
+                    },
+                    "user_external_id": {
+                        "type": "string"
+                    },
+                    "user_id": {
+                        "type": "string"
+                    },
+                    "would_block": {
+                        "description": "WouldBlock marks a monitor-mode violation: the transfer was allowed to\nproceed (Decision=\"allowed\") but WOULD have been blocked under enforce\nmode. DenialReason carries the would-have-blocked reason. Lets auditors\ndistinguish a monitored violation from a genuinely-compliant allow.",
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "privacy-proxy_internal_compliance.SanctionedAddress": {
+                "properties": {
+                    "added_by_user_id": {
+                        "type": "string"
+                    },
+                    "address": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "org_id": {
+                        "description": "nil = global",
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "privacy-proxy_internal_compliance.TokenPrice": {
+                "properties": {
+                    "coingecko_id": {
+                        "description": "when set, price resolves from system_token_prices",
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "decimals": {
+                        "type": "integer"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "org_id": {
+                        "type": "string"
+                    },
+                    "price_fiat": {
+                        "description": "price in the active base currency",
+                        "type": "number"
+                    },
+                    "prices_by_currency": {
+                        "additionalProperties": {
+                            "type": "number"
+                        },
+                        "description": "all manually-set currency prices",
+                        "type": "object"
+                    },
+                    "symbol": {
+                        "type": "string"
+                    },
+                    "token_address": {
+                        "description": "\"native\" for ETH, or lowercase 0x-prefixed contract address",
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    },
+                    "updated_by_user_id": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "privacy-proxy_internal_compliance.TravelRuleRecord": {
+                "properties": {
+                    "amount_fiat": {
+                        "type": "number"
+                    },
+                    "amount_wei": {
+                        "type": "string"
+                    },
+                    "beneficiary_address": {
+                        "type": "string"
+                    },
+                    "beneficiary_data": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "expires_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "org_id": {
+                        "type": "string"
+                    },
+                    "originator_data": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "originator_external_id": {
+                        "type": "string"
+                    },
+                    "originator_user_id": {
+                        "type": "string"
+                    },
+                    "token_address": {
+                        "type": "string"
+                    },
+                    "transfer_type": {
+                        "enum": [
+                            "eth",
+                            "erc20"
+                        ],
+                        "type": "string"
+                    },
+                    "used_at": {
+                        "type": "string"
+                    },
+                    "used_tx_hash": {
+                        "type": "string"
+                    },
+                    "warning": {
+                        "description": "non-persisted, advisory only",
                         "type": "string"
                     }
                 },
@@ -7914,7 +7930,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/compliance.SanctionedAddress"
+                                    "$ref": "#/components/schemas/privacy-proxy_internal_compliance.SanctionedAddress"
                                 }
                             }
                         },
@@ -10930,7 +10946,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/compliance.AddressThresholdOverride"
+                                    "$ref": "#/components/schemas/privacy-proxy_internal_compliance.AddressThresholdOverride"
                                 }
                             }
                         },
@@ -11007,7 +11023,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/compliance.ComplianceConfig"
+                                    "$ref": "#/components/schemas/privacy-proxy_internal_compliance.ComplianceConfig"
                                 }
                             }
                         },
@@ -11092,7 +11108,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/compliance.ComplianceConfig"
+                                    "$ref": "#/components/schemas/privacy-proxy_internal_compliance.ComplianceConfig"
                                 }
                             }
                         },
@@ -11500,7 +11516,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/compliance.TokenPrice"
+                                    "$ref": "#/components/schemas/privacy-proxy_internal_compliance.TokenPrice"
                                 }
                             }
                         },
@@ -11702,7 +11718,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/compliance.TravelRuleRecord"
+                                    "$ref": "#/components/schemas/privacy-proxy_internal_compliance.TravelRuleRecord"
                                 }
                             }
                         },
