@@ -1,6 +1,6 @@
 # Native V2 delivery: no legacy server, Solidity compiler or EVM policy backend
 # is copied into the runtime. SQL operational adapters remain linked explicitly.
-FROM node:24.22.3-alpine AS web
+FROM node:24.24.0-alpine AS web
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --ignore-scripts && npm rebuild esbuild

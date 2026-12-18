@@ -15,7 +15,7 @@ concurrency:
 
 env:
   GO_VERSION: '1.26.12'
-  NODE_VERSION: '24.22.3'
+  NODE_VERSION: '24.24.0'
   GOMAXPROCS: '2'
   OPS_TEST_BROWSER_CHANNEL: chromium
 
