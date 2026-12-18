@@ -26,6 +26,7 @@ import (
 	f "privacy-proxy/internal/disclosuretest"
 	"privacy-proxy/internal/operational/walletsql"
 	"privacy-proxy/internal/policybundle"
+	"privacy-proxy/internal/testdocker"
 	"privacy-proxy/internal/walletadapter"
 	"privacy-proxy/internal/wallethttp"
 	w "privacy-proxy/internal/walletops"
@@ -103,11 +104,11 @@ func setup(t *testing.T) *fixture {
 			t.Logf("owned container cleanup: %v %s", err, raw)
 		}
 	})
-	raw, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := &fixture{ownerDSN: "postgres://postgres:wallet-test-only@" + strings.TrimSpace(string(raw)) + "/wallet_test?sslmode=disable"}
+	x := &fixture{ownerDSN: "postgres://postgres:wallet-test-only@" + pgAddr + "/wallet_test?sslmode=disable"}
 	for ctx.Err() == nil {
 		x.owner, err = pgx.Connect(ctx, x.ownerDSN)
 		if err == nil {

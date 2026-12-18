@@ -54,6 +54,7 @@ import (
 	"privacy-proxy/internal/policycore"
 	"privacy-proxy/internal/rpcengine"
 	"privacy-proxy/internal/rpcexecution"
+	"privacy-proxy/internal/testdocker"
 	"privacy-proxy/internal/transactioninput"
 	"privacy-proxy/internal/walletadapter"
 	"privacy-proxy/internal/walletops"
@@ -486,11 +487,11 @@ func rawPostgres(t *testing.T) rawDatabase {
 			t.Logf("owned PostgreSQL cleanup %v %s", err, out)
 		}
 	})
-	out, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := rawDatabase{ownerDSN: "postgres://postgres:raw-test-only@" + strings.TrimSpace(string(out)) + "/raw_test?sslmode=disable"}
+	d := rawDatabase{ownerDSN: "postgres://postgres:raw-test-only@" + pgAddr + "/raw_test?sslmode=disable"}
 	for ctx.Err() == nil {
 		d.owner, err = pgx.Connect(ctx, d.ownerDSN)
 		if err == nil {
@@ -903,11 +904,11 @@ func setupActivityDatabase(t *testing.T, network networkidentity.Binding) *datab
 			t.Errorf("owned fixture cleanup: %v %s", err, raw)
 		}
 	})
-	raw, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := &database{dsn: "postgres://postgres:activity-public-test-only@" + strings.TrimSpace(string(raw)) + "/activity_test?sslmode=disable"}
+	x := &database{dsn: "postgres://postgres:activity-public-test-only@" + pgAddr + "/activity_test?sslmode=disable"}
 	for ctx.Err() == nil {
 		x.owner, err = pgx.Connect(ctx, x.dsn)
 		if err == nil {

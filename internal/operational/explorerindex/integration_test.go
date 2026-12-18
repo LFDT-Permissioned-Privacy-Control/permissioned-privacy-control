@@ -17,6 +17,7 @@ import (
 	"privacy-proxy/internal/indexertest"
 	"privacy-proxy/internal/networkidentity"
 	x "privacy-proxy/internal/operational/explorerindex"
+	"privacy-proxy/internal/testdocker"
 )
 
 func actualReader(t *testing.T) (*x.Reader, *pgx.Conn, networkidentity.Binding) {
@@ -34,11 +35,11 @@ func actualReader(t *testing.T) (*x.Reader, *pgx.Conn, networkidentity.Binding) 
 		defer stop()
 		_ = exec.CommandContext(cleanup, "docker", "rm", "--force", "--volumes", name).Run()
 	})
-	out, e = exec.CommandContext(ctx, "docker", "port", name, "5432/tcp").Output()
+	pgAddr, e := testdocker.PublishedPort(ctx, name, "5432/tcp")
 	if e != nil {
 		t.Fatal(e)
 	}
-	dsn := "postgres://postgres:typed-test-only@" + strings.TrimSpace(string(out)) + "/typed?sslmode=disable"
+	dsn := "postgres://postgres:typed-test-only@" + pgAddr + "/typed?sslmode=disable"
 	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)

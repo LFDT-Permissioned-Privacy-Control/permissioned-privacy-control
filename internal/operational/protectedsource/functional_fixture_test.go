@@ -38,6 +38,7 @@ import (
 	"privacy-proxy/internal/operational/admissionsql"
 	"privacy-proxy/internal/operational/walletsql"
 	"privacy-proxy/internal/rpcexecution"
+	"privacy-proxy/internal/testdocker"
 )
 
 type functionalDB struct {
@@ -59,11 +60,11 @@ func ownedFunctionalDB(t *testing.T) *functionalDB {
 		defer cancel()
 		_ = exec.CommandContext(ctx, "docker", "rm", "--force", "--volumes", id).Run()
 	})
-	raw, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := url.Parse("postgres://postgres:retained-public-test-only@" + strings.TrimSpace(string(raw)) + "/postgres?sslmode=disable")
+	u, err := url.Parse("postgres://postgres:retained-public-test-only@" + pgAddr + "/postgres?sslmode=disable")
 	if err != nil {
 		t.Fatal(err)
 	}

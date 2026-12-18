@@ -25,6 +25,7 @@ import (
 	f "privacy-proxy/internal/disclosuretest"
 	"privacy-proxy/internal/operational/disclosuresql"
 	"privacy-proxy/internal/policybundle"
+	"privacy-proxy/internal/testdocker"
 )
 
 func database(t *testing.T) (string, string, string, *pgx.Conn) {
@@ -47,11 +48,11 @@ func database(t *testing.T) (string, string, string, *pgx.Conn) {
 			t.Logf("owned test-container cleanup: %v %s", err, raw)
 		}
 	})
-	raw, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	address := strings.TrimSpace(string(raw))
+	address := pgAddr
 	ownerDSN := "postgres://postgres:disclosure-test-only@" + address + "/disclosure_test?sslmode=disable"
 	var owner *pgx.Conn
 	for ctx.Err() == nil {

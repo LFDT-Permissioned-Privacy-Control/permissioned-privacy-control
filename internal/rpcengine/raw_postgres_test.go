@@ -37,6 +37,7 @@ import (
 	"privacy-proxy/internal/rpcengine"
 	"privacy-proxy/internal/rpcexecution"
 	"privacy-proxy/internal/runtimepolicy"
+	"privacy-proxy/internal/testdocker"
 	"privacy-proxy/internal/transactioninput"
 	"privacy-proxy/internal/walletadapter"
 	"privacy-proxy/internal/walletops"
@@ -101,11 +102,11 @@ func rawPostgres(t *testing.T) rawDatabase {
 			t.Logf("owned PostgreSQL cleanup %v %s", err, out)
 		}
 	})
-	out, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := rawDatabase{ownerDSN: "postgres://postgres:raw-test-only@" + strings.TrimSpace(string(out)) + "/raw_test?sslmode=disable"}
+	d := rawDatabase{ownerDSN: "postgres://postgres:raw-test-only@" + pgAddr + "/raw_test?sslmode=disable"}
 	for ctx.Err() == nil {
 		d.owner, err = pgx.Connect(ctx, d.ownerDSN)
 		if err == nil {

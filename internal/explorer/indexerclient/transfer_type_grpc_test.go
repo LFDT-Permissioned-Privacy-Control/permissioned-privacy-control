@@ -18,7 +18,7 @@ import (
 	"privacy-proxy/internal/explorer"
 	"privacy-proxy/internal/indexertest"
 	"privacy-proxy/internal/networkidentity"
-	"strings"
+	"privacy-proxy/internal/testdocker"
 	"testing"
 	"time"
 )
@@ -37,11 +37,11 @@ func TestActualLegacyTypedTransfersAuthoritativeGRPC(t *testing.T) {
 		defer stop()
 		_ = exec.CommandContext(c, "docker", "rm", "--force", "--volumes", name).Run()
 	})
-	out, e = exec.CommandContext(ctx, "docker", "port", name, "5432/tcp").Output()
+	pgAddr, e := testdocker.PublishedPort(ctx, name, "5432/tcp")
 	if e != nil {
 		t.Fatal(e)
 	}
-	dsn := "postgres://postgres:typed-test-only@" + strings.TrimSpace(string(out)) + "/typed?sslmode=disable"
+	dsn := "postgres://postgres:typed-test-only@" + pgAddr + "/typed?sslmode=disable"
 	var owner *pgx.Conn
 	for ctx.Err() == nil {
 		config, err := pgx.ParseConfig(dsn)

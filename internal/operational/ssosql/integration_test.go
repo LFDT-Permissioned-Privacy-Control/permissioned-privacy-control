@@ -15,6 +15,7 @@ import (
 	b "privacy-proxy/internal/identitybroker"
 	"privacy-proxy/internal/operational/identitysql"
 	m "privacy-proxy/internal/ssotransaction"
+	"privacy-proxy/internal/testdocker"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,11 +56,11 @@ func setup(t *testing.T) *fixture {
 			t.Error("owned cleanup", e, string(out))
 		}
 	})
-	out, e = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, e := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if e != nil {
 		t.Fatal(e)
 	}
-	f := &fixture{ownerDSN: "postgres://postgres:sso-public-test-only@" + strings.TrimSpace(string(out)) + "/sso_test?sslmode=disable"}
+	f := &fixture{ownerDSN: "postgres://postgres:sso-public-test-only@" + pgAddr + "/sso_test?sslmode=disable"}
 	f.now.Store(1794000000000000)
 	for ctx.Err() == nil {
 		f.owner, e = pgx.Connect(ctx, f.ownerDSN)

@@ -33,6 +33,7 @@ import (
 	"privacy-proxy/internal/policybundle"
 	"privacy-proxy/internal/rpcexecution"
 	"privacy-proxy/internal/runtimepolicy"
+	"privacy-proxy/internal/testdocker"
 	"privacy-proxy/internal/transactioninput"
 )
 
@@ -61,11 +62,11 @@ func setup(t *testing.T) *database {
 			t.Logf("owned cleanup: %v %s", err, raw)
 		}
 	})
-	raw, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &database{ownerDSN: "postgres://postgres:admission-test-only@" + strings.TrimSpace(string(raw)) + "/admission_test?sslmode=disable"}
+	d := &database{ownerDSN: "postgres://postgres:admission-test-only@" + pgAddr + "/admission_test?sslmode=disable"}
 	for ctx.Err() == nil {
 		d.owner, err = pgx.Connect(ctx, d.ownerDSN)
 		if err == nil {

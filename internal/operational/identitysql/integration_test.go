@@ -24,6 +24,7 @@ import (
 	"privacy-proxy/internal/identitybroker/azure"
 	"privacy-proxy/internal/operational/identitysql"
 	"privacy-proxy/internal/policybundle"
+	"privacy-proxy/internal/testdocker"
 )
 
 type fixture struct {
@@ -61,11 +62,11 @@ func setupConfigured(t *testing.T, change func(*brokerpolicy.Source)) *fixture {
 			t.Logf("owned cleanup: %v %s", err, out)
 		}
 	})
-	raw, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := &fixture{ownerDSN: "postgres://postgres:broker-test-only@" + strings.TrimSpace(string(raw)) + "/broker_test?sslmode=disable", snapshot: f.Snapshot(t, func(_ *identity.SourceCatalog, source *brokerpolicy.Source) {
+	x := &fixture{ownerDSN: "postgres://postgres:broker-test-only@" + pgAddr + "/broker_test?sslmode=disable", snapshot: f.Snapshot(t, func(_ *identity.SourceCatalog, source *brokerpolicy.Source) {
 		if change != nil {
 			change(source)
 		}

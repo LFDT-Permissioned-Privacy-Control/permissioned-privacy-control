@@ -23,6 +23,7 @@ import (
 	"privacy-proxy/internal/audit/sealer"
 	"privacy-proxy/internal/networkidentity"
 	s "privacy-proxy/internal/operational/activitysql"
+	"privacy-proxy/internal/testdocker"
 )
 
 type database struct {
@@ -52,11 +53,11 @@ func setupDatabase(t *testing.T) *database {
 			t.Errorf("owned fixture cleanup: %v %s", err, raw)
 		}
 	})
-	raw, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
+	pgAddr, err := testdocker.PublishedPort(ctx, id, "5432/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := &database{dsn: "postgres://postgres:activity-public-test-only@" + strings.TrimSpace(string(raw)) + "/activity_test?sslmode=disable"}
+	x := &database{dsn: "postgres://postgres:activity-public-test-only@" + pgAddr + "/activity_test?sslmode=disable"}
 	for ctx.Err() == nil {
 		x.owner, err = pgx.Connect(ctx, x.dsn)
 		if err == nil {
