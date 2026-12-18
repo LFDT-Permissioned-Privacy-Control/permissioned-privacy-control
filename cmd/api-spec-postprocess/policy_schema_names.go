@@ -12,15 +12,15 @@ import (
 // Swag follows the declaring package of nested aliased domain types. Keep the
 // existing public names when moving their implementation behind the facade.
 // This is a finite compatibility mapping, not a general package-prefix rewrite.
+// Swag names the policycore types by their short package name. CallType and
+// AddressSource are emitted inline as string enums (see their enums tags).
 var policySchemaNames = map[string]string{
-	"privacy-proxy_internal_policycore.AddressMatch":            "privacy-proxy_internal_policydsl.AddressMatch",
-	"privacy-proxy_internal_policycore.AddressSource":           "privacy-proxy_internal_policydsl.AddressSource",
-	"privacy-proxy_internal_policycore.ArgConstraint":           "privacy-proxy_internal_policydsl.ArgConstraint",
-	"privacy-proxy_internal_policycore.Binding":                 "privacy-proxy_internal_policydsl.Binding",
-	"privacy-proxy_internal_policycore.CallType":                "privacy-proxy_internal_policydsl.CallType",
-	"privacy-proxy_internal_policycore.DeployerException":       "privacy-proxy_internal_policydsl.DeployerException",
-	"privacy-proxy_internal_policycore.FrameRule":               "privacy-proxy_internal_policydsl.FrameRule",
-	"privacy-proxy_internal_policycore.RecordPartyMatch":        "privacy-proxy_internal_policydsl.RecordPartyMatch",
+	"policycore.AddressMatch":                                   "privacy-proxy_internal_policydsl.AddressMatch",
+	"policycore.ArgConstraint":                                  "privacy-proxy_internal_policydsl.ArgConstraint",
+	"policycore.Binding":                                        "privacy-proxy_internal_policydsl.Binding",
+	"policycore.DeployerException":                              "privacy-proxy_internal_policydsl.DeployerException",
+	"policycore.FrameRule":                                      "privacy-proxy_internal_policydsl.FrameRule",
+	"policycore.RecordPartyMatch":                               "privacy-proxy_internal_policydsl.RecordPartyMatch",
 	"privacy-proxy_internal_policybackend_evm.CompilerSettings": "privacy-proxy_internal_policydsl.CompilerSettings",
 	// Data/ABI leaves retain the established Explorer/RBAC transport names.
 	"privacy-proxy_internal_explorerdata.VisibilityReason": "privacy-proxy_internal_explorer.VisibilityReason",
@@ -31,7 +31,7 @@ var policySchemaNames = map[string]string{
 const schemaRefPrefix = "#/components/schemas/"
 
 func movedPolicySchema(name string) bool {
-	return strings.HasPrefix(name, "privacy-proxy_internal_policycore.") || strings.HasPrefix(name, "privacy-proxy_internal_policybackend_evm.") ||
+	return strings.HasPrefix(name, "policycore.") || strings.HasPrefix(name, "privacy-proxy_internal_policycore.") || strings.HasPrefix(name, "privacy-proxy_internal_policybackend_evm.") ||
 		strings.HasPrefix(name, "privacy-proxy_internal_explorerdata.") || strings.HasPrefix(name, "privacy-proxy_internal_readprivacyabi.")
 }
 

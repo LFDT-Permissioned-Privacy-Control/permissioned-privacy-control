@@ -1,5 +1,192 @@
 components:
   schemas:
+    big.Int:
+      type: object
+    compliance.AddressThresholdOverride:
+      properties:
+        address:
+          description: lowercased 0x-prefixed
+          type: string
+        created_at:
+          type: string
+        id:
+          type: string
+        note:
+          type: string
+        org_id:
+          type: string
+        threshold_fiat:
+          type: number
+        updated_at:
+          type: string
+      type: object
+    compliance.ComplianceConfig:
+      properties:
+        created_at:
+          type: string
+        currency:
+          description: |-
+            Currency is the per-org fiat currency (usd/eur/chf/gbp/aed) that
+            threshold_fiat is denominated in and that transfers are valued against
+            (RD-1158). Per-org so one org's currency choice can never fail-close
+            another org. An empty value resolves to the global base_currency setting,
+            then to "usd" (see Server.orgCurrency).
+          type: string
+        enabled:
+          type: boolean
+        enforcement_mode:
+          description: |-
+            EnforcementMode is enforce (block, default) or monitor (allow + record)
+            for monitor-eligible violations. An empty value resolves to the cluster
+            default (COMPLIANCE_DEFAULT_MODE), which itself defaults to enforce.
+          type: string
+        id:
+          type: string
+        org_id:
+          type: string
+        threshold_fiat:
+          type: number
+        unknown_price_policy:
+          type: string
+        updated_at:
+          type: string
+      type: object
+    compliance.ComplianceLog:
+      properties:
+        amount_fiat:
+          type: number
+        amount_wei:
+          type: string
+        correlation_id:
+          type: string
+        created_at:
+          type: string
+        currency:
+          type: string
+        decision:
+          description: '"allowed" or "denied"'
+          type: string
+        denial_reason:
+          type: string
+        from_address:
+          type: string
+        id:
+          type: integer
+        org_id:
+          type: string
+        threshold_fiat:
+          type: number
+        to_address:
+          type: string
+        token_address:
+          type: string
+        transfer_type:
+          type: string
+        travel_rule_record_id:
+          type: string
+        user_external_id:
+          type: string
+        user_id:
+          type: string
+        would_block:
+          description: |-
+            WouldBlock marks a monitor-mode violation: the transfer was allowed to
+            proceed (Decision="allowed") but WOULD have been blocked under enforce
+            mode. DenialReason carries the would-have-blocked reason. Lets auditors
+            distinguish a monitored violation from a genuinely-compliant allow.
+          type: boolean
+      type: object
+    compliance.SanctionedAddress:
+      properties:
+        added_by_user_id:
+          type: string
+        address:
+          type: string
+        created_at:
+          type: string
+        id:
+          type: string
+        org_id:
+          description: nil = global
+          type: string
+        reason:
+          type: string
+        source:
+          type: string
+        updated_at:
+          type: string
+      type: object
+    compliance.TokenPrice:
+      properties:
+        coingecko_id:
+          description: when set, price resolves from system_token_prices
+          type: string
+        created_at:
+          type: string
+        decimals:
+          type: integer
+        id:
+          type: string
+        org_id:
+          type: string
+        price_fiat:
+          description: price in the active base currency
+          type: number
+        prices_by_currency:
+          additionalProperties:
+            type: number
+          description: all manually-set currency prices
+          type: object
+        symbol:
+          type: string
+        token_address:
+          description: '"native" for ETH, or lowercase 0x-prefixed contract address'
+          type: string
+        updated_at:
+          type: string
+        updated_by_user_id:
+          type: string
+      type: object
+    compliance.TravelRuleRecord:
+      properties:
+        amount_fiat:
+          type: number
+        amount_wei:
+          type: string
+        beneficiary_address:
+          type: string
+        beneficiary_data:
+          additionalProperties: {}
+          type: object
+        created_at:
+          type: string
+        currency:
+          type: string
+        expires_at:
+          type: string
+        id:
+          type: string
+        org_id:
+          type: string
+        originator_data:
+          additionalProperties: {}
+          type: object
+        originator_external_id:
+          type: string
+        originator_user_id:
+          type: string
+        token_address:
+          type: string
+        transfer_type:
+          type: string
+        used_at:
+          type: string
+        used_tx_hash:
+          type: string
+        warning:
+          description: non-persisted, advisory only
+          type: string
+      type: object
     data:
       properties:
         data:
@@ -92,8 +279,6 @@ components:
         required:
         - address
         type: object
-    math_big.Int:
-      type: object
     privacy-proxy_internal_apimodels.APIError:
       properties:
         error:
@@ -2620,215 +2805,6 @@ components:
         viewer_wallet:
           type: string
       type: object
-    privacy-proxy_internal_compliance.AddressThresholdOverride:
-      properties:
-        address:
-          description: lowercased 0x-prefixed
-          type: string
-        created_at:
-          type: string
-        id:
-          type: string
-        note:
-          type: string
-        org_id:
-          type: string
-        threshold_fiat:
-          type: number
-        updated_at:
-          type: string
-      type: object
-    privacy-proxy_internal_compliance.ComplianceConfig:
-      properties:
-        created_at:
-          type: string
-        currency:
-          description: |-
-            Currency is the per-org fiat currency (usd/eur/chf/gbp/aed) that
-            threshold_fiat is denominated in and that transfers are valued against
-            (RD-1158). Per-org so one org's currency choice can never fail-close
-            another org. An empty value resolves to the global base_currency setting,
-            then to "usd" (see Server.orgCurrency).
-          type: string
-        enabled:
-          type: boolean
-        enforcement_mode:
-          $ref: '#/components/schemas/privacy-proxy_internal_compliance.EnforcementMode'
-        id:
-          type: string
-        org_id:
-          type: string
-        threshold_fiat:
-          type: number
-        unknown_price_policy:
-          $ref: '#/components/schemas/privacy-proxy_internal_compliance.UnknownPricePolicy'
-        updated_at:
-          type: string
-      type: object
-    privacy-proxy_internal_compliance.ComplianceLog:
-      properties:
-        amount_fiat:
-          type: number
-        amount_wei:
-          type: string
-        correlation_id:
-          type: string
-        created_at:
-          type: string
-        currency:
-          type: string
-        decision:
-          description: '"allowed" or "denied"'
-          type: string
-        denial_reason:
-          type: string
-        from_address:
-          type: string
-        id:
-          type: integer
-        org_id:
-          type: string
-        threshold_fiat:
-          type: number
-        to_address:
-          type: string
-        token_address:
-          type: string
-        transfer_type:
-          $ref: '#/components/schemas/privacy-proxy_internal_compliance.TransferType'
-        travel_rule_record_id:
-          type: string
-        user_external_id:
-          type: string
-        user_id:
-          type: string
-        would_block:
-          description: |-
-            WouldBlock marks a monitor-mode violation: the transfer was allowed to
-            proceed (Decision="allowed") but WOULD have been blocked under enforce
-            mode. DenialReason carries the would-have-blocked reason. Lets auditors
-            distinguish a monitored violation from a genuinely-compliant allow.
-          type: boolean
-      type: object
-    privacy-proxy_internal_compliance.EnforcementMode:
-      description: |-
-        EnforcementMode is enforce (block, default) or monitor (allow + record)
-        for monitor-eligible violations. An empty value resolves to the cluster
-        default (COMPLIANCE_DEFAULT_MODE), which itself defaults to enforce.
-      enum:
-      - enforce
-      - monitor
-      type: string
-      x-enum-varnames:
-      - EnforcementEnforce
-      - EnforcementMonitor
-    privacy-proxy_internal_compliance.SanctionedAddress:
-      properties:
-        added_by_user_id:
-          type: string
-        address:
-          type: string
-        created_at:
-          type: string
-        id:
-          type: string
-        org_id:
-          description: nil = global
-          type: string
-        reason:
-          type: string
-        source:
-          type: string
-        updated_at:
-          type: string
-      type: object
-    privacy-proxy_internal_compliance.TokenPrice:
-      properties:
-        coingecko_id:
-          description: when set, price resolves from system_token_prices
-          type: string
-        created_at:
-          type: string
-        decimals:
-          type: integer
-        id:
-          type: string
-        org_id:
-          type: string
-        price_fiat:
-          description: price in the active base currency
-          type: number
-        prices_by_currency:
-          additionalProperties:
-            type: number
-          description: all manually-set currency prices
-          type: object
-        symbol:
-          type: string
-        token_address:
-          description: '"native" for ETH, or lowercase 0x-prefixed contract address'
-          type: string
-        updated_at:
-          type: string
-        updated_by_user_id:
-          type: string
-      type: object
-    privacy-proxy_internal_compliance.TransferType:
-      enum:
-      - eth
-      - erc20
-      type: string
-      x-enum-varnames:
-      - TransferTypeETH
-      - TransferTypeERC20
-    privacy-proxy_internal_compliance.TravelRuleRecord:
-      properties:
-        amount_fiat:
-          type: number
-        amount_wei:
-          type: string
-        beneficiary_address:
-          type: string
-        beneficiary_data:
-          additionalProperties: {}
-          type: object
-        created_at:
-          type: string
-        currency:
-          type: string
-        expires_at:
-          type: string
-        id:
-          type: string
-        org_id:
-          type: string
-        originator_data:
-          additionalProperties: {}
-          type: object
-        originator_external_id:
-          type: string
-        originator_user_id:
-          type: string
-        token_address:
-          type: string
-        transfer_type:
-          $ref: '#/components/schemas/privacy-proxy_internal_compliance.TransferType'
-        used_at:
-          type: string
-        used_tx_hash:
-          type: string
-        warning:
-          description: non-persisted, advisory only
-          type: string
-      type: object
-    privacy-proxy_internal_compliance.UnknownPricePolicy:
-      enum:
-      - allowed
-      - forbidden
-      type: string
-      x-enum-varnames:
-      - UnknownPriceAllowed
-      - UnknownPriceForbidden
     privacy-proxy_internal_configuration.AddressThreshold:
       properties:
         address:
@@ -4221,23 +4197,17 @@ components:
       description: AddressEquals constrains an address argument.
       properties:
         source:
-          $ref: '#/components/schemas/privacy-proxy_internal_policydsl.AddressSource'
+          enum:
+          - signer
+          - principal.linked
+          - literal
+          type: string
         value:
           description: |-
             Value carries the address when Source is literal, and must be empty
             otherwise so that a document cannot appear to say two different things.
           type: string
       type: object
-    privacy-proxy_internal_policydsl.AddressSource:
-      enum:
-      - signer
-      - principal.linked
-      - literal
-      type: string
-      x-enum-varnames:
-      - AddressSourceSigner
-      - AddressSourcePrincipalLinked
-      - AddressSourceLiteral
     privacy-proxy_internal_policydsl.ArgConstraint:
       properties:
         addressEquals:
@@ -4307,22 +4277,6 @@ components:
             group.
           type: string
       type: object
-    privacy-proxy_internal_policydsl.CallType:
-      enum:
-      - call
-      - staticcall
-      - delegatecall
-      - callcode
-      - create
-      - create2
-      type: string
-      x-enum-varnames:
-      - CallTypeCall
-      - CallTypeStaticCall
-      - CallTypeDelegateCall
-      - CallTypeCallCode
-      - CallTypeCreate
-      - CallTypeCreate2
     privacy-proxy_internal_policydsl.CompilerSettings:
       description: |-
         Compiler records the exact build, so the artifact can be rebuilt and
@@ -4370,7 +4324,14 @@ components:
             CallTypes lists the frame kinds this rule permits. An empty list means
             call and staticcall only; delegatecall and callcode are never implied.
           items:
-            $ref: '#/components/schemas/privacy-proxy_internal_policydsl.CallType'
+            enum:
+            - call
+            - staticcall
+            - delegatecall
+            - callcode
+            - create
+            - create2
+            type: string
           type: array
           uniqueItems: false
         callerAddress:
@@ -5008,7 +4969,7 @@ components:
         circuitID:
           type: string
         extendedID:
-          $ref: '#/components/schemas/math_big.Int'
+          $ref: '#/components/schemas/big.Int'
         id:
           type: integer
         optional:
@@ -5680,7 +5641,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/privacy-proxy_internal_compliance.SanctionedAddress'
+                $ref: '#/components/schemas/compliance.SanctionedAddress'
           description: Created
         "400":
           content:
@@ -7666,7 +7627,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/privacy-proxy_internal_compliance.AddressThresholdOverride'
+                $ref: '#/components/schemas/compliance.AddressThresholdOverride'
           description: OK
         "400":
           content:
@@ -7718,7 +7679,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/privacy-proxy_internal_compliance.ComplianceConfig'
+                $ref: '#/components/schemas/compliance.ComplianceConfig'
           description: OK
         "401":
           content:
@@ -7775,7 +7736,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/privacy-proxy_internal_compliance.ComplianceConfig'
+                $ref: '#/components/schemas/compliance.ComplianceConfig'
           description: OK
         "400":
           content:
@@ -8039,7 +8000,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/privacy-proxy_internal_compliance.TokenPrice'
+                $ref: '#/components/schemas/compliance.TokenPrice'
           description: OK
         "400":
           content:
@@ -8174,7 +8135,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/privacy-proxy_internal_compliance.TravelRuleRecord'
+                $ref: '#/components/schemas/compliance.TravelRuleRecord'
           description: Created
         "400":
           content:
@@ -15133,6 +15094,11 @@ paths:
         schema:
           default: 0
           type: integer
+      - description: Token standard (ERC20, ERC721, ERC1155; omitted for all)
+        in: query
+        name: type
+        schema:
+          type: string
       responses:
         "200":
           content:

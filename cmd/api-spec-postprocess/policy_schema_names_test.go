@@ -14,12 +14,12 @@ func policySchemaFixture() map[string]any {
 	schemas := map[string]any{"unrelated.Model": map[string]any{"type": "string", "enum": []any{"keep", "these"}}}
 	for source, target := range policySchemaNames {
 		schemas[source] = map[string]any{"type": "object", "description": target,
-			"properties": map[string]any{"next": map[string]any{"$ref": schemaRefPrefix + "privacy-proxy_internal_policycore.AddressMatch"}}}
+			"properties": map[string]any{"next": map[string]any{"$ref": schemaRefPrefix + "policycore.AddressMatch"}}}
 	}
 	return map[string]any{"components": map[string]any{"schemas": schemas}, "paths": map[string]any{
-		"/unchanged": map[string]any{"description": schemaRefPrefix + "privacy-proxy_internal_policycore.Binding",
-			"parameters": []any{map[string]any{"$ref": schemaRefPrefix + "privacy-proxy_internal_policycore.Binding"}},
-			"external":   map[string]any{"$ref": "https://external.example/spec" + schemaRefPrefix + "privacy-proxy_internal_policycore.Binding"}},
+		"/unchanged": map[string]any{"description": schemaRefPrefix + "policycore.Binding",
+			"parameters": []any{map[string]any{"$ref": schemaRefPrefix + "policycore.Binding"}},
+			"external":   map[string]any{"$ref": "https://external.example/spec" + schemaRefPrefix + "policycore.Binding"}},
 	}}
 }
 
@@ -51,10 +51,10 @@ func TestPolicySchemaNamesPreserveContractAndAreIdempotent(t *testing.T) {
 		}
 	}
 	route, _ := dig[map[string]any](doc, "paths", "/unchanged")
-	if route["description"] != schemaRefPrefix+"privacy-proxy_internal_policycore.Binding" {
+	if route["description"] != schemaRefPrefix+"policycore.Binding" {
 		t.Fatal("non-reference string changed")
 	}
-	if route["external"].(map[string]any)["$ref"] != "https://external.example/spec"+schemaRefPrefix+"privacy-proxy_internal_policycore.Binding" {
+	if route["external"].(map[string]any)["$ref"] != "https://external.example/spec"+schemaRefPrefix+"policycore.Binding" {
 		t.Fatal("external reference changed")
 	}
 	if route["parameters"].([]any)[0].(map[string]any)["$ref"] != schemaRefPrefix+"privacy-proxy_internal_policydsl.Binding" {
@@ -73,7 +73,7 @@ func TestPolicySchemaNamesPreserveContractAndAreIdempotent(t *testing.T) {
 }
 
 func TestPolicySchemaNamesRequireEquivalentDuplicates(t *testing.T) {
-	const source = "privacy-proxy_internal_policycore.FrameRule"
+	const source = "policycore.FrameRule"
 	const target = "privacy-proxy_internal_policydsl.FrameRule"
 	for _, conflict := range []bool{false, true} {
 		doc := policySchemaFixture()
@@ -101,9 +101,9 @@ func TestPolicySchemaNamesRejectMissingOrUnmappedDefinitions(t *testing.T) {
 			schemas, _ := dig[map[string]any](doc, "components", "schemas")
 			switch mode {
 			case "missing":
-				delete(schemas, "privacy-proxy_internal_policycore.Binding")
+				delete(schemas, "policycore.Binding")
 			case "unknown-schema":
-				schemas["privacy-proxy_internal_policycore.Unreviewed"] = map[string]any{"type": "object"}
+				schemas["policycore.Unreviewed"] = map[string]any{"type": "object"}
 			case "unknown-ref":
 				doc["unreviewed"] = map[string]any{"$ref": schemaRefPrefix + "privacy-proxy_internal_policybackend_evm.Unreviewed"}
 			}
@@ -117,7 +117,7 @@ func TestPolicySchemaNamesRejectMissingOrUnmappedDefinitions(t *testing.T) {
 func TestPolicySchemaNamesYAMLPreserveMeaningAndFormatting(t *testing.T) {
 	doc := policySchemaFixture()
 	schemas, _ := dig[map[string]any](doc, "components", "schemas")
-	schemas["privacy-proxy_internal_policydsl.FrameRule"] = copyDocument(t, schemas["privacy-proxy_internal_policycore.FrameRule"].(map[string]any))
+	schemas["privacy-proxy_internal_policydsl.FrameRule"] = copyDocument(t, schemas["policycore.FrameRule"].(map[string]any))
 	var buf bytes.Buffer
 	encoder := yaml.NewEncoder(&buf)
 	encoder.SetIndent(2)
@@ -147,7 +147,7 @@ func TestPolicySchemaNamesYAMLPreserveMeaningAndFormatting(t *testing.T) {
 		t.Fatal("YAML normalization is not byte-idempotent")
 	}
 	// A conflicting alias must also be rejected through the YAML entrypoint.
-	schemas["privacy-proxy_internal_policycore.FrameRule"] = map[string]any{"type": "integer"}
+	schemas["policycore.FrameRule"] = map[string]any{"type": "integer"}
 	buf.Reset()
 	if err := encoder.Encode(doc); err != nil {
 		t.Fatal(err)

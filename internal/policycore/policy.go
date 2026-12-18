@@ -160,7 +160,7 @@ type FrameRule struct {
 
 	// CallTypes lists the frame kinds this rule permits. An empty list means
 	// call and staticcall only; delegatecall and callcode are never implied.
-	CallTypes []CallType `json:"callTypes,omitempty"`
+	CallTypes []CallType `json:"callTypes,omitempty" enums:"call,staticcall,delegatecall,callcode,create,create2"`
 
 	// Args constrains decoded arguments. All constraints must hold.
 	Args []ArgConstraint `json:"args,omitempty"`
@@ -255,7 +255,7 @@ type ArgConstraint struct {
 
 // AddressMatch describes which address an address argument must equal.
 type AddressMatch struct {
-	Source AddressSource `json:"source"`
+	Source AddressSource `json:"source" enums:"signer,principal.linked,literal"`
 
 	// Value carries the address when Source is literal, and must be empty
 	// otherwise so that a document cannot appear to say two different things.
