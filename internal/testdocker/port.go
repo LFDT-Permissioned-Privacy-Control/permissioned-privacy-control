@@ -32,3 +32,11 @@ func PublishedPort(ctx context.Context, container, port string) (string, error) 
 		}
 	}
 }
+
+// ContainerID returns the ID that `docker run --detach` printed: the last
+// non-empty line of its output. When the image is not present yet, Docker
+// prints the pull progress first, so the whole output is not the ID.
+func ContainerID(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}

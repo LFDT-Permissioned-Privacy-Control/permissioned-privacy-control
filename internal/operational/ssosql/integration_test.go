@@ -16,7 +16,6 @@ import (
 	"privacy-proxy/internal/operational/identitysql"
 	m "privacy-proxy/internal/ssotransaction"
 	"privacy-proxy/internal/testdocker"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -48,7 +47,7 @@ func setup(t *testing.T) *fixture {
 	if e != nil {
 		t.Fatal(e, string(out))
 	}
-	id := strings.TrimSpace(string(out))
+	id := testdocker.ContainerID(out)
 	t.Cleanup(func() {
 		ctx, c := context.WithTimeout(context.Background(), 10*time.Second)
 		defer c()

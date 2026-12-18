@@ -479,7 +479,7 @@ func rawPostgres(t *testing.T) rawDatabase {
 	if err != nil {
 		t.Fatalf("owned PostgreSQL: %v %s", err, out)
 	}
-	id := strings.TrimSpace(string(out))
+	id := testdocker.ContainerID(out)
 	t.Cleanup(func() {
 		c, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
@@ -896,7 +896,7 @@ func setupActivityDatabase(t *testing.T, network networkidentity.Binding) *datab
 	if err != nil {
 		t.Fatalf("owned PostgreSQL: %v %s", err, raw)
 	}
-	id := strings.TrimSpace(string(raw))
+	id := testdocker.ContainerID(raw)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

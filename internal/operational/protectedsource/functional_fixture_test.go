@@ -54,7 +54,7 @@ func ownedFunctionalDB(t *testing.T) *functionalDB {
 	if err != nil {
 		t.Fatal("owned PostgreSQL", err, string(raw))
 	}
-	id := strings.TrimSpace(string(raw))
+	id := testdocker.ContainerID(raw)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

@@ -45,7 +45,7 @@ func setupDatabase(t *testing.T) *database {
 	if err != nil {
 		t.Fatalf("owned PostgreSQL: %v %s", err, raw)
 	}
-	id := strings.TrimSpace(string(raw))
+	id := testdocker.ContainerID(raw)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
