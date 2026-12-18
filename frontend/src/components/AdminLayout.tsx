@@ -1,11 +1,12 @@
 import { ErrorInfo, Component, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
-import { Shield, Activity, ScrollText, Users, FileKey, Scale } from 'lucide-react';
+import { Shield, Activity, ScrollText, Users, FileKey, Scale, Puzzle } from 'lucide-react';
+import { extensionForPath, type AdminTabExtension } from '../admin/extensions';
 import { TooltipProvider } from './ui/tooltip';
 import { cn } from '../lib/utils';
 
-export type AdminTab = 'rbac' | 'compliance' | 'disclosure' | 'logs' | 'diagnostics' | 'none';
+export type AdminTab = 'rbac' | 'compliance' | 'disclosure' | 'logs' | 'diagnostics' | 'none' | `ext:${string}`;
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -75,11 +76,14 @@ interface AdminLayoutProps {
   showNavigation?: boolean;
   notice?: ReactNode;
   navigation?: AdminNavigation;
+  // Registered admin tab extensions (trusted deploy-time configuration),
+  // shown in the stock tab navigation. None by default.
+  extensions?: readonly AdminTabExtension[];
 }
 
 // The established product shell is shared without importing any authentication
 // provider or data client. Each runtime owns its account/session boundary.
-export function AdminLayout({ accountMenu, children, disabledTabs = [], showNavigation = true, notice, navigation }: AdminLayoutProps) {
+export function AdminLayout({ accountMenu, children, disabledTabs = [], showNavigation = true, notice, navigation, extensions = [] }: AdminLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const primaryItems = navigation?.items.filter(item => !item.secondary) ?? [];
@@ -87,6 +91,12 @@ export function AdminLayout({ accountMenu, children, disabledTabs = [], showNavi
 
   // Derive active tab from URL
   const getActiveTab = (): AdminTab => {
+    // Registered admin tab extensions claim their configured route first;
+    // with none registered this never matches (stock behavior only).
+    // Exact or segment-boundary match only: /admin/reports must never claim
+    // /admin/reports-daily.
+    const extension = extensionForPath(extensions, location.pathname);
+    if (extension) return extension.config.placement === 'contracts' ? 'rbac' : `ext:${extension.config.id}`;
     if (location.pathname.includes('/account')) return 'none';
     if (location.pathname.includes('/rbac')) return 'rbac';
     if (location.pathname.includes('/compliance')) return 'compliance';
@@ -105,6 +115,12 @@ export function AdminLayout({ accountMenu, children, disabledTabs = [], showNavi
     // Preserve org selection across tab switches
     const orgParam = new URLSearchParams(location.search).get('org');
     const suffix = orgParam ? `?org=${orgParam}` : '';
+
+    if (value.startsWith('ext:')) {
+      const extension = extensions.find((item) => `ext:${item.config.id}` === value);
+      if (extension) navigate(extension.config.routePath + suffix);
+      return;
+    }
 
     switch (value) {
       case 'rbac':
@@ -195,6 +211,17 @@ export function AdminLayout({ accountMenu, children, disabledTabs = [], showNavi
                     <Activity className="w-4 h-4" />
                     <span className="hidden sm:inline">Diagnostics</span>
                   </TabsTrigger>
+                  {extensions.filter((item) => item.config.placement !== 'contracts').map((item) => (
+                    <TabsTrigger
+                      key={item.config.id}
+                      value={`ext:${item.config.id}`}
+                      className="gap-2"
+                      data-testid={`nav-extension-${item.config.id}`}
+                    >
+                      <Puzzle className="w-4 h-4" />
+                      <span className="hidden sm:inline">{item.config.label}</span>
+                    </TabsTrigger>
+                  ))}
                 </TabsList>
               </Tabs>)}
 

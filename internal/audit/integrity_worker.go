@@ -133,7 +133,8 @@ func (w *IntegrityWorker) pass(ctx context.Context) {
 				"row_id", res.FirstMismatchID,
 				"row_time", res.FirstMismatchTime,
 				"scanned_rows", res.ScannedRows,
-				"null_hash_rows", res.NullHashRows)
+				"null_hash_rows", res.NullHashRows,
+				"null_hash_ids", res.NullHashIDs)
 			if w.violations != nil {
 				w.violations.WithLabelValues(string(chain), res.FirstMismatchReason).Inc()
 			}
@@ -191,8 +192,8 @@ func (s *SIEMNotifier) Notify(_ context.Context, result *Result) {
 		EventType: "audit.chain.tamper_detected",
 		Action:    "audit.chain.verify",
 		Outcome:   "violation",
-		Details: fmt.Sprintf("chain=%s reason=%s row_id=%d",
-			result.Chain, result.FirstMismatchReason, result.FirstMismatchID),
+		Details: fmt.Sprintf("chain=%s reason=%s row_id=%d null_hash_rows=%d",
+			result.Chain, result.FirstMismatchReason, result.FirstMismatchID, result.NullHashRows),
 		EntryHash: result.FirstMismatchHash,
 	})
 }
@@ -269,6 +270,7 @@ type webhookPayload struct {
 	ExpectHash  string    `json:"expected_hash,omitempty"`
 	ScannedRows int64     `json:"scanned_rows"`
 	NullHash    int64     `json:"null_hash_rows"`
+	NullHashIDs []int64   `json:"null_hash_ids,omitempty"`
 	DetectedAt  time.Time `json:"detected_at"`
 }
 
@@ -286,6 +288,7 @@ func (w *WebhookNotifier) Notify(ctx context.Context, result *Result) {
 		ExpectHash:  result.FirstMismatchExpect,
 		ScannedRows: result.ScannedRows,
 		NullHash:    result.NullHashRows,
+		NullHashIDs: result.NullHashIDs,
 		DetectedAt:  time.Now().UTC(),
 	}
 	body, err := json.Marshal(payload)

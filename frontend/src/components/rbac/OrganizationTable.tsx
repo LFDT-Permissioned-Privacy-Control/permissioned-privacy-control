@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Building2, Pencil } from 'lucide-react';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -15,12 +16,14 @@ interface OrganizationTableProps {
   onSelect(id: string): void;
   canEdit?(id: string): boolean;
   onEdit?(id: string): void;
+  // Extra per-row actions placed before Edit (e.g. registered admin extensions).
+  rowActions?(org: OrganizationRow): ReactNode;
   showCreated?: boolean;
 }
 
 // Shared presentation from the established organization list. Data ownership
 // and mutation permissions remain with the runtime-specific container.
-export function OrganizationTable({ organizations, onSelect, canEdit, onEdit, showCreated = true }: OrganizationTableProps) {
+export function OrganizationTable({ organizations, onSelect, canEdit, onEdit, rowActions, showCreated = true }: OrganizationTableProps) {
   return <Table>
     <TableHeader>
       <TableRow>
@@ -46,6 +49,7 @@ export function OrganizationTable({ organizations, onSelect, canEdit, onEdit, sh
         </TableCell>}
         <TableCell>
           <div className="flex items-center justify-end gap-2">
+            {rowActions?.(org)}
             {canEdit?.(org.id) && onEdit && <Button variant="ghost" size="sm" title="Edit organization"
               onClick={event => { event.stopPropagation(); onEdit(org.id); }}><Pencil className="w-4 h-4" /></Button>}
           </div>

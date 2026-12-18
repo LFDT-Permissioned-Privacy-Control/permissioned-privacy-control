@@ -60,6 +60,7 @@ export const navigation: NavGroup[] = [
     title: "Operations",
     items: [
       { title: "Operator Deployment", href: "/docs/operator-deployment" },
+      { title: "Admin Console Extensions", href: "/docs/admin-extensions" },
       { title: "User Onboarding", href: "/docs/operator-onboarding" },
       { title: "Contract Deployment", href: "/docs/deployment" },
       { title: "Audit Log Integrity", href: "/docs/security/audit-integrity" },

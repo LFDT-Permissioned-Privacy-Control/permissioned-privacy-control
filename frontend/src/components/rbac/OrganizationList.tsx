@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAdminTabExtensions } from '@/admin/extensions';
 import type { Organization } from '@/types/rbac';
 import { useOrgContext } from './RBACManager';
 import OrganizationForm from './OrganizationForm';
@@ -11,6 +13,7 @@ import {
 import { rbacApi } from '@/api/rbac';
 import Pagination from '@/components/ui/Pagination';
 import { OrganizationTable } from './OrganizationTable';
+import { Button } from '@/components/ui/button';
 import {
   Building2,
   Loader2,
@@ -30,6 +33,7 @@ export default function OrganizationList() {
   // readonly). We use the per-org adminOrgIds set populated by
   // /me/admin-status to decide per-row.
   const { adminOrgIds } = useAdmin();
+  const organizationExtensions = useAdminTabExtensions().filter(({ config }) => config.organizationAction);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
@@ -95,7 +99,16 @@ export default function OrganizationList() {
         <OrganizationTable organizations={organizations.map(org => ({ id: org.id, name: org.name, slug: org.slug, createdAt: org.created_at }))}
           onSelect={id => { const org = organizations.find(value => value.id === id); if (org) setSelectedOrg(org); }}
           canEdit={id => adminOrgIds.includes(id)}
-          onEdit={id => { const org = organizations.find(value => value.id === id); if (org) setEditing(org); }} />
+          onEdit={id => { const org = organizations.find(value => value.id === id); if (org) setEditing(org); }}
+          rowActions={org => organizationExtensions.map(({ config }) => (
+            <Button key={config.id} variant="outline" size="sm" asChild>
+              <Link to={config.routePath + '?' + new URLSearchParams({ org: org.id, view: 'organization' })}
+                onClick={event => event.stopPropagation()}
+                aria-label={config.label + ' for ' + org.name}>
+                {config.label}
+              </Link>
+            </Button>
+          ))} />
       )}
 
       <Pagination total={total} limit={PAGE_SIZE} offset={offset} onPageChange={(newOffset) => loadPage(newOffset)} />

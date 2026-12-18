@@ -133,6 +133,9 @@ func printResult(res *audit.Result) {
 	fmt.Printf("[%s] %s scanned=%d null_hash_rows=%d duration=%s\n",
 		res.Chain, status, res.ScannedRows, res.NullHashRows, duration)
 	fmt.Printf("  seed=%s tail=%s\n", abbrevHash(res.Seed), abbrevHash(res.TailHash))
+	if res.NullHashRows > 0 {
+		fmt.Printf("  null_hash_ids=%v (first %d of %d)\n", res.NullHashIDs, len(res.NullHashIDs), res.NullHashRows)
+	}
 	if !res.OK {
 		fmt.Printf("  first_mismatch: reason=%s id=%d at=%s\n",
 			res.FirstMismatchReason, res.FirstMismatchID, res.FirstMismatchTime.Format(time.RFC3339))
@@ -173,7 +176,7 @@ func (r *cliSeedReader) latestHash(ctx context.Context, table, chainName string)
 	}
 	var hash sql.NullString
 	q := fmt.Sprintf(
-		`SELECT entry_hash FROM %s WHERE entry_hash IS NOT NULL ORDER BY id DESC LIMIT 1`,
+		`SELECT entry_hash FROM %s WHERE entry_hash <> '' ORDER BY id DESC LIMIT 1`,
 		table,
 	)
 	err := r.conn.QueryRowContext(ctx, q).Scan(&hash)

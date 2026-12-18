@@ -43,6 +43,7 @@ A read-only `Verifier` walks the chain in id order:
    - Recompute `SHA-256(prev || canonical_content)`.
    - Compare against the stored `entry_hash`.
    - On mismatch: stop, return the row id, the stored hash, and the expected hash.
+   - A row with no `entry_hash` is skipped and listed in `null_hash_ids` (first 100); the walk continues from the last verified hash. Any such row still fails the run.
 3. Cross-check the final tail hash against the writer's view of the chain head.
 
 The canonical content format is versioned per table (`hash_format_version` column). New columns mean a format bump — the verifier picks the matching builder by version.
@@ -166,7 +167,7 @@ Then update the proxy's `DATABASE_URL` to use `privacy_proxy_app`. The admin rol
 
 ## Storage anchor (preserves chain across pruning)
 
-`access_logs` retention prunes rows by age and by FIFO row cap. The `audit_chain_anchor` table records the last-pruned row's id and hash so the verifier can pick up the chain seed across prune cuts. This is automatic; no operator action required.
+`access_logs` retention prunes rows by age and by FIFO row cap. For each `chain_name`, the `audit_chain_anchor` table records the last-pruned row's id and the chain's last hash at or below it, so the verifier can pick up the chain seed across prune cuts. The age prune only removes the contiguous oldest id range of each chain, so a row older than the cutoff that follows a newer row is kept until that row ages out. This is automatic; no operator action required.
 
 `rbac_audit_log` does not prune by default (it's forever-append), but the anchor mechanism is wired and ready if you change the policy.
 
