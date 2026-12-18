@@ -73,7 +73,7 @@ For anonymous Solidity events (declared with the `anonymous` keyword), `topics[0
 
 For events with a **dynamic-typed payload** (e.g. `bytes`, `string`, or dynamic arrays in `data`), the proxy cannot statically prove every embedded address has been scrubbed. The default behaviour is fail-closed — such logs are denied. Operators who explicitly accept the trade-off can opt-in **per contract** via the `events_allow_dynamic_payload` flag on the contract record (M15 follow-up). The flag is per-contract by design: it never globalises, and admin viewers still go through the contract-grant check before bypass applies.
 
-<Callout type="note">
+<Callout variant="info">
   ABI registration is **mandatory** for any contract whose events should be
   visible: without one the proxy cannot decode non-indexed `address` parameters
   and falls closed (denies all logs from that contract). Either upload a custom
@@ -349,7 +349,7 @@ To achieve the maximum redaction coverage described in this document:
 
 3. **Use consented grants for audit access.** Keep regular permissions scoped to the viewer and use the dedicated [Selective Disclosure](/docs/disclosure) APIs for approved audits.
 
-<Callout type="warning">
+<Callout variant="warning">
   Addresses that are not registered to any organization are treated as public and
   will not be redacted, even if they appear as counterparties in transactions
   involving private addresses.

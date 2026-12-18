@@ -1,9 +1,14 @@
+import { Callout } from "@/components/mdx/callout";
 export const metadata = {
   title: "Admin Console Extensions",
   description: "Configure and serve a trusted operator extension in the admin console.",
 };
 
 # Admin console extensions
+
+<Callout variant="info" title="V1 server">
+This page describes the V1 server (`Dockerfile.backend`). Native OPS V2 works differently: see [OPS V2](/docs/v2).
+</Callout>
 
 An operator can add a tab to the admin console by serving a JavaScript bundle alongside the frontend and declaring its route. **The bundle runs in the console with the signed-in administrator's session and permissions.** Only deploy code you trust with that access. Each backend endpoint used by an extension must enforce its own authorization.
 

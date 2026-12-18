@@ -9,7 +9,11 @@ export const metadata = {
 
 # Execution Policies
 
-<Callout type="warning">
+<Callout variant="info" title="V1 server">
+This page describes the V1 server (`Dockerfile.backend`). Native OPS V2 works differently: see [OPS V2](/docs/v2/configuration).
+</Callout>
+
+<Callout variant="warning">
   **Enforced only in Reth policy mode.** With `OPS_NODE_POLICY_MODE=reth` (see
   [Node policy](/docs/node-policy)) the guarded node checks every call frame against the active
   policy at execution time, and the same policy decides `eth_call`, gas estimation and traces.
@@ -27,15 +31,15 @@ to the individual function and its arguments. Where a contract grant says "this 
 `transfer`", an execution policy can say "and only to your own address, and only up to 100".
 
 A policy is written as a document, compiled into a contract, reviewed, and then activated.
-The enforcement point that consults an active policy is separate work and is not part of this
-release, which is why the rules above are described as intent rather than as effect.
+In Reth policy mode the guarded node enforces the active policy at execution time. In the
+default legacy mode nothing checks it (see the note above).
 
-<Callout type="info">
+<Callout variant="info">
   By design a policy can only ever **restrict**. It cannot grant access to anything, and it
   cannot assert that someone is a member of a group, owns a contract, or has passed a
   compliance check. Those facts come from the rest of the system at the moment a call is
-  evaluated. Once enforcement exists, removing a policy will widen access back to whatever the
-  group's grants already allowed; it will never narrow it.
+  evaluated. Where policies are enforced (Reth policy mode), removing a policy widens access back
+  to whatever the group's grants already allowed; it never narrows it.
 </Callout>
 
 ---
@@ -48,13 +52,13 @@ Submitting a policy and putting it in force are separate actions on purpose.
 | --- | --- | --- |
 | Submit | The document is validated, a policy contract is generated and compiled, and the result is stored as a **draft** | None |
 | Simulate | You describe a call and see whether the policy would allow it | None |
-| Activate | The draft becomes **active** and the previous policy becomes **superseded** | None in this release, see the note at the top of this page |
+| Activate | The draft becomes **active** and the previous policy becomes **superseded** | Enforced by the node in Reth policy mode; none in legacy mode |
 
 The gap between the first two steps and the third is where review happens. A draft can be
 inspected and simulated as much as you like before anyone commits to it.
 
-Activation is what a future enforcement point will read. Recording who approved which artifact,
-and when, is the reason the step exists now rather than later.
+Activation is what the node enforces in Reth policy mode. The approval of each artifact, with
+who approved it and when, is recorded as part of the change.
 
 Exactly one revision per organization is active at a time. Activating a new one retires the
 previous one in the same operation, so there is never a moment with two policies or none.
@@ -121,7 +125,7 @@ Each entry names an argument by position and applies exactly one condition.
 An empty `allow` list is a valid policy. It means that group may execute nothing, which is
 often the right starting point.
 
-<Callout type="info">
+<Callout variant="info">
   Rules name **selectors**, not function names. A contract can have two functions called
   `transfer` with different parameters, and a name alone would not say which one a rule meant.
   The editing context lists each contract's ABI digest; the selector you need comes from the
@@ -184,13 +188,13 @@ Use simulate to check a policy before trusting it. You describe a call and get b
 decision, along with the reason it was denied. The same call is evaluated twice, once by the
 suite and once by running the compiled contract, and the response says whether the two agreed.
 
-<Callout type="info">
+<Callout variant="info">
   The policy digest covers the document's **meaning**, not its exact bytes. Two documents that
   differ only in whitespace or key order share a digest and produce the same contract. Hashing
   the stored source text will not reproduce the digest, by design.
 </Callout>
 
-<Callout type="warning">
+<Callout variant="warning">
   If a simulation ever reports that the two did not agree, stop and report it. It means the
   policy you reviewed and the policy that would be enforced are not the same thing. Do not
   activate that revision.
@@ -235,7 +239,7 @@ active continue to work.
 
 Compilation happens when a policy is submitted, never while a request is being served.
 
-<Callout type="warning">
+<Callout variant="warning">
   The published container image includes the compiler on **x86-64 only**. Upstream does not
   publish a static build for 64-bit ARM, so an ARM image starts normally but returns a 503
   when a policy is submitted. On ARM, either provide a compiler and point `POLICY_SOLC` at it,

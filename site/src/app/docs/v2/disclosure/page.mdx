@@ -1,0 +1,60 @@
+import { Callout } from "@/components/mdx/callout";
+
+export const metadata = {
+  title: "Disclosure cases and access logs (V2)",
+  description:
+    "Native V2 disclosure: standing rules in the configuration, cases opened by investigators, and organization access logs.",
+};
+
+# Disclosure cases and access logs
+
+## Rules and cases
+
+Native V2 replaces V1's request-and-approve flow with **cases**:
+
+- The approved configuration defines narrow, reusable **disclosure rules** (`disclosure.json`). A rule fixes who may open cases, for which data organization, resources, addresses, detail level and maximum duration.
+- An authorized investigator opens a **case** within one rule. Ordinary cases need neither customer approval nor a configuration change.
+- Anything a rule does not allow requires a configuration change through your Git review.
+
+An empty rule list denies every case. Purpose and legal-basis text records
+context; it does not grant permission or prove legal authority.
+
+<Callout variant="warning" title="Keep rules narrow">
+A broad standing rule affects every case opened under it. Use explicit targets,
+resources, addresses, dates, detail level and short maximum durations.
+</Callout>
+
+## Opening a case
+
+In the OPS console, **Disclosure → Create case**: choose the rule, the
+recipient and the target actor, and give a unique reference, the purpose and
+the legal basis. Times are in UTC. Then choose the resources:
+
+| Resource | What the recipient reads |
+|---|---|
+| Transactions | Transactions of the target in the case interval |
+| Events | Contract events from the transactions the case covers |
+| Compliance report | Admission decisions as a list, or a summary report counting all matching retained decisions |
+
+The detail level decides what is shown: **Full** includes whole event payloads,
+which can mention other parties in a batch; **Pseudonymous** and **Redacted**
+withhold raw topics, data and hashes.
+
+Cases expire; revoke one early in the console. Every case keeps a history of
+its activity, shown under **Case history**.
+
+## Reading a case in the Explorer
+
+Recipients can list and read their cases in the Explorer (**Disclosures**).
+The Explorer holds a read-only token, so it cannot create or revoke cases.
+**Download this page** saves the current page only; it is not a full export.
+
+## Organization access logs
+
+Organization admins can read their organization's sealed request records in
+**Access Logs** without a disclosure case. Search by method, actor or request
+reference; **From** and **To** are UTC, and **To** is excluded. Results show the
+sealed snapshot and its retention floor, not a live feed. Reading the logs is
+itself recorded.
+
+Details: [disclosure rules and cases](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/docs/implementation/disclosure-cases.md).

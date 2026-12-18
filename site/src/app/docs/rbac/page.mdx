@@ -8,6 +8,10 @@ export const metadata = {
 
 # Role-Based Access Control (RBAC)
 
+<Callout variant="info" title="V1 server">
+This page describes the V1 server (`Dockerfile.backend`). Native OPS V2 works differently: see [OPS V2](/docs/v2/configuration).
+</Callout>
+
 ## Overview
 
 In [Reth policy mode](/docs/node-policy), reviewed execution rules define what
@@ -20,7 +24,7 @@ The Open Privacy Suite implements a **multi-tenant RBAC** system that protects b
 node access. Organizations define fine-grained permissions for users accessing JSON-RPC methods and
 smart contracts.
 
-<Callout type="warning" title="Cross-organization authorization oracle">
+<Callout variant="warning" title="Cross-organization authorization oracle">
 The cross-org oracle is disabled by default. Enabling it requires a dedicated
 `CROSS_ORG_AUTHORIZATION_ORACLE_TOKEN`, distinct from admin/operator tokens,
 and an explicit `CROSS_ORG_AUTHORIZATION_ORACLE_ORG_IDS` allowlist. Calls use

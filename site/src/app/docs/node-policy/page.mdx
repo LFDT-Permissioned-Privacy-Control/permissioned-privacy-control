@@ -1,9 +1,14 @@
+import { Callout } from "@/components/mdx/callout";
 export const metadata = {
   title: "Reth policies and configuration revisions",
   description: "Author, approve and test OPS configuration with execution enforced by Reth.",
 };
 
 # Reth policies and configuration revisions
+
+<Callout variant="info" title="V1 server">
+This page describes the V1 server (`Dockerfile.backend`). Native OPS V2 works differently: see [OPS V2](/docs/v2/configuration).
+</Callout>
 
 In Reth policy mode, OPS authenticates users and checks their linked sender,
 organization, RPC methods and compliance requirements. Reth checks the active

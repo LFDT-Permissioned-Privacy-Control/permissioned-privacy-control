@@ -1,0 +1,118 @@
+import { Callout } from "@/components/mdx/callout";
+
+export const metadata = {
+  title: "Deploy native V2",
+  description:
+    "Build and start ops-v2-serve: server.json, secrets, operational stores, health checks and the Indexer network.",
+};
+
+# Deploy native V2
+
+## Build the image
+
+```sh
+docker build -f Dockerfile.v2 -t ops-v2 .   # or: make build-v2
+```
+
+The image contains `ops-v2-serve`, the offline administration commands and the
+admin browser at `/app/web`. Its entrypoint is `ops-v2-serve`; override the
+entrypoint to run an offline command with that command's own credentials. The
+image contains no `solc` and no SQL client.
+
+## Start the server
+
+```sh
+ops-v2-serve --config /etc/ops/server.json --sha256 sha256:<EXPECTED_HEX>
+```
+
+The server refuses to start unless `server.json` matches the digest. It
+rejects unknown, duplicate, null and wrongly cased fields. Before it opens its
+listener, it validates the selected bundles, pinned policy files, keys, TLS,
+store bindings and every configured adapter.
+
+`server.json` has `apiVersion: "ops.server/v2"` and `kind: "OperationalServer"`:
+
+| Section | What the deployment supplies |
+|---|---|
+| `listen`, TLS files, `webDirectory` | The TLS listener and the admin browser assets (`/app/web` in the image). |
+| `core` | The approved runtime bundle, its manifest digest, environment and chain ID. |
+| `brokerSelection` | The approved sign-in bundle with its identity catalog, environment and chain ID. |
+| `broker`, `wallet`, `sso` | Deployment namespaces, expected recovery epochs, secret references and pinned SSO source files. |
+| `data` | Node endpoints and credentials, Guard bindings, store readers and writers, the activity spool, the Indexer binding, cursor and pseudonym keys, read policies. |
+| `protected` | Disclosure case store, history model and the key rings for disclosure reads. |
+| `explorerOrganizationId` | Optional. Without it, an Explorer request must map to exactly one verified organization. |
+| `configurationViewer` | Optional. The public configuration folders shown in the admin browser. |
+
+DSNs and private keys are never literal fields. `server.json` names the
+environment variable that holds each one; binary keys are unpadded base64url.
+The field definitions are in
+[`internal/operational/v2server`](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/tree/feat/ops-v2-serve/internal/operational/v2server).
+
+## Create the operational stores
+
+The server runs no DDL, grants or bootstrap. Create each store first with its
+offline command and an owner credential, and give the server only the
+application or reader role the command creates. Keep owner and retention
+credentials out of the serving environment.
+
+| Store | Holds | Create with |
+|---|---|---|
+| Sign-in | One-use login and proof transactions, refresh families | `ops-v2-identity-migrate` |
+| Wallet | Wallet links, challenges, permanent revocations | `ops-v2-wallet-migrate` |
+| Admission | Used approvals, declarations, decisions, creation observations | `ops-v2-admission-migrate` |
+| History namespace | Historical ownership facts and permanent denies | `ops-v2-namespace` |
+| Activity | Sealed request records and the local spool | The repository's audit migrations 001–004, applied offline, then `ops-activity-admin migrate` |
+| Disclosure | Cases, revocations, exposure records | `ops-v2-disclosure-migrate` |
+| SSO | One-use application handoffs | `ops-v2-sso-migrate` |
+
+Restore an existing store with its recovery procedure. Do not recreate it
+empty: that would drop revocations and admission facts.
+
+Run these next to the server: the Indexer, the creation observer
+(`ops-creation-observer`) and the retention workers you select. Keep the
+activity spool on durable storage across restarts, with one owner.
+
+## Health
+
+| Endpoint | Answer |
+|---|---|
+| `GET /health/live` | Process liveness. |
+| `GET /health/ready` | `204` when the configured dependencies pass: SQL roles and schemas, recovery bindings, the observer, the activity recorder, node identity and sync, Guard, and required price observations. `503` otherwise, without details. |
+
+An Indexer outage does not fail readiness. Explorer and disclosure reads fail
+instead, and ordinary RPC keeps working. Return an instance to traffic only
+after `/health/ready` answers `204`.
+
+## Limits per instance
+
+- Four concurrent signed transaction preflights and four debug traces per verified principal.
+- Sign-in and SSO: eight concurrent requests, four per TCP peer. Behind a reverse proxy all clients share the proxy's four.
+- A node answer of HTTP 429 pauses calls to that node and credential for one second.
+
+## Indexer network
+
+OPS reads chain history only through the Indexer's V2 gRPC API
+(`chain_indexer.v2`). Set `data.index` to the Indexer's `grpcURL` and the
+names of the cursor and pseudonym key variables. OPS has no Indexer database
+credential, and nothing else may reach the Indexer.
+
+[`deploy/v2-private/compose.yml`](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/deploy/v2-private/README.md)
+is the reference layout:
+
+- Images: `OPS_V2_IMAGE` (from `Dockerfile.v2`), `OPS_INDEXER_IMAGE` (with the V2 gRPC service) and `OPS_EXPLORER_IMAGE`.
+- Only OPS joins the Indexer's API network. The Indexer database sits on its own network. No Indexer or database port is published.
+- The internal networks use Docker's `isolated` gateway mode, which needs **Docker Engine 28 or later**.
+- In Kubernetes, allow the Indexer gRPC port from OPS pods only, and the database port from Indexer pods only. Namespace labels alone do not isolate traffic.
+
+<Callout variant="warning" title="Check the network boundary">
+A network name or `internal: true` is not enough. Connections from the
+Explorer, the observer and other services to every Indexer address must fail.
+`node scripts/check-v2-indexer-network.mjs` checks this for the reference
+manifest; rerun it after adapting the manifest to your environment.
+</Callout>
+
+## Explorer access
+
+A token issued to the Explorer reaches only the Explorer's read routes and
+read-only RPC methods. Every other route answers `403
+explorer_token_not_permitted`. See [Sign-in](/docs/v2/sign-in).

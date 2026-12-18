@@ -1,0 +1,57 @@
+import { Callout } from "@/components/mdx/callout";
+
+export const metadata = {
+  title: "OPS V2 overview",
+  description:
+    "What native OPS V2 is, how it differs from the V1 server, and where to start.",
+};
+
+# OPS V2 overview
+
+OPS V2 is a new server, `ops-v2-serve`, for permissioned EVM networks. It
+answers JSON-RPC, Explorer and disclosure requests, like the V1 server, but
+it takes its permissions from approved configuration files instead of a
+database that administrators edit at runtime.
+
+<Callout variant="info" title="Two servers in this release line">
+This repository still builds the V1 server (`Dockerfile.backend`) alongside
+native V2 (`Dockerfile.v2`). Pages outside this section describe the V1 server
+unless they say otherwise. OPS V2 is a release candidate: validate it before
+production use.
+</Callout>
+
+## What changes from V1
+
+| Area | V1 server | Native V2 (`ops-v2-serve`) |
+|---|---|---|
+| Permissions | Groups, grants and claims stored in PostgreSQL, edited through the admin API and UI | Approved configuration files, selected by digest at startup. No runtime policy API, no SQL fallback, no user directory |
+| Who a caller is | Users and roles kept in the database | Groups derived per request from verified claims and the selected rules |
+| Sign-in | Privado proof (`/auth/request`), Azure AD, OAuth for the Explorer | Identity broker: Privado proofs and Azure profiles; Explorer signs in through OPS and gets a read-only token |
+| Indexer | Explorer and OPS may read the index database | Reached only over the Indexer's V2 gRPC API, on a network only OPS joins. OPS has no Indexer database credential |
+| Admin console | Edits RBAC, contracts, compliance and disclosure grants | Read-only for configuration. Shows compliance settings, travel records, disclosure cases, organization access logs and diagnostics |
+| Disclosure | Request, customer approval, grant | Cases authorized by a standing rule in the configuration. The customer is not asked to approve |
+| Storage setup | The server migrates its database at startup | Each store is created by its own offline command with owner credentials. The server runs no DDL |
+| Configuration of the server | `CONFIG_FILE` (TOML) and environment variables | One `server.json`, started with its exact SHA-256 digest; secrets through named environment variables |
+
+## Where to start
+
+1. [Deploy native V2](/docs/v2/deployment): images, `server.json`, the stores and their commands, health checks and the Indexer network.
+2. [Configuration as files](/docs/v2/configuration): prepare, check and approve the permission bundle the server loads.
+3. [Sign-in](/docs/v2/sign-in): identity providers, access tokens and Explorer sign-in.
+4. [Disclosure cases and access logs](/docs/v2/disclosure).
+5. [Moving from V1](/docs/v2/upgrading).
+
+## Try it locally
+
+The repository contains a complete local walkthrough with a real Reth chain,
+Indexer, Explorer and Privado test identities. From the repository root:
+
+```sh
+make demo-v2               # first run: builds images and prepares the stack
+make demo-v2-info          # prints the URLs and the prepared identities
+make demo-v2-check-prepared  # runs the headless walkthrough against it
+```
+
+The walkthrough is described step by step in
+[the local walkthrough guide](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/docs/implementation/v2-local-demo.md).
+It uses test identities and a test issuer; it is not a production setup.

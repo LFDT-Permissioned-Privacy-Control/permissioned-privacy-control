@@ -9,6 +9,10 @@ export const metadata = {
 
 # User Onboarding (Production)
 
+<Callout variant="info" title="V1 server">
+This page describes the V1 server (`Dockerfile.backend`). Native OPS V2 works differently: see [OPS V2](/docs/v2/configuration).
+</Callout>
+
 This is the ordered runbook for taking a **freshly deployed** Open Privacy Suite from "the stack is up" to "users can authenticate and transact with the right permissions." It assumes you have already completed [Operator Deployment](/docs/operator-deployment) and the `proxy-backend` healthcheck is green.
 
 Everything here drives the **admin REST API** with `curl`. The same operations are available in the admin dashboard UI, but the very first admin **must** be created over the API — you cannot log into the dashboard until a user exists and is in an admin group. For the concepts behind the commands (the 3-tier admin model, claims, the method allowlist), read [RBAC](/docs/rbac) first.

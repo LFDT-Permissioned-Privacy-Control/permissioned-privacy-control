@@ -1,0 +1,68 @@
+import { Callout } from "@/components/mdx/callout";
+
+export const metadata = {
+  title: "Sign-in (V2)",
+  description:
+    "Native V2 sign-in: the identity broker, Privado proofs and Azure profiles, access tokens, Explorer sign-in and wallet links.",
+};
+
+# Sign-in
+
+Native V2 signs people and services in through its identity broker. The broker
+verifies evidence from an approved provider and issues a short-lived OPS access
+token. OPS checks that token locally on every request; it never asks the
+provider and keeps no session or user directory.
+
+## Providers
+
+The approved sign-in bundle (`brokerSelection` in `server.json`) lists the
+providers and profiles:
+
+| Provider | Profile | What the user does |
+|---|---|---|
+| Privado | Human, per approved Privado profile and network | Presents a fresh proof from their identity wallet, then confirms the holder identity shown by OPS. Renewal asks for a fresh proof. |
+| Azure | Human (with an approved HTTPS callback) or service | Signs in at Azure; the browser returns to `<origin>/auth/azure/callback` and completes the login there. |
+
+Host the console and the API at one HTTPS origin. Browser requests must carry a
+matching `Origin`, and forwarded headers are not trusted.
+
+## Access tokens and keys
+
+Access tokens are signed with an ML-DSA-65 key. Generate one with:
+
+```sh
+go run ./cmd/ops-v2-access-key -kid access-2026 -private-file /secure/path/access.seed > access-public.json
+```
+
+- Store the private seed in your secret manager and expose it to the broker through the environment variable the configuration names.
+- Publish the public JWK in the approved identity catalog. The Explorer's approved SSO source uses the same public key.
+- Renewal HMAC keys and refresh-encryption keys each have one active key and at most one retained key. Removing a key can force affected sessions to sign in again.
+
+## Explorer sign-in
+
+The Explorer signs users in through OPS. After the user confirms, OPS gives the
+Explorer a token for the Explorer audience (`<core audience>#explorer-read`).
+It carries the same identity and expiry as the user's own token, and the user's
+own token never leaves OPS.
+
+<Callout variant="info" title="What an Explorer token can do">
+It is accepted only by the Explorer pages (`/api/v2/explorer/...`), the user's
+own identity and wallet list, reading disclosure cases shared with the user,
+and read-only JSON-RPC methods such as `eth_call`, `eth_getBalance` and
+`eth_getTransactionReceipt` on `/rpc/{org_id}`. Everything else — wallet
+linking, creating or revoking cases, administration, compliance, access logs,
+configuration and diagnostics — answers `403 explorer_token_not_permitted`.
+Users do those in the OPS console.
+</Callout>
+
+## Wallet links
+
+Users link wallets in the OPS console account page by signing a server-issued
+EIP-191 message. A link records that the user proved control of the address
+when linking. It grants no membership and no permission: permissions come only
+from the configuration. Links can be revoked; revocations are permanent.
+
+Details: [identity broker](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/docs/implementation/v2-identity-broker.md),
+[Privado sessions](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/docs/implementation/v2-privado-session.md),
+[Explorer SSO](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/docs/implementation/v2-enterprise-sso-runtime.md)
+and [wallet links](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/docs/implementation/v2-wallet.md).

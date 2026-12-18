@@ -1,0 +1,64 @@
+import { Callout } from "@/components/mdx/callout";
+
+export const metadata = {
+  title: "Configuration as files",
+  description:
+    "Native V2 takes organizations, groups, contracts and rules from approved files: how to prepare, check and select them.",
+};
+
+# Configuration as files
+
+In native V2, organizations, groups, contracts, execution rules, identity
+mappings and disclosure rules live in versioned JSON files. The server loads one
+approved, prepared bundle, pinned by digest, and nothing at runtime can change
+it. There is no admin API or UI that edits permissions, and no table of users or
+memberships: a caller's groups come from verified claims matched against the
+rules in the bundle.
+
+## The workflow
+
+1. **Author** a source directory with `configuration.json` and the JSON files it references. Start from the deny-all example in [`examples/ops-v2-policy/`](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/tree/feat/ops-v2-serve/examples/ops-v2-policy).
+2. **Prepare** an immutable bundle from it. Preparation writes a new directory and never modifies an existing one.
+3. **Check, inspect and simulate** the prepared bundle against its expected digest.
+4. **Review and approve** the change in Git, using your normal change process.
+5. **Deploy**: point the server at the approved bundle and its digest, and restart.
+
+```sh
+go run ./cmd/ops-v2 policy profiles
+go run ./cmd/ops-v2 policy prepare --source DIR --output NEW_DIR --profile ID
+go run ./cmd/ops-v2 policy check    --bundle DIR --expected-digest sha256:HEX --environment ENV --chain-id ID --profile ID
+go run ./cmd/ops-v2 policy inspect  --bundle DIR --expected-digest sha256:HEX --environment ENV --chain-id ID --profile ID
+go run ./cmd/ops-v2 policy simulate --bundle DIR --expected-digest sha256:HEX --environment ENV --chain-id ID --profile ID --scenario FILE.json
+```
+
+Results and errors are JSON. Use the same source release as the server you
+deploy, so the compiler matches.
+
+<Callout variant="info" title="What a passing check means">
+A passing check means the files are valid for the selected profile. It is not
+an approval, and it does not prove that identity providers, nodes, wallets or
+stores are working. Approval happens in your change process; readiness is
+`/health/ready` on the running server.
+</Callout>
+
+## Rules that keep this safe
+
+- **Unknown facts grant nothing.** A claim that matches no rule gives no group.
+- **Files are closed.** Unknown fields, symlinks and extra files are rejected. Only lowercase `.json` files that the configuration references are accepted.
+- **Secrets stay out.** Files name the environment variable holding a credential, never the value.
+- **One bundle per server.** The server reads it once at startup. A new configuration takes effect only through a new deployment.
+
+## Viewing a configuration in the admin console
+
+The admin console can show configuration folders that the deployment provides
+(`configurationViewer` in `server.json`). In **RBAC → Configurations**, choose a
+folder: organizations, groups, contracts, permissions and execution rules follow
+it across the dashboard, and the source files are readable under **Source
+files**.
+
+Opening a folder changes only what the console displays. It does not approve or
+deploy anything, change the running policy or grant privileges. The console has
+no editor, import, diff, approval or publish button.
+
+Details: [policy authoring](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/docs/implementation/policy-authoring.md)
+and the [configuration viewer](https://github.com/LFDT-Permissioned-Privacy-Control/permissioned-privacy-control/blob/feat/ops-v2-serve/docs/implementation/v2-configuration-viewer.md).

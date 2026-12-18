@@ -8,6 +8,10 @@ export const metadata = {
 
 # Block Explorer Integration
 
+<Callout variant="info" title="V1 server">
+This page describes the V1 server (`Dockerfile.backend`). Native OPS V2 works differently: see [OPS V2](/docs/v2/sign-in#explorer-sign-in).
+</Callout>
+
 The Open Privacy Suite provides a centralized, privacy-governed data gateway for the Block Explorer. This architecture ensures that all blockchain data indexed and displayed by the explorer is subject to the same RBAC and privacy policies as direct JSON-RPC traffic.
 
 ## Architecture Overview
@@ -43,7 +47,7 @@ In this mode, the explorer reads chain data from the **chain-indexer** (set `IND
 ### 2. Proxy-Mediated Mode (Centralized)
 In this mode, the explorer backend acts as a client to the Open Privacy Suite. It fetches all processed blockchain data via the **Explorer Data API**.
 
-<Callout type="important">
+<Callout variant="warning">
   **Proxy Mode benefits**: All data is filtered according to the user's RBAC
   permissions. Sensitive addresses can be redacted or pseudonymized before they
   even reach the explorer frontend.
@@ -181,7 +185,7 @@ PRIVACY_PROXY_PUBLIC_URL=http://localhost:8080 \
 docker compose up -d
 ```
 
-<Callout type="note">
+<Callout variant="info">
   The `PRIVACY_PROXY_URL` and `PRIVACY_PROXY_PUBLIC_URL` serve different purposes.
   `PRIVACY_PROXY_URL` is the Docker-internal hostname used for backend-to-backend API calls.
   `PRIVACY_PROXY_PUBLIC_URL` is the address the **browser** uses for the OAuth redirect —
@@ -264,7 +268,7 @@ When an event log's emitting contract has a registered and verified ABI, the red
 
 Stripping the `value` field on mixed-party transactions **does not guarantee financial privacy**. The transferred amount may still be inferable from the public address's balance deltas across adjacent blocks. See [Privacy Requirements](/docs/security/privacy-requirements) for the full analysis.
 
-<Callout type="warning">
+<Callout variant="warning">
   **This is a partial mitigation, not a privacy guarantee.** The `value` field is
   not shown directly, which removes the most obvious leakage path. However, any
   observer with access to the public address's balance history can reconstruct

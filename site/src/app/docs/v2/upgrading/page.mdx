@@ -1,0 +1,43 @@
+import { Callout } from "@/components/mdx/callout";
+
+export const metadata = {
+  title: "Moving from V1",
+  description:
+    "What carries over from a V1 deployment to native V2, what has to be recreated, and the V1 server in this release line.",
+};
+
+# Moving from V1
+
+Native V2 is a new deployment, not an in-place upgrade of the V1 server. Its
+configuration, stores and sign-in are new, so plan the move as a migration with
+a cut-over.
+
+## What carries over and what does not
+
+| Item | In native V2 |
+|---|---|
+| Chain and nodes | Reused. Configure the node endpoints and credentials in `server.json`. |
+| Indexer | Reused, with an image that serves the V2 gRPC API, on a network only OPS joins. See [Indexer network](/docs/v2/deployment#indexer-network). |
+| Explorer | Use the privacy-tagged native Explorer image; it signs in through OPS. |
+| Organizations, groups, grants, contracts | Recreate them as [configuration files](/docs/v2/configuration). This release has no tool that converts a V1 database. |
+| Users and memberships | Not stored. Groups come from verified claims matched against the configuration. |
+| Wallet links | Kept in the new wallet store. Users link their wallets again. |
+| Disclosure grants | Replaced by [cases under standing rules](/docs/v2/disclosure). |
+| Access logs | V1 records stay where they are. V2 records new activity in its own store. |
+
+## A suggested order
+
+1. Write the V2 configuration from your V1 setup, prepare it and review it in Git.
+2. Create the V2 stores with their commands ([Deploy native V2](/docs/v2/deployment#create-the-operational-stores)).
+3. Deploy the Indexer network and check its boundary.
+4. Start `ops-v2-serve` and the Explorer next to V1, and check `/health/ready`.
+5. Let users sign in and link wallets; compare what each role sees in both systems.
+6. Move traffic, then retire the V1 server.
+
+<Callout variant="info" title="Staying on the V1 server">
+The V1 server in this release line (`Dockerfile.backend`) still upgrades in
+place. On startup it applies main-schema migrations 073 (from V1) and 074–085
+(V2), all expand-only. A V1 database at 073 or earlier upgrades normally. A
+database migrated by an earlier V2 build, whose V2 migrations were numbered
+073–084, is renumbered automatically. A V1 database past 073 is refused.
+</Callout>
