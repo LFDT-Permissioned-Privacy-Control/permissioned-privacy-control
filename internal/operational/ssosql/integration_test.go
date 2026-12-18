@@ -51,7 +51,7 @@ func setup(t *testing.T) *fixture {
 	t.Cleanup(func() {
 		ctx, c := context.WithTimeout(context.Background(), 10*time.Second)
 		defer c()
-		if out, e := exec.CommandContext(ctx, "docker", "rm", "--force", id).CombinedOutput(); e != nil {
+		if out, e := exec.CommandContext(ctx, "docker", "rm", "--force", "--volumes", id).CombinedOutput(); e != nil {
 			t.Error("owned cleanup", e, string(out))
 		}
 	})

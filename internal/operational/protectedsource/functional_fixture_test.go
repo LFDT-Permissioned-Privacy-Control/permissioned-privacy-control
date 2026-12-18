@@ -57,7 +57,7 @@ func ownedFunctionalDB(t *testing.T) *functionalDB {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = exec.CommandContext(ctx, "docker", "rm", "--force", id).Run()
+		_ = exec.CommandContext(ctx, "docker", "rm", "--force", "--volumes", id).Run()
 	})
 	raw, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
 	if err != nil {

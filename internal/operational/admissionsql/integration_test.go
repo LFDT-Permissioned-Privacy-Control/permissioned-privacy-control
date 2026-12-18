@@ -57,7 +57,7 @@ func setup(t *testing.T) *database {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if raw, err := exec.CommandContext(ctx, "docker", "rm", "--force", id).CombinedOutput(); err != nil {
+		if raw, err := exec.CommandContext(ctx, "docker", "rm", "--force", "--volumes", id).CombinedOutput(); err != nil {
 			t.Logf("owned cleanup: %v %s", err, raw)
 		}
 	})

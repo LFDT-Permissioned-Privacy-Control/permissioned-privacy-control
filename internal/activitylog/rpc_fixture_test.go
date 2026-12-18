@@ -482,7 +482,7 @@ func rawPostgres(t *testing.T) rawDatabase {
 	t.Cleanup(func() {
 		c, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		if out, err := exec.CommandContext(c, "docker", "rm", "--force", id).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(c, "docker", "rm", "--force", "--volumes", id).CombinedOutput(); err != nil {
 			t.Logf("owned PostgreSQL cleanup %v %s", err, out)
 		}
 	})
@@ -899,7 +899,7 @@ func setupActivityDatabase(t *testing.T, network networkidentity.Binding) *datab
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if raw, err := exec.CommandContext(ctx, "docker", "rm", "--force", id).CombinedOutput(); err != nil {
+		if raw, err := exec.CommandContext(ctx, "docker", "rm", "--force", "--volumes", id).CombinedOutput(); err != nil {
 			t.Errorf("owned fixture cleanup: %v %s", err, raw)
 		}
 	})

@@ -32,7 +32,7 @@ func actualReader(t *testing.T) (*x.Reader, *pgx.Conn, networkidentity.Binding) 
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_ = exec.CommandContext(cleanup, "docker", "rm", "--force", name).Run()
+		_ = exec.CommandContext(cleanup, "docker", "rm", "--force", "--volumes", name).Run()
 	})
 	out, e = exec.CommandContext(ctx, "docker", "port", name, "5432/tcp").Output()
 	if e != nil {

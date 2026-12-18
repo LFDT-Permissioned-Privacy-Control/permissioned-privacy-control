@@ -97,7 +97,7 @@ func rawPostgres(t *testing.T) rawDatabase {
 	t.Cleanup(func() {
 		c, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		if out, err := exec.CommandContext(c, "docker", "rm", "--force", id).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(c, "docker", "rm", "--force", "--volumes", id).CombinedOutput(); err != nil {
 			t.Logf("owned PostgreSQL cleanup %v %s", err, out)
 		}
 	})
