@@ -2,7 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
-import { NativeHealth, parseHealth } from './NativeHealth'
+import { NativeHealth } from './NativeHealth'
+import { parseHealth } from './healthModels'
 import type { OperationScope } from './controller'
 
 const org='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222',member='33333333-3333-4333-8333-333333333333'
@@ -11,7 +12,7 @@ function response(organizationId=org,version='v2.0.0') {
   return {organizationId,build:{version,commit:'abcdef012345',builtAt:'2026-11-20T12:00:00Z'},process:'running',observedAt:at,readiness:{state:'unavailable',sampledAt:at},node:{state:'connected',sampledAt:at,latencyMs:12}}
 }
 function scope() {
-  const request=vi.fn(async(_path:string,_options?:RequestInit):Promise<unknown>=>response())
+  const request=vi.fn<[path:string,options?:RequestInit],Promise<unknown>>(async()=>response())
   return {identity:{actor:'ops:p1:'+'A'.repeat(43),expires:Date.now()/1000+300},signal:new AbortController().signal,request,check:vi.fn(),self:{organizations:[{id:org,name:'Bank A',isOrgAdmin:true,isOrgReadonlyAdmin:false},{id:other,name:'Bank B',isOrgAdmin:false,isOrgReadonlyAdmin:true},{id:member,name:'Member bank',isOrgAdmin:false,isOrgReadonlyAdmin:false}]}} as unknown as OperationScope & {request:typeof request}
 }
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()})
@@ -40,7 +41,7 @@ it('does not infer a connected node from healthy operational readiness',async()=
 it('aborts and fences a delayed prior-organization health sample',async()=>{
   const s=scope();let finish!:(value:unknown)=>void,oldSignal:AbortSignal|undefined
   const pending=new Promise<unknown>(resolve=>{finish=resolve})
-  s.request.mockImplementation(async(path,options)=>{if(path.includes(org)){oldSignal=options?.signal??undefined;return pending};return response(other,'v2.0.1')})
+  s.request.mockImplementation(async(path,options)=>{if(path.includes(org)){oldSignal=options?.signal??undefined;return pending}return response(other,'v2.0.1')})
   render(<MemoryRouter initialEntries={['/?org='+org]}><NativeHealth scope={s}/></MemoryRouter>)
   await waitFor(()=>expect(oldSignal).toBeDefined())
   fireEvent.change(screen.getByLabelText('Health organization'),{target:{value:other}})

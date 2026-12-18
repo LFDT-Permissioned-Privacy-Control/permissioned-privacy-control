@@ -57,7 +57,7 @@ it.each(['resolve', 'reject'] as const)('retires a late modern %s when the displ
   clipboard(vi.fn(() => pending), fallback)
   const { rerender } = render(<CopyValue value="old-record" />)
   fireEvent.click(screen.getByRole('button')); rerender(<CopyValue value="current-record" />)
-  await act(async () => { if (outcome === 'resolve') finish(); else fail(); try { await pending } catch {} })
+  await act(async () => { if (outcome === 'resolve') finish(); else fail(); try { await pending } catch { /* both outcomes are asserted through the rendered state below */ } })
   expect(screen.getByRole('button')).toHaveAttribute('title', 'Copy')
   expect(screen.queryByRole('status')).not.toBeInTheDocument(); expect(fallback).not.toHaveBeenCalled()
 })

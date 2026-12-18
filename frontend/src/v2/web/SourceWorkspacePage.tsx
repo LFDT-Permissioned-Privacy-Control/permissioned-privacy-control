@@ -9,7 +9,8 @@ import { documentText, sourceDisplayIssue } from './sourceProject'
 import { SourceOrganizations } from './SourceOrganizations'
 import { SourceCatalogs } from './SourceCatalogs'
 import { SourceExecution } from './SourceExecution'
-import { SourceViewScope, useSourceViewState } from './sourceViewState'
+import { SourceViewScope } from './SourceViewProvider'
+import { useSourceViewState } from './sourceViewState'
 import { getSourcePage, sourcePages, sourcePagePath, sourceSections, type SourcePageId } from './navigation'
 import type { ConfigurationViewer, ConfigurationView } from './configurationViewer'
 
@@ -33,7 +34,9 @@ export function SourceWorkspacePage({ viewer, view }: { viewer: ConfigurationVie
   }
   const choices = page.section === 'rbac' && page.id !== 'configuration' && core ? relevant.filter(r => r.id !== 'broker') : page.id !== 'configuration' && page.id !== 'platform-configuration' && core ? relevant.filter(r => r.id !== 'broker' || relevantBytes(r) !== relevantBytes(core)) : relevant
   const root = choices.find(r => r.id === rootID) ?? core ?? choices[0] ?? roots.find(r => r.id === 'core') ?? roots[0]
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- setRoot is recreated every render by useSourceViewState; re-check only when the inputs it repairs change
   useEffect(() => { if (project && rootID && !project.roots.some(r => r.id === rootID)) setRoot('') }, [project, rootID])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- setSourcePath is recreated every render by useSourceViewState; re-check only when the inputs it repairs change
   useEffect(() => { if (page.id === 'configuration' && root && !root.files.some(file => file.path === sourcePath)) setSourcePath('configuration.json') }, [page.id, root, sourcePath])
   const orgID = new URLSearchParams(location.search).get('org') ?? '', selectedOrg = root?.draft.organizations.find(o => o.id === orgID)
   const tabs = page.section === 'rbac' || page.section === 'identity' ? sourcePages.filter(p => p.section === page.section) : []

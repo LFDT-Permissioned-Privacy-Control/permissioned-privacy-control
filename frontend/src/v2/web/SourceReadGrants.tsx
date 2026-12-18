@@ -5,9 +5,11 @@ import { ABIEventBrowser, ContractEmpty, PermissionPill } from '../../components
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog'
-import { SourceViewScope, useSourceViewState } from './sourceViewState'
+import { SourceViewScope } from './SourceViewProvider'
+import { useSourceViewState } from './sourceViewState'
 import { object, type JSONObject } from './sourceProject'
-import { ExecutionRuleSummary, ruleFunctionLabel } from './ExecutionRuleDetails'
+import { ExecutionRuleSummary } from './ExecutionRuleDetails'
+import { ruleFunctionLabel } from './executionRuleDisplay'
 import { SourcePolicyLink } from './SourceContracts'
 import type { DraftGroup } from './workspace'
 interface EventDefinition { name: string; signature: string; topic: string; inputs: readonly AbiParameter[] }
@@ -52,7 +54,7 @@ function GroupFunctions({ rules, contracts, eventsOnly }: { rules: JSONObject[];
 function ReadGrants({ contract, groups, bindings, contracts, organization }: Props) {
   const [inspection, setInspection] = useState<string | null>(null), [search, setSearch] = useSourceViewState('search', '')
   if (!Array.isArray(contract.readGrants)) throw Error('Read grants must be an array. Inspect the source file.')
-  const grants = contract.readGrants.map(object)
+  const readGrants = contract.readGrants, grants = readGrants.map(object)
   const ids = new Set<string>()
   for (const grant of grants) {
     const mode = object(grant.eventRules).mode
@@ -65,7 +67,7 @@ function ReadGrants({ contract, groups, bindings, contracts, organization }: Pro
   }
   const parsed = useMemo(() => eventsFromABI(contract.abi), [contract.abi])
   const current = grants.find(grant => grant.id === inspection)
-  useEffect(() => { if (inspection && !grants.some(grant => grant.id === inspection)) setInspection(null) }, [contract.readGrants, inspection])
+  useEffect(() => { if (inspection && !readGrants.map(object).some(grant => grant.id === inspection)) setInspection(null) }, [readGrants, inspection])
   const groupName = (id: unknown) => groups.find(group => group.id === id)?.name ?? `Unknown group (${String(id)})`
   const address = String(contract.address).toLowerCase()
   const functionRules = (groupID: string) => (bindings ?? []).filter(binding => binding.group === groupID).flatMap(binding => (binding.allow as unknown[]).map(object)).filter(rule => rule.targetClass === 'org' || (!rule.targetClass && typeof rule.storageAddress === 'string' && rule.storageAddress.toLowerCase() === address))

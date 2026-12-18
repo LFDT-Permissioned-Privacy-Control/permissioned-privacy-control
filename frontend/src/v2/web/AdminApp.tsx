@@ -1,6 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useSyncExternalStore } from 'react'
-import ReactDOM from 'react-dom/client'
-import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { AdminLayout } from '../../components/AdminLayout'
 import { AccountMenu } from '../../components/auth/AccountMenu'
 import { Controller, State } from './controller'
@@ -16,7 +15,7 @@ import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import { Users, KeyRound, Scale, FileKey, ScrollText, Activity, Settings } from 'lucide-react'
 import { getSourcePage, sourcePagePath } from './navigation'
 import { ConfigurationViewer } from './configurationViewer'
-import { SourceViewProvider } from './sourceViewState'
+import { SourceViewProvider } from './SourceViewProvider'
 import { RenewalNotice } from './RenewalNotice'
 import './style.css'
 
@@ -30,14 +29,15 @@ function SelectedAccount({ controller, state, viewer, demoSlot }: { controller: 
   const sourcePage = getSourcePage(location.pathname)
   const activeSection = account ? null : sourcePage?.section === 'configuration' ? 'rbac' : sourcePage?.section ?? (section === 'disclosures' ? 'disclosure' : section)
   const withScope = (path: string) => path + location.search
+  const onSourcePage = !!sourcePage
   useEffect(() => {
-    viewer.setActive(admin && !!sourcePage)
+    viewer.setActive(admin && onSourcePage)
     const poll = () => { if (document.visibilityState !== 'hidden') void viewer.refresh() }
     poll()
     const timer = setInterval(poll, 2000)
     window.addEventListener('focus', poll); document.addEventListener('visibilitychange', poll)
     return () => { clearInterval(timer); window.removeEventListener('focus', poll); document.removeEventListener('visibilitychange', poll); viewer.setActive(false) }
-  }, [viewer, admin, !!sourcePage])
+  }, [viewer, admin, onSourcePage])
   const navigation = { activeId: activeSection, items: [
     { id: 'rbac', label: 'RBAC', path: withScope('/admin/rbac/organizations'), icon: <Users className="h-4 w-4" /> },
     { id: 'identity', label: 'Identity', path: withScope('/admin/identity/profiles'), icon: <KeyRound className="h-4 w-4" /> },
@@ -80,7 +80,4 @@ export function NativeAdminApp({ controller }: { controller: Controller }) {
     ? <SelectedAccount key={`${controller.scopeRevision}:${state.self.actorId}`} controller={controller} state={state} viewer={viewer} demoSlot={demoSlot} />
     : <AuthenticationPage controller={controller} demoSlot={demoSlot} demoBusy={demoBusy} />
   return LocalDemoHost ? <Suspense fallback={content()}><LocalDemoHost controller={controller}>{content}</LocalDemoHost></Suspense> : content()
-}
-export function mount(controller: Controller) {
-  ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><BrowserRouter><NativeAdminApp controller={controller} /></BrowserRouter></React.StrictMode>)
 }

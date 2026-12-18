@@ -24,3 +24,8 @@ export function baseUnitsToDecimal(value: string, decimals: number): string {
   const padded = value.padStart(decimals + 1, '0'), fraction = padded.slice(-decimals).replace(/0+$/, '')
   return padded.slice(0, -decimals) + (fraction ? '.' + fraction : '')
 }
+export function amountInBaseUnits(amount: string, mode: string, decimals: number | undefined): string {
+  if (mode === 'base') return exactUint256(amount)
+  if (decimals === undefined) throw Error('Approved decimals are unavailable. Select exact base units.')
+  return decimalToBaseUnits(amount, decimals)
+}

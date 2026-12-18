@@ -13,6 +13,9 @@ const selected = (level: NativeCase['scope']['level'] = 'full'): NativeCase => (
 const event = (level: NativeCase['scope']['level'] = 'full') => ({ eventId: 'de1.data.' + 'A'.repeat(21) + 'Q', blockNumber: '9007199254740993', transactionIndex: 2, logIndex: 7, blockTime: now - 1, emitter: level === 'full' ? '0x' + '1'.repeat(40) : level === 'redacted' ? '[PRIVATE]' : 'Address-' + 'A'.repeat(26), payload: level === 'full' ? 'disclosed' : 'withheld', ...(level === 'full' ? { transactionHash: '0x' + 'a'.repeat(64), blockHash: '0x' + 'b'.repeat(64), topics: ['0x' + 'c'.repeat(64)], data: '0xdeadbeef' } : {}) })
 const envelope = (level: NativeCase['scope']['level'] = 'full', empty = false) => ({ v: 1, readId: '33333333-3333-4333-8333-333333333333', caseId: selected().caseId, resource: 'events', view: 'list', level, dataTime: selected().scope.dataTime, effectiveUntil: now + 900, coverage: { status: 'RETAINED_AT_READ', populations: ['CURRENT_PROVED_ASSOCIATIONS', 'RETAINED_SAME_ORG_EVENTS_FROM_DISCLOSED_TRANSACTIONS'], sourceBasisDigest: digest, preparedAt: now }, result: { v: 1, population: 'EVENTS_FROM_DISCLOSED_TRANSACTIONS', items: empty ? [] : [event(level)], nextCursor: empty ? 'continue-opaque' : null } })
 const decode = (value: unknown, level: NativeCase['scope']['level'] = 'full') => protectedData(value, selected(level), 'events', { view: 'list', limit: 25, sessionExpiresAt: now + 300 })
+// Fault injection deletes, replaces and adds wire fields beyond the fixture types.
+type Fields = Record<string, unknown>
+type EnvelopeFault = Fields & { result: Fields & { items: Fields[] }; coverage: Fields & { populations: unknown[] } }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 it('decodes unchanged Go serializer fixtures for Full, both lower levels, and empty advancing Events', () => {
@@ -35,7 +38,7 @@ it('rejects lower payload and invented wallet-emitter authority even when fields
   }
 })
 it('requires exact Full hashes/topics/data, bounded coordinates, closed coverage and unique event IDs', () => {
-  const changes: ((value: any) => void)[] = [
+  const changes: ((value: EnvelopeFault) => void)[] = [
     value => { delete value.result.items[0].data }, value => { delete value.result.items[0].topics },
     value => { value.result.items[0].blockHash = '0x' + '0'.repeat(64) },
     value => { value.result.items[0].data = '0xabc' }, value => { value.result.items[0].topics = Array(5).fill('0x' + 'a'.repeat(64)) },
@@ -50,7 +53,7 @@ it('requires exact Full hashes/topics/data, bounded coordinates, closed coverage
   const emptyPayload = envelope(); Object.assign(emptyPayload.result.items[0], { topics: [], data: '0x' }); expect(() => decode(emptyPayload)).not.toThrow()
 })
 function fixture(level: NativeCase['scope']['level'] = 'full') {
-  const bodies: any[] = [], request = vi.fn(async (path: string, init?: RequestInit) => {
+  const bodies: unknown[] = [], request = vi.fn(async (path: string, init?: RequestInit) => {
     if (path.endsWith('/read')) { const body = JSON.parse(String(init?.body)); bodies.push(body); return envelope(level, !body.cursor) }
     return path.endsWith(selected().caseId) ? selected(level) : { items: [selected(level)], nextCursor: '', scanComplete: true }
   })

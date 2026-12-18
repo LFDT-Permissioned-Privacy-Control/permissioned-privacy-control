@@ -45,7 +45,7 @@ const currentCase: NativeCase = {
   originalBundleDigest: 'sha256:' + 'b'.repeat(64),
 }
 function scope(role: 'admin' | 'readonly' | 'member' = 'admin') {
-  const request = vi.fn(async (path: string, _options?: RequestInit): Promise<unknown> => {
+  const request = vi.fn<[path: string, options?: RequestInit], Promise<unknown>>(async path => {
     if (path.endsWith('/config'))
       return {
         sourceDigest: 'sha256:' + 'a'.repeat(64),

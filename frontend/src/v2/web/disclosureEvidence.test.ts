@@ -14,6 +14,10 @@ const response = () => ({ v: 1, readId: '22222222-2222-4222-8222-222222222222', 
 const decode = (v: unknown) => protectedData(v, selected, 'compliance_report', { view: 'list', limit: 25 })
 const report = () => ({ ...response(), view: 'report', coverage: { ...response().coverage, populations: ['CURRENT_APPROVED_SANCTIONS', 'CURRENT_PROVED_ASSOCIATIONS', 'RETAINED_ADMISSION_DECISIONS_AS_OF_SNAPSHOT', 'RETAINED_AND_POSITIVELY_ATTRIBUTED_WALLET_HISTORY', 'SEALED_REQUEST_COMPLETIONS_AS_OF_CHAIN_HEAD'] }, result: { v: 2, activity: { total: '20001', successful: '20000', failed: '1', methodBreakdown: [{ method: 'eth_call', total: '20001', successful: '20000', failed: '1' }] }, sanctions: { status: 'not-applicable', scopedAddressCount: 0, sourceDigest: digest, checkedAt: now, matches: [] as unknown[] }, kyc: 'not_evaluated', finance: { matchingRetainedCount: '20001', observedAt, coverage: 'RETAINED_AT_READ', detailResource: 'compliance_report', detailView: 'list' } } })
 const decodeReport = (v: unknown, c = selected) => protectedData(v, c, 'compliance_report', { view: 'report' })
+// Fault injection deletes, replaces and adds wire fields beyond the fixture types.
+type Fields = Record<string, unknown>
+type ListFault = Fields & { result: Fields & { items: unknown[] }; coverage: Fields }
+type ReportFault = Fields & { result: Fields & { activity: Fields & { methodBreakdown: Fields[] }; sanctions: Fields; finance: Fields }; coverage: Fields }
 
 it('accepts exact SQL counts above 16384 up to int64 without widening the page limit', () => {
   for (const count of ['20001', '9223372036854775807']) {
@@ -84,7 +88,7 @@ it('accepts the existing Go UTF-8 method order including names outside the BMP',
 })
 
 it('rejects private and unknown nested report fields, malformed counts, and substituted clearance', () => {
-  const changes: ((value: any) => void)[] = [
+  const changes: ((value: ReportFault) => void)[] = [
     v => { v.result.evidence = [item] },
     v => { delete v.result.v },
     v => { v.result.kyc = 'clear' },
@@ -106,14 +110,16 @@ it.each(['redacted', 'pseudonymous', 'full'] as const)('decodes sanctions privac
   const value = { ...report(), level }, c = { ...selected, scope: { ...selected.scope, level } }
   value.result.sanctions = { ...value.result.sanctions, status: 'hit', scopedAddressCount: 1, matches: [{ address, sourceId: '33333333-3333-4333-8333-333333333333', ...(level === 'full' ? { reason: 'Recorded reason' } : {}) }] }
   expect(() => decodeReport(value, c)).not.toThrow()
-  ;(value.result.sanctions.matches[0] as any).actorId = actor
+  const match = value.result.sanctions.matches[0] as Record<string, unknown>
+  match.actorId = actor
   expect(() => decodeReport(value, c)).toThrow()
-  delete (value.result.sanctions.matches[0] as any).actorId
+  delete match.actorId
   if (level !== 'full') {
-    ;(value.result.sanctions.matches[0] as any).reason = 'Private reason'
+    match.reason = 'Private reason'
     expect(() => decodeReport(value, c)).toThrow()
-    delete (value.result.sanctions.matches[0] as any).reason
-    ;(value.result.sanctions.matches[0] as any).address.address = '0x' + '1'.repeat(40)
+    delete match.reason
+    const shown = match.address as Record<string, unknown>
+    shown.address = '0x' + '1'.repeat(40)
     expect(() => decodeReport(value, c)).toThrow()
   }
 })
@@ -127,7 +133,7 @@ it('keeps the case cutoff separate from the original shorter session deadline', 
 })
 
 it('rejects private fields, wrong sources, bad keys and false pagination shapes', () => {
-  const changes: ((value: any) => void)[] = [
+  const changes: ((value: ListFault) => void)[] = [
     v => { v.result.items[0] = { ...item, reason: 'private' } },
     v => { v.result.items = [item, item] },
     v => { v.result.items = [{ ...item, id: '0' }] },

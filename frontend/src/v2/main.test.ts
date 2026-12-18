@@ -5,7 +5,7 @@ vi.mock('./web/controller', () => ({ Controller: class {
   callback() { calls.push('scrub'); history.replaceState(null, '', '/auth/azure/callback'); return Promise.resolve({ error: Error('test') }) }
   start() { calls.push('start'); return Promise.resolve() }
 } }))
-vi.mock('./web/AdminApp', () => {
+vi.mock('./web/mount', () => {
   calls.push('ui-import')
   expect(location.search).toBe('')
   return { mount: () => calls.push('mount') }

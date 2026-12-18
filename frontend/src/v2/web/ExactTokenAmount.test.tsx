@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
-import { ExactAmount, useExactAmountState } from './ExactTokenAmount'
+import { ExactAmount } from './ExactTokenAmount'
+import { useExactAmountState } from './useExactAmountState'
 function Harness({ unitsKey, decimals }: { unitsKey: string; decimals?: number }) {
   const state = useExactAmountState(unitsKey, decimals)
   return <ExactAmount amount={state.amount} mode={state.mode} decimals={decimals} unit="TOKEN" onAmount={state.setAmount} onMode={state.setMode} notice={state.notice} />

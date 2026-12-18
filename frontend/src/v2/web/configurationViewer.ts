@@ -19,6 +19,7 @@ function sources(value: unknown): ConfigurationSource[] {
   return rows.map(raw => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('The configuration list is invalid.')
     const row = raw as Record<string, unknown>
+    // eslint-disable-next-line no-control-regex -- deliberate: source labels reject C0 controls and DEL
     if (Object.keys(row).sort().join() !== 'id,label' || typeof row.id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(row.id) || ids.has(row.id) || typeof row.label !== 'string' || !row.label || row.label.length > 256 || /[\u0000-\u001f\u007f]/.test(row.label)) throw Error('The configuration list is invalid.')
     ids.add(row.id); return { id: row.id, label: row.label }
   })

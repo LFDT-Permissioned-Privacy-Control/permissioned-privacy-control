@@ -3,7 +3,8 @@ import { Check, FileCode2, Plus, Radio, Search, Shield, X } from 'lucide-react'
 import { Button } from '../ui/button'
 import { CopyValue } from '../ui/CopyValue'
 import { Input } from '../ui/input'
-import { PermissionCheck, permissionClaimClasses } from './PermissionSelectionView'
+import { PermissionCheck } from './PermissionSelectionView'
+import { permissionClaimClasses } from './permissionSelectionClasses'
 
 // Presentation extracted from ContractList/ContractGrantForm/ContractGrantsManager.
 // These views deliberately know nothing about SQL grants, sessions or authority.

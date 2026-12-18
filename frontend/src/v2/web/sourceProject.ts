@@ -69,7 +69,7 @@ export async function loadSourceProject(files: readonly SourceFile[], check: () 
     const prefix = selectedDraft === 'configuration.json' ? '' : selectedDraft.slice(0, -'configuration.json'.length)
     const id = prefix ? prefix.slice(0, -1) : 'source'
     const loaded = new Map<string, SourceDocument>()
-    async function read(path: string): Promise<SourceDocument> {
+    const read = async (path: string): Promise<SourceDocument> => {
       check()
       if (!name(path)) fail('Use flat lowercase JSON filenames in each configuration root.')
       if (loaded.has(path)) return loaded.get(path)!

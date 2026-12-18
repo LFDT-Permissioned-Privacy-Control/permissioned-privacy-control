@@ -10,7 +10,9 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import type { OperationScope } from './controller'
 import { ComplianceEventDetails, TravelRecordDetails } from './ComplianceDetails'
 import { useApprovedTokens } from './approvedTokens'
-import { ExactAmount, TokenChoice, amountInBaseUnits, useExactAmountState } from './ExactTokenAmount'
+import { ExactAmount, TokenChoice } from './ExactTokenAmount'
+import { amountInBaseUnits } from './exactAmounts'
+import { useExactAmountState } from './useExactAmountState'
 import {
   actorID,
   address,
@@ -28,8 +30,8 @@ import {
   Panel,
   SelectField,
   TaskError,
-  useNativeTask,
 } from './operationsUI'
+import { useNativeTask } from './useNativeTask'
 
 const tabs = [
   ['config', 'Settings'],
@@ -165,6 +167,7 @@ function ComplianceResults({
   }
   useEffect(() => {
     if (tab !== 'preview') void task.run(() => load())
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one initial read per mount; the parent keys this view by org, tab and filters, and load/task are recreated every render
   }, [])
   if (tab === 'preview') return <CompliancePreview scope={scope} base={base} />
   const actions = (
@@ -377,7 +380,12 @@ function TravelRecords({
   const catalog = useApprovedTokens(scope, org), selectedToken = catalog.tokens.find(t => t.address === token), live = useRef(true), detailOperation = useRef(0), detailAbort = useRef<AbortController>()
   const decimals = kind === 'eth' ? 18 : selectedToken?.decimals, amountState = useExactAmountState(`${org}:${kind}:${kind === 'eth' ? 'native' : token}:${decimals ?? 'unknown'}`, decimals)
   const { amount, mode: amountMode, setAmount, setMode: setAmountMode } = amountState
-  useEffect(() => { live.current = true; return () => { live.current = false; detailOperation.current++; detailAbort.current?.abort() } }, [])
+  useEffect(() => {
+    // detailOperation is an operation counter, not a DOM ref: cleanup must advance its latest value.
+    const operations = detailOperation
+    live.current = true
+    return () => { live.current = false; operations.current++; detailAbort.current?.abort() }
+  }, [])
   async function create(e: React.FormEvent) {
     e.preventDefault()
     if (uncertain) return
@@ -396,18 +404,14 @@ function TravelRecords({
         amountWei,
       }
       setUncertain(true)
-      try {
-        await scope.request(base + 'travel-rule-records', {
-          method: 'POST',
-          body: JSON.stringify(body),
-        })
-        scope.check()
-        setForm(false)
-        setUncertain(false)
-        await refresh()
-      } catch (error) {
-        throw error
-      }
+      await scope.request(base + 'travel-rule-records', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+      scope.check()
+      setForm(false)
+      setUncertain(false)
+      await refresh()
     })
   }
   return (

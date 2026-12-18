@@ -19,7 +19,7 @@ function fixture(options: Controls = {}) {
   const set = (next: Partial<State>) => { state = { ...state, ...next }; listeners.forEach(f => f()) }
   const native = {
     snapshot: () => state, subscribe: (f: () => void) => { listeners.add(f); return () => listeners.delete(f) }, get scopeRevision() { return revision },
-    login: vi.fn(async (profile: string, _provider: string, _holder?: string) => {
+    login: vi.fn(async (profile: string) => {
       const mine = ++revision, hold = options.holdLogin; options.holdLogin = undefined
       set({ phase: 'booting', busy: true, self: null, pending: null, candidate: null }); if (hold) await hold
       if (mine !== revision) return

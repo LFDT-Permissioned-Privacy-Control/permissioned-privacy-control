@@ -110,13 +110,16 @@ function AccessLogSearch({ scope, org }: { scope: OperationScope; org: string })
     try { void load(queryOf(value)) } catch (failure) { setError(failure instanceof Error ? failure.message : 'Check the filter fields.') }
   }
   useEffect(() => {
-    owner.current.live = true
+    // owner.current is one mutable record for the component's lifetime; it is never reassigned.
+    const ownership = owner.current
+    ownership.live = true
     const abort = () => { clear(); setError('The original session is no longer current. Sign in again before reading access logs.') }
     scope.signal.addEventListener('abort', abort, { once: true })
     const expiry = setTimeout(abort, Math.max(0, scope.identity.expires * 1000 - Date.now()))
     if (scope.signal.aborted) abort()
     else search()
-    return () => { owner.current.live = false; owner.current.serial++; history.current = []; clearTimeout(expiry); scope.signal.removeEventListener('abort', abort) }
+    return () => { ownership.live = false; ownership.serial++; history.current = []; clearTimeout(expiry); scope.signal.removeEventListener('abort', abort) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only for a new scope (renewed token); search() is recreated every render, listing it would re-query on each render
   }, [scope])
   function apply(event: FormEvent) { event.preventDefault(); search() }
   return <div className="space-y-4">

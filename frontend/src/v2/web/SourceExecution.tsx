@@ -6,9 +6,11 @@ import { Button } from '../../components/ui/button'
 import { Badge } from '../../components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog'
 import { SourceRecords } from './SourceRecords'
-import { ExecutionRuleDetails, ExecutionRuleSummary, ruleFunctionLabel, assertRuleDisplay } from './ExecutionRuleDetails'
+import { ExecutionRuleDetails, ExecutionRuleSummary } from './ExecutionRuleDetails'
+import { ruleFunctionLabel, assertRuleDisplay } from './executionRuleDisplay'
 import { documentFor, documentValue, groupsOf, object, rootOf, type JSONObject, type SourceProject } from './sourceProject'
-import { SourceViewScope, useSourceObservation } from './sourceViewState'
+import { SourceViewScope } from './SourceViewProvider'
+import { useSourceObservation } from './sourceViewState'
 interface Props { project: SourceProject; root: string; organization: string; onOpenSource(path: string): void }
 export function SourceExecution(props: Props) {
   if (!props.organization) return <p className="py-12 text-center text-sm text-neutral-500">Select an organization from the configuration</p>

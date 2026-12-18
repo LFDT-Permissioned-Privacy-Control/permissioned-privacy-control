@@ -56,6 +56,7 @@ export async function ownSelf(access: MultiAccess, signal: AbortSignal): Promise
     const o = object(entry, ['id', 'slug', 'name', 'isOrgAdmin', 'isOrgReadonlyAdmin', ...(projected ? groupFields : [])])
     if (!session(o.id) || o.id <= previous || !text(o.slug, 100) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(o.slug) ||
       typeof o.name !== 'string' || new TextEncoder().encode(o.name).length < 1 || new TextEncoder().encode(o.name).length > 256 ||
+      // eslint-disable-next-line no-control-regex -- deliberate: organization names reject NUL, CR, LF and TAB
       /[\u0000\r\n\t]/.test(o.name) || typeof o.isOrgAdmin !== 'boolean' || typeof o.isOrgReadonlyAdmin !== 'boolean') throw new AuthError('invalid_response')
     if (projected) {
       if (!Array.isArray(o.groups) || o.groups.length > 256 || !Number.isSafeInteger(o.groupCount) || (o.groupCount as number) < o.groups.length || (o.groupCount as number) > 0xffffffff || o.groupsTruncated !== ((o.groupCount as number) > o.groups.length)) throw new AuthError('invalid_response')

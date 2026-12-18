@@ -1,7 +1,8 @@
 import { useLiveOrganizationScope } from './useLiveOrganizationScope'
 import { useOperationContext } from './useOperationContext'
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
-import { CaseFilters, emptyCaseFilters } from './CaseFilters'
+import { CaseFilters } from './CaseFilters'
+import { emptyCaseFilters } from './caseFilterQuery'
 import { CopyValue } from '../../components/auth/AccountPresentation'
 import { Checkbox } from '../../components/ui/checkbox'
 import { Link } from 'react-router-dom'
@@ -37,10 +38,10 @@ import {
   Panel,
   SelectField,
   TaskError,
-  saveJSON,
-  useNativeTask,
   type Column,
 } from './operationsUI'
+import { saveJSON } from './saveJSON'
+import { useNativeTask } from './useNativeTask'
 
 const base = '/api/v1/disclosure/cases'
 const resourceOptions = [
@@ -115,6 +116,7 @@ function DisclosureView({ scope, logsOnly, role, org, setRole, setOrg, filters, 
     setSelected(undefined)
     setCursor('')
     if (role === 'recipient' || org) void task.run(() => list())
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one initial list per role/org (the parent also keys this view by them); list/task are recreated every render
   }, [role, org])
   return (
     <section className="space-y-6">
@@ -547,7 +549,12 @@ function CaseDetail({
     [historyTrimmed, setHistoryTrimmed] = useState(false)
   const displayStatus = caseDisplayStatus(selected, statusNow)
   const queryRevision = useRef(0), alive = useRef(true)
-  useEffect(() => { alive.current = true; return () => { alive.current = false; queryRevision.current++ } }, [])
+  useEffect(() => {
+    // queryRevision is a revision counter, not a DOM ref: cleanup must advance its latest value.
+    const revisions = queryRevision
+    alive.current = true
+    return () => { alive.current = false; revisions.current++ }
+  }, [])
   const clearRead = () => {
     queryRevision.current++
     setData(undefined); setCursor(''); setHistory([]); setHistoryIndex(0); setHistoryTrimmed(false)
@@ -611,6 +618,7 @@ function CaseDetail({
       Math.max(1, Math.min(...history.map(p => p.effectiveUntil), data?.effectiveUntil ?? Infinity, scope.identity.expires) * 1000 - Date.now()),
     )
     return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-arm only when a deadline input changes; clearRead is recreated every render but only advances a ref and calls state setters
   }, [data, history, scope.identity.expires])
   const allowed =
     selected.status === 'open' &&

@@ -4,9 +4,11 @@ import { Button } from '../../components/ui/button'
 import type { OperationScope } from './controller'
 import { record, type ObjectValue } from './operationsModels'
 import { useApprovedTokens } from './approvedTokens'
-import { ExactAmount, TokenChoice, useExactAmountState } from './ExactTokenAmount'
+import { ExactAmount, TokenChoice } from './ExactTokenAmount'
+import { useExactAmountState } from './useExactAmountState'
 import { diagnosticRequest, diagnosticResult, diagnosticTemplates, type DiagnosticTemplate } from './diagnosticTemplates'
-import { Field, Panel, SelectField, TaskError, useNativeTask } from './operationsUI'
+import { Field, Panel, SelectField, TaskError } from './operationsUI'
+import { useNativeTask } from './useNativeTask'
 import { NativeHealth } from './NativeHealth'
 
 export function NativeDiagnostics({ scope }: { scope: OperationScope }) {

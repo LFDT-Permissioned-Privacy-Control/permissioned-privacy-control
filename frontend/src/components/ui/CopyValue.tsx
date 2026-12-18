@@ -9,8 +9,11 @@ export function CopyValue({ value, label = 'Copy' }: { value: string; label?: st
   const timer = useRef<ReturnType<typeof setTimeout>>(), live = useRef(false), serial = useRef(0), currentValue = useRef(value)
   currentValue.current = value
   useEffect(() => {
-    live.current = true; serial.current++; setFeedback(undefined)
-    return () => { live.current = false; serial.current++; clearTimeout(timer.current) }
+    // serial is an operation counter, not a DOM ref: cleanup must advance its
+    // latest value so any in-flight copy for the old value is discarded.
+    const operations = serial
+    live.current = true; operations.current++; setFeedback(undefined)
+    return () => { live.current = false; operations.current++; clearTimeout(timer.current) }
   }, [value])
   async function copy() {
     const selected = value, operation = ++serial.current

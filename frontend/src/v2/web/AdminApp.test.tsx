@@ -23,7 +23,7 @@ async function harness(path='/admin/rbac/organizations',override?:State) {
  const subscribers=new Set<()=>void>(),notify=()=>subscribers.forEach(f=>f())
  localStorage.clear();sessionStorage.clear();writeMultiMarker(state.self?activeMulti({actorId:state.self.actorId,sourceProfile:state.self.sourceProfile,browserSessionId:family,provider:'privado'}):deniedMulti())
  const list={sources:[{id:'current',label:'Current'}]}
- const request=vi.fn(async(endpoint:string,_options?:RequestInit):Promise<unknown>=>endpoint.endsWith('/sources')?list:{notModified:false,etag:tag,value})
+ const request=vi.fn<[endpoint:string,options?:RequestInit],Promise<unknown>>(async endpoint=>endpoint.endsWith('/sources')?list:{notModified:false,etag:tag,value})
  const mock={snapshot:()=>state,subscribe:(fn:()=>void)=>{subscribers.add(fn);return()=>{subscribers.delete(fn)}},get scopeRevision(){return revision},
   ownsScope:vi.fn((scope:number,actor:string)=>{const marker=readMultiMarker();return scope===revision&&state.phase==='selected'&&!state.flow&&!state.pending&&state.self?.actorId===actor&&state.self.expiresAt*1000>Date.now()&&marker?.phase==='active'&&marker.browserSessionId===family&&marker.actorId===actor&&marker.sourceProfile===state.self.sourceProfile}),
   logout:vi.fn(async()=>{revision++;state={...state,phase:'anonymous',self:null};writeMultiMarker(deniedMulti());notify()}),refresh:vi.fn(),confirm:vi.fn(),downloadOwnWalletToken:vi.fn(),copyOwnRPCCredential:vi.fn(async()=>true),

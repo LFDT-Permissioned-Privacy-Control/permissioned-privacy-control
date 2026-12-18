@@ -5,8 +5,8 @@ import { abiChoices } from './executionABI'
 import { Button } from '../../components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog'
 import type { JSONObject } from './sourceProject'
+import { abiSummary } from './abiSummary'
 
-export function abiSummary(abi: unknown) { const rows = Array.isArray(abi) ? abi : []; return { entries: rows.length, functions: rows.filter(e => e && typeof e === 'object' && (e as JSONObject).type === 'function').length, events: rows.filter(e => e && typeof e === 'object' && (e as JSONObject).type === 'event').length } }
 export function SourceContractABI({ contract }: { contract: JSONObject }) {
   const [open, setOpen] = useState(false), summary = abiSummary(contract.abi)
   return <><Button type="button" variant="outline" size="sm" className={summary.entries ? "text-success" : "text-neutral-500"} onClick={() => setOpen(true)}>{summary.entries > 0 && <Check className="mr-1 h-3.5 w-3.5" />}ABI · {summary.functions} functions · {summary.events} events</Button><Dialog open={open} onOpenChange={setOpen}><DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>{String(contract.name)} — public ABI</DialogTitle></DialogHeader><StructuredABI value={contract.abi} /><details><summary className="cursor-pointer text-sm font-medium">Advanced public ABI JSON</summary><pre className="mt-2 text-xs overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(contract.abi, null, 2)}</pre></details><div className="flex justify-end"><Button variant="outline" onClick={() => setOpen(false)}>Close ABI</Button></div></DialogContent></Dialog></>

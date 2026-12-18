@@ -1,14 +1,7 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useState } from 'react'
 import type { ConfigurationViewer, ConfigurationView } from './configurationViewer'
-interface Context { viewer: ConfigurationViewer; view: ConfigurationView; prefix: string }
-const SourceView = createContext<Context | null>(null)
-export function SourceViewProvider({ viewer, view, children }: { viewer: ConfigurationViewer; view: ConfigurationView; children: ReactNode }) {
-  return <SourceView.Provider value={{ viewer, view, prefix: '' }}>{children}</SourceView.Provider>
-}
-export function SourceViewScope({ id, children }: { id: string; children: ReactNode }) {
-  const parent = useContext(SourceView)
-  return parent ? <SourceView.Provider value={{ ...parent, prefix: parent.prefix + '/' + encodeURIComponent(id) }}>{children}</SourceView.Provider> : <>{children}</>
-}
+export interface SourceViewContext { viewer: ConfigurationViewer; view: ConfigurationView; prefix: string }
+export const SourceView = createContext<SourceViewContext | null>(null)
 export function useSourceViewState<T>(name: string, initial: T | (() => T)): [T, (value: T) => void] {
   const context = useContext(SourceView)
   const [local, setLocal] = useState(initial)

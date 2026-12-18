@@ -42,6 +42,7 @@ export function object(value: unknown, keys: string[]): Record<string, unknown> 
 }
 export function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= max &&
+    // eslint-disable-next-line no-control-regex -- deliberate: protocol text rejects C0 controls, DEL and lone surrogates
     new TextEncoder().encode(value).length <= max && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)
 }
 export function canonicalState(value: unknown): value is string {

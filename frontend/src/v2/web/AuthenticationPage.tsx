@@ -10,7 +10,7 @@ import { hasAdminRole } from './adminAccess'
 import { walletLinks } from './protocol'
 
 type Provider = 'azure' | 'privado'
-export function authenticationFeedback(error: string): { tone: 'warning' | 'error'; title: string; message: string } {
+function authenticationFeedback(error: string): { tone: 'warning' | 'error'; title: string; message: string } {
   if (error === 'flow_expired') return { tone: 'warning', title: 'Application sign-in expired', message: 'Return to the application and start sign-in again.' }
   if (error === 'proof_expired') return { tone: 'warning', title: 'Wallet verification expired', message: 'Start a new sign-in to generate another verification request.' }
   if (error === 'login_required') return { tone: 'warning', title: 'Sign in to continue', message: 'Your previous sign-in could not be restored. If you came from an application, return there and start sign-in again.' }

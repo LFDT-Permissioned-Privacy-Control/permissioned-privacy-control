@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
-import { baseUnitsToDecimal, checkedDecimals, decimalToBaseUnits, exactUint256, MAX_UINT256 } from './exactAmounts'
-import { amountInBaseUnits } from './ExactTokenAmount'
+import { amountInBaseUnits, baseUnitsToDecimal, checkedDecimals, decimalToBaseUnits, exactUint256, MAX_UINT256 } from './exactAmounts'
 import { approvedTokens } from './approvedTokens'
 it('converts decimals 0, 6, 18 and 77 without rounding, including values above JS safe integer', () => {
   expect(decimalToBaseUnits('0.1', 6)).toBe('100000')

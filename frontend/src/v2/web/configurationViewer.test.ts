@@ -9,7 +9,7 @@ const initial=():State=>({phase:'selected',busy:false,flow:null,pending:null,can
 async function harness() {
  let state=initial(), revision=0, owns=true
  const envelope=await fixtureEnvelope(), list={sources:[{id:'current',label:'Current'}]}
- const request=vi.fn(async(endpoint:string,_options?:RequestInit):Promise<unknown>=>endpoint.endsWith('/sources')?list:endpoint.endsWith('/method-catalog')?catalog:{notModified:false,etag:tag,value:envelope})
+ const request=vi.fn<[endpoint:string,options?:RequestInit],Promise<unknown>>(async endpoint=>endpoint.endsWith('/sources')?list:endpoint.endsWith('/method-catalog')?catalog:{notModified:false,etag:tag,value:envelope})
  const controller={snapshot:()=>state,get scopeRevision(){return revision},ownsScope:()=>owns&&state.phase==='selected'&&!!state.self&&state.self.expiresAt*1000>Date.now(),captureOperations:vi.fn(async(signal:AbortSignal)=>{
   const original=state.self,rev=revision
   const check=()=>{if(signal.aborted||rev!==revision||state.self!==original||!owns||!state.self||state.self.expiresAt*1000<=Date.now())throw Error('retired ownership')}

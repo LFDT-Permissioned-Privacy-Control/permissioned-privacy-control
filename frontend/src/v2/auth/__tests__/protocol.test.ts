@@ -6,7 +6,7 @@ describe('bounded V2 auth response protocol', () => {
     for (const raw of ['{"mode":1,"mo\\u0064e":2}', '[0]true', '['.repeat(10) + '0' + ']'.repeat(10), '{"x":"unterminated}', '{"x":NaN}']) {
       expect(() => closedJSON(raw, 1024)).toThrow('invalid_response')
     }
-    expect(closedJSON('{"x":["escaped\\\"value",null,1e2,true]}', 1024)).toEqual({ x: ['escaped"value', null, 100, true] })
+    expect(closedJSON('{"x":["escaped\\"value",null,1e2,true]}', 1024)).toEqual({ x: ['escaped"value', null, 100, true] })
   })
   it('refuses nonhuman and extended credential responses rather than importing V1 identity conventions', () => {
     const value = { accessToken: 'a.b.c', tokenType: 'Bearer', actorId: 'ops:p1:' + 'A'.repeat(43),

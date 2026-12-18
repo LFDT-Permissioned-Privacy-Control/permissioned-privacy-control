@@ -1,6 +1,6 @@
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, type Hex } from 'viem'
 import { address } from './operationsModels'
-import { amountInBaseUnits } from './ExactTokenAmount'
+import { amountInBaseUnits } from './exactAmounts'
 export const diagnosticTemplates = ['name', 'symbol', 'decimals', 'totalSupply', 'balanceOf', 'allowance', 'estimate transfer', 'estimate approve', 'estimate transferFrom'] as const
 export type DiagnosticTemplate = typeof diagnosticTemplates[number]
 export interface DiagnosticInputs { template: DiagnosticTemplate; token: string; owner: string; spender: string; recipient: string; amount: string; mode: string; decimals?: number }

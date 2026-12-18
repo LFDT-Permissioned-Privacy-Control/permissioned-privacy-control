@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../componen
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../../components/ui/table'
 import Pagination from '../../components/ui/Pagination'
 import { CopyValue } from '../../components/ui/CopyValue'
-import { SourceViewScope, useSourceObservation, useSourceViewState } from './sourceViewState'
+import { SourceViewScope } from './SourceViewProvider'
+import { useSourceObservation, useSourceViewState } from './sourceViewState'
 import { browserNumbersSafe, object, type JSONObject } from './sourceProject'
 
 export interface SourceField { key: string; label: string; kind?: 'text' | 'number' | 'boolean' | 'list' | 'json'; optional?: boolean; help?: string; options?: string[]; onlyFor?: string[] }

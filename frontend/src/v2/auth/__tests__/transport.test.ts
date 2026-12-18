@@ -7,7 +7,7 @@ function answer(value: Response | Error | DOMException) {
   const fetch = vi.fn(async () => { if (value instanceof Error || value instanceof DOMException) throw value; return value as Response })
   vi.stubGlobal('fetch', fetch); return fetch
 }
-async function failure(_value: Response | Error | DOMException): Promise<unknown> {
+async function failure(): Promise<unknown> {
   try { await requestAuth('renew', { mode: 'bootstrap' }) } catch (error) { return error }
   throw Error('request unexpectedly succeeded')
 }
@@ -26,7 +26,7 @@ describe('auth transport failure classes', () => {
     ['an explicit denial', () => json(401, { error: 'reauthentication_required' })],
   ])('treats %s as a denial, not a transient failure', async (_name, response) => {
     answer(response())
-    const error = await failure(response())
+    const error = await failure()
     expect(error).toBeInstanceOf(AuthError); expect(error).not.toBeInstanceOf(TransientAuthError)
   })
   it.each([
@@ -38,6 +38,6 @@ describe('auth transport failure classes', () => {
     ['a timeout', () => new DOMException('timed out', 'TimeoutError')],
   ])('treats %s as transient', async (_name, value) => {
     answer(value())
-    expect(await failure(value())).toBeInstanceOf(TransientAuthError)
+    expect(await failure()).toBeInstanceOf(TransientAuthError)
   })
 })

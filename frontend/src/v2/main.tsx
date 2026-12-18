@@ -6,7 +6,7 @@ import { Controller } from './web/controller'
 const controller = new Controller(undefined, clear => flushSync(clear))
 const callback = location.pathname === '/auth/azure/callback' ? controller.callback() : undefined
 
-void import('./web/AdminApp').then(({ mount }) => {
+void import('./web/mount').then(({ mount }) => {
   mount(controller)
   void controller.start(callback)
 }).catch(() => {

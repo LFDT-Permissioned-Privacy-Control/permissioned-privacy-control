@@ -18,7 +18,7 @@ it('closes an inspector when its formerly unique stable ID becomes ambiguous or 
  const spy=vi.spyOn(console,'error').mockImplementation(()=>{});pane.rerender(<SourceRecords title="Profiles" records={[row,{...row,name:'Duplicate'}]} fields={fields} />);expect(screen.queryByRole('dialog')).not.toBeInTheDocument();pane.rerender(<SourceRecords title="Profiles" records={[row]} fields={fields} />);expect(screen.queryByRole('dialog')).not.toBeInTheDocument();spy.mockRestore()
 })
 it('closes an idless catalog inspector on a new observation instead of rebinding an array position',async()=>{
- const {SourceViewProvider}=await import('./sourceViewState'),viewer={setViewState:vi.fn()} as unknown as import('./configurationViewer').ConfigurationViewer
+ const {SourceViewProvider}=await import('./SourceViewProvider'),viewer={setViewState:vi.fn()} as unknown as import('./configurationViewer').ConfigurationViewer
  const view={sources:[],selected:'current',project:null,busy:false,error:null,observation:1,viewState:{}}
  const row={url:'https://context.example',path:'context.json'},fields=[{key:'url',label:'Context URL'}]
  const pane=render(<SourceViewProvider viewer={viewer} view={view}><SourceRecords title="Pins" records={[row]} fields={fields}/></SourceViewProvider>);await userEvent.click(screen.getByRole('button',{name:row.url}));expect(screen.getByRole('dialog')).toBeInTheDocument()

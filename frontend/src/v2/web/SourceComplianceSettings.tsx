@@ -1,5 +1,6 @@
 import { object, type JSONObject } from './sourceProject'
-import { SourceViewScope, useSourceViewState } from './sourceViewState'
+import { SourceViewScope } from './SourceViewProvider'
+import { useSourceViewState } from './sourceViewState'
 interface Props { records: JSONObject[]; organizations: { id: string; name: string }[]; selectedOrganization: string }
 function ComplianceSettings({ records, organizations, selectedOrganization }: Props) {
   if (!Array.isArray(records) || records.some(row => !row || typeof row !== 'object' || Array.isArray(row) || typeof row.organizationId !== 'string')) throw Error('Unsupported compliance policy rows. Inspect the source file.')

@@ -10,7 +10,6 @@ import { documentValue, loadSourceProject, type JSONObject, type SourceProject }
 const uuid = (n: number) => n.toString(16).padStart(8, '0') + '-1111-4111-8111-111111111111'
 const orgID = uuid(1)
 const groupID = (index: number) => uuid(1000 + index)
-const groupPath = 'groups-0.json'
 const profile = { id: 'staff', kind: 'azure-human/v1', tenantId: uuid(8000), issuer: 'https://login.example.test', apiAudience: uuid(8001), clientId: uuid(8002), delegatedScope: 'access', factSource: 'appRoles', futureProfile: { retained: true } }
 const mapping = { id: 'staff-readers', profileId: 'staff', principalKind: 'human', organizationId: orgID, fact: { kind: 'azure.role', value: 'Readers.Exact', futureFact: 0 }, groupIds: [groupID(0)], futureMapping: { keep: [false, 'value'] } }
 const secondMapping = { ...mapping, id: 'staff-auditors', fact: { kind: 'azure.role', value: 'Auditors.Exact' }, groupIds: [groupID(1)], futureMapping: { keep: ['second'] } }

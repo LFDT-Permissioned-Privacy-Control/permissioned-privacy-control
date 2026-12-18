@@ -58,6 +58,7 @@ export function walletChallenge(value: unknown, actor: string, selected: string,
   const origin = lines[1].slice(9), issued = utc(lines[6].slice(10)), expires = utc(v.expiresAt);
   // This is a backend-owned binding string, not a browser destination. Do not
   // normalize it with WHATWG URL or infer equality with the SSO browser origin.
+  // eslint-disable-next-line no-control-regex -- deliberate: the bound origin rejects C0 controls, space and DEL
   if (!/^https:\/\/[^/?#@\\]+$/.test(origin) || new TextEncoder().encode(origin).length > 2048 || /[\u0000-\u0020\u007f]/.test(origin) || expires <= now || issued > now + 30 || expires <= issued || expires - issued > 300) throw Error('Invalid wallet challenge');
   return v as unknown as Challenge;
 }

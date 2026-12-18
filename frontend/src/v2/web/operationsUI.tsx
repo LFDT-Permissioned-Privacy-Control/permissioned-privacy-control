@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card'
 import { Input } from '../../components/ui/input'
@@ -11,7 +11,6 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table'
-import type { OperationScope } from './controller'
 import { optionalText, type ObjectValue } from './operationsModels'
 
 export function Panel({
@@ -161,40 +160,6 @@ export function DataTable({
     </div>
   )
 }
-export function useNativeTask(scope: OperationScope) {
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState<string | null>(null),
-    live = useRef(true),
-    running = useRef(false)
-  useEffect(() => {
-    live.current = true
-    return () => {
-      live.current = false
-    }
-  }, [])
-  async function run(action: () => Promise<void>) {
-    if (running.current) return
-    running.current = true
-    setBusy(true)
-    setError(null)
-    try {
-      scope.check()
-      await action()
-      scope.check()
-    } catch (e) {
-      try {
-        scope.check()
-        if (live.current) setError(e instanceof Error ? e.message : 'The operation failed.')
-      } catch {
-        /* selected owner clears this view */
-      }
-    } finally {
-      running.current = false
-      if (live.current) setBusy(false)
-    }
-  }
-  return { busy, error, run, clearError: () => setError(null) }
-}
 export function TaskError({ message }: { message: string | null }) {
   return message ? (
     <p
@@ -221,19 +186,4 @@ export function More({
       </Button>
     </div>
   ) : null
-}
-export function saveJSON(name: string, value: unknown, check: () => void) {
-  check()
-  const url = URL.createObjectURL(
-    new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }),
-  )
-  try {
-    const link = document.createElement('a')
-    link.href = url
-    link.download = name
-    check()
-    link.click()
-  } finally {
-    URL.revokeObjectURL(url)
-  }
 }

@@ -18,7 +18,7 @@ function page(items = [row()], next: string | null = null): AccessLogPage {
   return { items, next, source: { sourceId: org, generation: '44444444-4444-4444-8444-444444444444', networkDigest: digest, configurationDigest: digest, headReference: digest, sourceAsOf: '2026-11-20T11:30:00Z', retainedFrom: '2026-01-01T00:00:00Z', population: 'SEALED_REQUEST_COMPLETIONS_AS_OF_CHAIN_HEAD', coverage: 'committed-sealed-prefix' } }
 }
 function scope(role: 'admin' | 'readonly' | 'member' = 'admin', extraOrg = false, owner: { actor?: string; digest?: string } = {}) {
-  const abort = new AbortController(), request = vi.fn(async (_path: string): Promise<unknown> => page())
+  const abort = new AbortController(), request = vi.fn<[path: string], Promise<unknown>>(async () => page())
   let valid = true
   const value = { identity: { actor: owner.actor ?? actor, expires: now / 1000 + 300 }, signal: abort.signal, check: vi.fn(() => { if (!valid) throw Error('stale scope') }), dispose: vi.fn(), request,
     self: { actorId: owner.actor ?? actor, principalKind: 'human', sourceProfile: 'bank', sourceProfileDigest: owner.digest ?? digest, expiresAt: now / 1000 + 300, organizations: [{ id: org, slug: 'bank-a', name: 'Bank A', isOrgAdmin: role === 'admin', isOrgReadonlyAdmin: role === 'readonly' }, ...(extraOrg ? [{ id: otherOrg, slug: 'bank-b', name: 'Bank B', isOrgAdmin: true, isOrgReadonlyAdmin: false }] : [])] } } as unknown as OperationScope

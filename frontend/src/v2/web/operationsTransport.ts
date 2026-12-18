@@ -44,6 +44,7 @@ export function operationEndpoint(endpoint: string, method: string): boolean {
     !endpoint.startsWith('/') ||
     endpoint.startsWith('//') ||
     endpoint.length > 17000 ||
+    // eslint-disable-next-line no-control-regex -- deliberate: endpoints reject backslash, fragment, C0 controls, space and DEL
     /[\\#\u0000-\u0020\u007f]/.test(endpoint)
   )
     return false

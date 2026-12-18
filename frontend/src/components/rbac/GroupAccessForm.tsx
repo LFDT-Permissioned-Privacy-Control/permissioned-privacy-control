@@ -12,7 +12,8 @@ import {
   CLAIM_LABELS,
   CLAIM_DESCRIPTIONS,
 } from '@/types/rbac';
-import { PermissionCheck, PermissionCount, permissionClaimClasses, permissionMethodClasses, permissionPresetClasses } from './PermissionSelectionView';
+import { PermissionCheck, PermissionCount } from './PermissionSelectionView';
+import { permissionClaimClasses, permissionMethodClasses, permissionPresetClasses } from './permissionSelectionClasses';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AlertCircle, Save, X, Loader2, Wallet, Server, Code, ShieldCheck } from 'lucide-react';
