@@ -200,8 +200,10 @@ it('opens admission decisions from the aggregate summary with the same case, act
   expect(f.request.mock.calls.filter(([path]) => path.endsWith('/read')).map(([path]) => path)).toEqual(Array(2).fill('/api/v1/disclosure/cases/' + selected.caseId + '/read'))
   expect(screen.getByLabelText('Compliance view')).toHaveValue('list')
   expect(screen.getByLabelText('Target actor')).toHaveValue(actor)
-  expect((screen.getByLabelText('From (UTC, inclusive)') as HTMLInputElement).value.replace(/\.000$/, '')).toBe(start)
-  expect((screen.getByLabelText('Through (UTC, inclusive)') as HTMLInputElement).value.replace(/\.000$/, '')).toBe(end)
+  // datetime-local normalizes its value (whole minutes drop ':00'), so compare instants.
+  const utc = (value: string) => Date.parse(value + 'Z')
+  expect(utc((screen.getByLabelText('From (UTC, inclusive)') as HTMLInputElement).value)).toBe(utc(start))
+  expect(utc((screen.getByLabelText('Through (UTC, inclusive)') as HTMLInputElement).value)).toBe(utc(end))
 })
 
 it('downloads exactly the visible page and downloads a summary without inline evidence', async () => {
