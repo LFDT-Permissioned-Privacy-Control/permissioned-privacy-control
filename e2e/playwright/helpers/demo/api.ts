@@ -152,6 +152,16 @@ export async function explorerGet(
   return { status: response.status(), body, text };
 }
 
+// Rows of one page of a transaction's logs, token transfers or internal calls.
+// The Explorer answers these in its paged envelope ({data, hasMore, nextCursor});
+// every demo list fits one page, so hasMore must be false.
+export function txScopedRows<T>(response: { body: unknown; text: string }): T[] {
+  const page = response.body as { data?: unknown; hasMore?: unknown } | null;
+  expect(Array.isArray(page?.data), response.text).toBe(true);
+  expect(page?.hasMore, response.text).toBe(false);
+  return page!.data as T[];
+}
+
 export function assertNoCanary(payload: unknown, canaries: string[], context: string): void {
   const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload);
   const lower = serialized.toLowerCase();
