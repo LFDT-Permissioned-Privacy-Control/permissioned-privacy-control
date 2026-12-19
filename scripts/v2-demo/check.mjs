@@ -2,6 +2,7 @@
 // Actual public UI/provider + production API walkthrough. No test-control
 // routes, manufactured tokens, SQL-seeded identities or fake application node.
 import assert from 'node:assert/strict';
+import { finishedResponse } from './finished-response.mjs';
 import { readFile, writeFile, rename, rm, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
@@ -79,7 +80,7 @@ async function login(persona, options = {}) {
   assert.equal(await holder.textContent(), metadata.personas.find(x => x.id === persona).holderDid);
   assert.equal(await page.locator('[data-field=actorId]').count(), 0);
   if (options.capture) await uiScreenshot(page, 'ops-holder-confirmation');
-  const delivered = page.waitForResponse(r => r.url() === runtime.opsOrigin + '/api/v2/auth/privado/complete' && r.request().method() === 'POST');
+  const delivered = finishedResponse(page, r => r.url() === runtime.opsOrigin + '/api/v2/auth/privado/complete' && r.request().method() === 'POST');
   stage = persona + '-confirm-native-identity';
   await page.getByRole('button', { name: 'Use this identity', exact: true }).click();
   const access = await json(await delivered);
@@ -164,7 +165,7 @@ async function checkDisclosure(admin, deployer, reader, hash) {
   await admin.page.goto(caseUrl);
   await admin.page.getByRole('heading', { name: reference, exact: true }).waitFor();
   stage = 'disclosure-read-transactions';
-  const readResponse = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + new URL(caseUrl).pathname.split('/').at(-1) + '/read'));
+  const readResponse = finishedResponse(admin.page, r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + new URL(caseUrl).pathname.split('/').at(-1) + '/read'));
   await admin.page.getByRole('button', { name: 'Transactions', exact: true }).click();
   let read = await readResponse;
   const seen = new Set(), cursors = new Set();
@@ -181,7 +182,7 @@ async function checkDisclosure(admin, deployer, reader, hash) {
     const cursor = protectedData.result.nextCursor;
     assert.ok(cursor && !cursors.has(cursor) && page < 32, 'Disclosure continuation ended or repeated before the sample transaction');
     cursors.add(cursor);
-    const nextRead = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + new URL(caseUrl).pathname.split('/').at(-1) + '/read'));
+    const nextRead = finishedResponse(admin.page, r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + new URL(caseUrl).pathname.split('/').at(-1) + '/read'));
     await admin.page.getByRole('button', { name: 'Next page', exact: true }).click();
     read = await nextRead;
   }
@@ -189,7 +190,7 @@ async function checkDisclosure(admin, deployer, reader, hash) {
   assert.equal(await admin.page.getByRole('alert').count(), 0);
   stage = 'disclosure-read-events';
   const caseId = new URL(caseUrl).pathname.split('/').at(-1);
-  const eventsResponse = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
+  const eventsResponse = finishedResponse(admin.page, r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
   await admin.page.getByRole('button', { name: 'Events', exact: true }).click();
   let eventsRead = await eventsResponse, foundEvent = false;
   const eventIds = new Set(), eventCursors = new Set();
@@ -204,7 +205,7 @@ async function checkDisclosure(admin, deployer, reader, hash) {
     }
     if (foundEvent || !value.result.nextCursor) break;
     assert.ok(!eventCursors.has(value.result.nextCursor)); eventCursors.add(value.result.nextCursor);
-    const next = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
+    const next = finishedResponse(admin.page, r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
     await admin.page.getByRole('button', { name: value.result.items.length ? 'Next page' : 'Continue', exact: true }).click(); eventsRead = await next;
   }
   assert.ok(foundEvent, 'Case Events must include the actual sample contract log');
@@ -212,7 +213,7 @@ async function checkDisclosure(admin, deployer, reader, hash) {
   await admin.page.getByRole('button', { name: 'Download this page', exact: true }).waitFor();
   assert.equal(await admin.page.getByRole('alert').count(), 0);
   stage = 'disclosure-reader-denied';
-  const deniedCase = reader.page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId));
+  const deniedCase = finishedResponse(reader.page, r => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId));
   await reader.page.goto(caseUrl);
   assert.equal((await deniedCase).status(), 404, 'Another recipient case must be unavailable, with a valid reader session');
   await reader.page.getByRole('alert').waitFor();
@@ -355,7 +356,7 @@ async function checkUIPreview(user) {
   assert.equal(await page.getByRole('alert').count(), 0);
   passed('original Admin shell displays server-folder Demo Bank organizations and groups read-only');
   stage = 'ui-preview-admin-access-logs';
-  const logsResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/access-logs'));
+  const logsResponse = finishedResponse(page, response => new URL(response.url()).pathname.endsWith('/access-logs'));
   await page.getByRole('link', { name: 'Access Logs', exact: true }).click();
   const logs = await logsResponse;
   const logPage = await json(logs);
@@ -373,7 +374,7 @@ async function checkUIPreview(user) {
   await screenshot('admin-access-logs');
   passed('Admin reads organization Access Logs without a disclosure case, with a durable request reference');
   stage = 'ui-preview-admin-finance';
-  const casesResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/disclosure/cases' && response.request().method() === 'GET');
+  const casesResponse = finishedResponse(page, response => new URL(response.url()).pathname === '/api/v1/disclosure/cases' && response.request().method() === 'GET');
   await page.getByRole('tab', { name: 'Disclosure', exact: true }).click();
   const existingCases = await json(await casesResponse);
   const expiredOpen = existingCases.items.find(item => item.status === 'open' && item.expiresAt * 1000 <= Date.now() && item.caseReference.startsWith('UI-FINANCE-'));
@@ -388,12 +389,12 @@ async function checkUIPreview(user) {
     ['Target OPS actor IDs', user.access.actorId],
   ]) await form.getByLabel(label, { exact: true }).fill(value);
   await form.getByRole('checkbox', { name: 'Compliance report', exact: true }).check();
-  const caseCreated = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/disclosure/cases' && response.request().method() === 'POST');
+  const caseCreated = finishedResponse(page, response => new URL(response.url()).pathname === '/api/v1/disclosure/cases' && response.request().method() === 'POST');
   await form.getByRole('button', { name: 'Create case', exact: true }).click();
   const created = await caseCreated;
   assert.ok(created.status() >= 200 && created.status() < 300, 'Native case creation must accept the default expiry under the demo rule');
   await page.getByLabel('Data resource', { exact: true }).selectOption('compliance_report');
-  const evidenceResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/read') && response.request().method() === 'POST');
+  const evidenceResponse = finishedResponse(page, response => new URL(response.url()).pathname.endsWith('/read') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Read permitted data', exact: true }).click();
   const evidence = await json(await evidenceResponse);
   assert.equal(evidence.view, 'list');
@@ -407,7 +408,7 @@ async function checkUIPreview(user) {
     await writeFile(path.join(directory, 'ui-finance-error.json'), JSON.stringify({ alerts: await page.getByRole('alert').allTextContents() }, null, 2) + '\n', { mode: 0o600 });
     throw error;
   }
-  const auditResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/disclosure/cases/${evidence.caseId}/audit` && response.request().method() === 'GET');
+  const auditResponse = finishedResponse(page, response => new URL(response.url()).pathname === `/api/v1/disclosure/cases/${evidence.caseId}/audit` && response.request().method() === 'GET');
   await page.getByRole('button', { name: 'Audit trail', exact: true }).click();
   const audit = await json(await auditResponse);
   assert.ok(Array.isArray(audit.items));
@@ -482,7 +483,7 @@ try {
     const responses = [];
     user.page.on('response', response => { const url = new URL(response.url()); if (url.origin === runtime.explorerOrigin && url.pathname.startsWith('/api/')) responses.push({ path: url.pathname, status: response.status() }); });
     stage = 'transaction-ui-read';
-    const transfers = user.page.waitForResponse(r => r.url().includes(saved.lastTransaction + '/transfers'), { timeout: 30_000 });
+    const transfers = finishedResponse(user.page, r => r.url().includes(saved.lastTransaction + '/transfers'), { timeout: 30_000 });
     await user.page.goto(runtime.explorerOrigin + '/transactions/' + saved.lastTransaction);
     await user.page.locator('[data-testid=info-row][data-label="Transaction Hash"]').getByText(saved.lastTransaction, { exact: true }).waitFor();
     await transfers; await sleep(250);

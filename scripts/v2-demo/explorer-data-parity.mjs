@@ -1,6 +1,7 @@
 // Read-only assertions against the response which caused the actual render.
 // Independent CURRENT observations and returned page lengths are never totals.
 import assert from 'node:assert/strict';
+import { finishedResponse } from './finished-response.mjs';
 import path from 'node:path';
 
 const quantity = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,77})$/.test(value) && BigInt(value) < (1n << 256n);
@@ -18,7 +19,7 @@ async function renderedResponse(page, origin, endpoint, action, query = () => tr
   const observe = request => requests.add(request);
   page.on('request', observe);
   try {
-    const [response] = await Promise.all([page.waitForResponse(response => {
+    const [response] = await Promise.all([finishedResponse(page, response => {
       const request = response.request(), url = new URL(response.url());
       return requests.has(request) && request.timing().startTime >= started && url.origin === origin && url.pathname === '/api/v2/explorer' + endpoint && request.method() === 'GET' && query(url.searchParams);
     }, { timeout: 35_000 }), action()]);

@@ -1,6 +1,7 @@
 // Assertions against the actual native browser and its own authorized API.
 // No mock response, injected identity, policy mutation or address resolver.
 import assert from 'node:assert/strict';
+import { finishedResponse } from './finished-response.mjs';
 import { mkdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -65,7 +66,7 @@ export async function checkAdminEntry({ users, runtime, outputDirectory, passed 
     results.push({ persona: name, organizationAdmin: admin, ownAccountAvailable: true, consoleDenied: !admin, protectedAPIStatuses: statuses });
     if (admin) {
       const endpoint = `/api/v2/orgs/${runtime.organizationId}/diagnostics`;
-      const sample = user.page.waitForResponse(response => new URL(response.url()).pathname === endpoint && response.request().method() === 'GET');
+      const sample = finishedResponse(user.page, response => new URL(response.url()).pathname === endpoint && response.request().method() === 'GET');
       await user.page.goto(runtime.opsOrigin + '/admin/diagnostics?org=' + runtime.organizationId);
       const response = await sample; assert.equal(response.status(), 200);
       const health = await response.json(); assert.equal(health.organizationId, runtime.organizationId);
@@ -74,7 +75,7 @@ export async function checkAdminEntry({ users, runtime, outputDirectory, passed 
       await user.page.getByText(health.build.commit, { exact: true }).waitFor();
       const node = user.page.getByText('Blockchain node (sampled)', { exact: true }).locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," group ")][1]');
       await node.getByText({ connected: 'Connected', unavailable: 'Unavailable', unknown: 'Unknown' }[health.node.state], { exact: true }).waitFor();
-      const next = await user.page.waitForResponse(response => new URL(response.url()).pathname === endpoint && response.request().method() === 'GET', { timeout: 12000 });
+      const next = await finishedResponse(user.page, response => new URL(response.url()).pathname === endpoint && response.request().method() === 'GET', { timeout: 12000 });
       assert.equal(next.status(), 200, 'Visible diagnostics refreshes within the V1 five-second interval');
       await user.page.screenshot({ path: path.join(screenshots, 'admin-diagnostics.png'), fullPage: true, animations: 'disabled' });
     }
@@ -408,8 +409,8 @@ async function transactionView(user, runtime, hash, expected, screenshots, name)
   const enrichment = [], rpcLookups = [];
   const observe = request => { const u = new URL(request.url()); if (u.origin !== runtime.explorerOrigin) return; if (/^\/api\/v2\/explorer\/(?:tokens\/0x[0-9a-f]{40}|addresses\/0x[0-9a-f]{40}\/contract)$/.test(u.pathname)) enrichment.push(u.pathname); if (/^\/(?:api\/)?(?:v2\/)?rpc(?:\/|$)/.test(u.pathname)) rpcLookups.push(u.pathname); };
   user.page.on('request', observe);
-  const response = user.page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v2/explorer/transactions/' + hash);
-  const transfers = Array.isArray(expected) ? user.page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v2/explorer/transactions/' + hash + '/transfers') : undefined;
+  const response = finishedResponse(user.page, r => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v2/explorer/transactions/' + hash);
+  const transfers = Array.isArray(expected) ? finishedResponse(user.page, r => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v2/explorer/transactions/' + hash + '/transfers') : undefined;
   await user.page.goto(runtime.explorerOrigin + '/tx/' + hash);
   const wire = await response;
   assert.equal(wire.status(), expected === 'forbidden' ? 403 : 200);
@@ -484,7 +485,7 @@ async function caseIsolation({ users, runtime, hash, nodeRPC, rpc, bff, screensh
   await admin.page.getByRole('heading', { name: reference, exact: true }).waitFor();
   let revoked = false;
   try {
-    const read = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
+    const read = finishedResponse(admin.page, r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
     await admin.page.getByRole('group', { name: 'Case data', exact: true }).getByRole('button', { name: 'Transactions', exact: true }).click();
     let response = await read;
     const cursors = new Set();
@@ -495,11 +496,11 @@ async function caseIsolation({ users, runtime, hash, nodeRPC, rpc, bff, screensh
       if (envelope.result.items.some(item => item.transactionHash === hash)) break;
       const cursor = envelope.result.nextCursor;
       assert.ok(cursor && !cursors.has(cursor) && page < 15, 'Actual case read must reach the same private sample used by ordinary snapshots'); cursors.add(cursor);
-      const next = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
+      const next = finishedResponse(admin.page, r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
       await admin.page.getByRole('button', { name: envelope.result.items.length ? 'Next page' : 'Continue', exact: true }).click(); response = await next;
     }
     await admin.page.getByTestId('disclosure-transaction-row').first().waitFor();
-    let events = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
+    let events = finishedResponse(admin.page, r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
     await admin.page.getByRole('group', { name: 'Case data', exact: true }).getByRole('button', { name: 'Events', exact: true }).click();
     const eventCursors = new Set(); let event;
     for (let page = 0; ; page++) {
@@ -510,7 +511,7 @@ async function caseIsolation({ users, runtime, hash, nodeRPC, rpc, bff, screensh
       if (event) break;
       const cursor = envelope.result.nextCursor;
       assert.ok(cursor && !eventCursors.has(cursor) && page < 15, 'Actual case Events must reach the sample log'); eventCursors.add(cursor);
-      events = admin.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
+      events = finishedResponse(admin.page, r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/disclosure/cases/' + caseId + '/read'));
       await admin.page.getByRole('button', { name: envelope.result.items.length ? 'Next page' : 'Continue', exact: true }).click();
     }
     assert.equal(event.payload, 'disclosed');

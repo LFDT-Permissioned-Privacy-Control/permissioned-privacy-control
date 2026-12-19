@@ -2,6 +2,7 @@
 // Actual buttons, actual proof job, normal Chrome certificate exception.
 // No harness /prove request, fabricated candidate, token paste or TLS bypass.
 import assert from 'node:assert/strict';
+import { finishedResponse } from './finished-response.mjs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -165,7 +166,7 @@ try {
     results.push({ case: stage, passed: true, liveQRResumed: true, expiredUnsignedQRReplacedOnce: true, noAdditionalProofOrConfirmation: true });
     stage = 'application-entry-qr';
     const explorer = await ownedPage(c, runtime.explorerOrigin + '/');
-    const inspected = explorer.waitForResponse(response => new URL(response.url()).origin === runtime.opsOrigin && new URL(response.url()).pathname === '/api/v2/sso/flow' && response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'inspect');
+    const inspected = finishedResponse(explorer, response => new URL(response.url()).origin === runtime.opsOrigin && new URL(response.url()).pathname === '/api/v2/sso/flow' && response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'inspect');
     await explorer.getByRole('button', { name: 'Sign in', exact: true }).click();
     const inspectedResponse = await inspected; assert.equal(inspectedResponse.status(), 200); const application = await inspectedResponse.json();
     await explorer.getByTestId('qr-code').waitFor({ state: 'visible' });
