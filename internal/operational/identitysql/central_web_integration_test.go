@@ -165,7 +165,9 @@ func TestActualBuiltCentralPrivadoBrowser(t *testing.T) {
 		})
 	}
 	centralDriver(t, root, x.origin, "privado", x.db.clock().Unix())
-	if proofs.Load() < 3 || rpc.hits.Load() < 15 {
+	// One fresh proof for holder A and one for holder B; restoring the
+	// still-fresh session in a new document needs none.
+	if proofs.Load() < 2 || rpc.hits.Load() < 15 {
 		t.Fatal("built browser missed actual fresh proof/live-state verifier", proofs.Load(), rpc.hits.Load())
 	}
 }

@@ -30,9 +30,24 @@ const makePage = async () => {
   if (kind === 'azure') await page.clock.install({ time: Date.parse(instant) })
   return page
 }
+// The login page offers one tab per provider when several are configured and
+// shows that provider's "Continue with ..." button. With Privado as the only
+// provider it opens the Privado request (QR code and links) at once.
+const provider = kind === 'azure' ? 'Microsoft' : 'Privado ID'
+const signIn = page => page.getByRole('button', { name: 'Continue with ' + provider, exact: true })
+const providerTab = page => page.getByRole('tab', { name: provider, exact: true })
+const openRequest = page => page.locator('[data-field=requestUri]')
+const startSignIn = async page => {
+  await signIn(page).or(providerTab(page)).or(openRequest(page)).first().waitFor({ state: 'attached' })
+  if (await openRequest(page).count()) return
+  const tab = providerTab(page)
+  if (await tab.count() && await tab.getAttribute('aria-selected') !== 'true') await tab.click()
+  await signIn(page).click()
+}
+// A loaded login page shows the signed-in identity, the sign-in options or an open Privado request.
 const loaded = async page => {
   await page.goto(origin + '/login')
-  await page.getByRole('button', { name: new RegExp('Sign in with ' + (kind === 'azure' ? 'Azure' : 'Privado')) }).waitFor()
+  await page.locator('[data-field=actorId]').or(providerTab(page)).or(signIn(page)).or(openRequest(page)).first().waitFor({ state: 'attached' })
 }
 const actor = async page => {
   const element = page.locator('[data-field=actorId]'); await element.waitFor(); return element.textContent()
@@ -61,13 +76,17 @@ try {
       await route.fulfill({ status: 302, headers: { Location: callback.href }, body: '' })
       } catch { errors.push('owned_provider_control'); await route.abort().catch(() => undefined) }
     })
-    const login = async page => { await page.getByRole('button', { name: /Sign in with Azure/ }).click(); return actor(page) }
+    const login = async page => { await startSignIn(page); return actor(page) }
     await loaded(a); const first = await login(a)
     assert.ok(first.startsWith('ops:p1:'))
-    assert.equal(await a.getByRole('region', { name: 'Current account' }).locator('li').count(), 2)
     assert.ok(new URL(a.url()).search === '' && new URL(a.url()).pathname === '/auth/azure/callback')
     assert.equal(await a.evaluate(() => isSecureContext && !!navigator.locks), true)
     await storageClean(a)
+    // The account page renders the Core-verified organizations of the signed-in actor.
+    const facts = await makePage(); await facts.goto(origin + '/account')
+    await facts.getByTestId('account-organizations').waitFor()
+    assert.equal(await facts.getByTestId('account-organization').count(), 2)
+    await facts.close()
     note('shipped Azure entry performs actual signed code exchange, synchronously removes callback query and renders Core verified own facts')
 
     const before = paths.filter(p => p === '/api/v2/auth/renew').length
@@ -76,8 +95,9 @@ try {
     note('new built document genuinely renews once; React StrictMode does not duplicate restoration')
 
     subject = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+    await b.getByRole('button', { name: 'Sign out of OPS' }).click()
     const second = await login(b); assert.notEqual(first, second)
-    await a.getByRole('heading', { name: 'The account changed in another tab' }).waitFor()
+    await a.getByText('The account changed in another tab', { exact: true }).waitFor()
     assert.equal(await a.locator('[data-field=actorId]').count(), 0)
     await a.getByRole('button', { name: 'Use current session' }).click()
     assert.equal(await actor(a), second)
@@ -141,9 +161,9 @@ try {
       stage = 'read public request link'
       const element = page.locator('[data-field=requestUri]'); await element.waitFor({ state: 'attached' })
       const uri = await element.textContent(); assert.ok(uri.startsWith(origin + '/api/v2/auth/privado/requests/'))
-      assert.equal(await page.getByRole('link', { name: 'Open mobile wallet' }).getAttribute('href'), 'iden3comm://?request_uri=' + encodeURIComponent(uri))
-      assert.equal(await page.getByRole('link', { name: 'Open web wallet' }).getAttribute('href'), 'https://wallet.privado.id/#request_uri=' + encodeURIComponent(uri))
-      assert.equal(await page.locator('svg[aria-label="Open the Privado verification request"]').count(), 1)
+      assert.equal(await page.getByRole('link', { name: 'Open Wallet App' }).getAttribute('href'), 'iden3comm://?request_uri=' + encodeURIComponent(uri))
+      assert.equal(await page.getByRole('link', { name: 'Open Privado web wallet' }).getAttribute('href'), 'https://wallet.privado.id/#request_uri=' + encodeURIComponent(uri))
+      assert.equal(await page.getByRole('img', { name: 'QR code for Privado ID authentication' }).count(), 1)
       return uri
     }
     const offer = async (page, holder = 'a') => {
@@ -164,7 +184,7 @@ try {
       assert.equal(await page.locator('[data-field=network]').textContent(), (holder === 'a' ? fixture.holderA : fixture.holderB).split(':').slice(2, 4).join(':'))
       assert.equal(await page.locator('[data-field=actorId]').count(), 0)
     }
-    await a.getByRole('button', { name: /Sign in with Privado/ }).click()
+    await startSignIn(a)
     const firstURI = await flow(a)
     await a.reload(); await a.locator('[data-field=requestUri]').waitFor({ state: 'attached' }); assert.equal(await flow(a), firstURI)
     await offer(a); assert.equal(await a.locator('[data-field=actorId]').count(), 0)
@@ -172,14 +192,19 @@ try {
     await storageClean(a)
     note('built Privado QR/universal links resume the same UUID after reload; fresh SDK proof shows full holder/network and requires explicit selection')
 
-    await loaded(b); await b.locator('[data-field=requestUri]').waitFor({ state: 'attached' })
-    await offer(b); await b.getByRole('button', { name: 'Use this identity' }).click(); assert.equal(await actor(b), first)
-    note('new built document requires a fresh same-family Privado proof rather than reconstructing or extending a JWT')
+    const renewals = paths.filter(p => p === '/api/v2/auth/renew').length
+    const requests = paths.filter(p => p.startsWith('/api/v2/auth/privado/requests/')).length
+    await loaded(b); assert.equal(await actor(b), first)
+    assert.equal(paths.filter(p => p === '/api/v2/auth/renew').length, renewals + 1)
+    assert.equal(paths.filter(p => p.startsWith('/api/v2/auth/privado/requests/')).length, requests)
+    await storageClean(b)
+    note('new built document renews the still-fresh Privado session once through OPS, without a new proof or stored token')
 
-    await b.getByRole('button', { name: /Sign in with Privado/ }).click()
+    await b.getByRole('button', { name: 'Sign out of OPS' }).click()
+    await startSignIn(b)
     await offer(b, 'b'); await b.getByRole('button', { name: 'Use this identity' }).click()
     const second = await actor(b); assert.notEqual(second, first)
-    await a.getByRole('heading', { name: 'The account changed in another tab' }).waitFor(); assert.equal(await a.locator('[data-field=actorId]').count(), 0)
+    await a.getByText('The account changed in another tab', { exact: true }).waitFor(); assert.equal(await a.locator('[data-field=actorId]').count(), 0)
     note('explicit fresh Privado account selection invalidates the old tab; polling never adopts another holder')
   }
   assert.equal(errors.length, 0)
