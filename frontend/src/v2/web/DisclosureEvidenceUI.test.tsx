@@ -233,17 +233,26 @@ it('downloads exactly the visible page and downloads a summary without inline ev
 
 it('keeps only ten loaded pages and does not fetch when walking cached Previous pages', async () => {
   const f = fixture(); await open(f.scope)
-  await userEvent.click(screen.getByRole('button', { name: 'Read permitted data' }))
+  // Twenty page changes: plain clicks and td text lookups keep this within the
+  // per-test limit on a loaded CI runner (pointer simulation and role queries
+  // over 25-row tables are what made it slow).
+  fireEvent.click(screen.getByRole('button', { name: 'Read permitted data' }))
+  await screen.findByText('101', { selector: 'td' })
+  const button = (name: string) => screen.getByRole('button', { name })
   for (let i = 1; i <= 10; i++) {
-    await userEvent.click(await screen.findByRole('button', { name: 'Next page' }))
-    await screen.findByRole('cell', { name: String(101 + i * 25) })
+    await waitFor(() => expect(button('Next page')).toBeEnabled())
+    fireEvent.click(button('Next page'))
+    await screen.findByText(String(101 + i * 25), { selector: 'td' })
   }
   expect(screen.getByText(/latest 10 pages are kept/)).toBeInTheDocument()
-  for (let i = 0; i < 9; i++) await userEvent.click(screen.getByRole('button', { name: 'Previous page' }))
-  expect(screen.getByRole('cell', { name: '126' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+  // The ten kept pages start at 126; walking back reaches it with no new request.
+  for (let i = 9; i >= 1; i--) {
+    fireEvent.click(button('Previous page'))
+    await screen.findByText(String(101 + i * 25), { selector: 'td' })
+  }
+  expect(button('Previous page')).toBeDisabled()
   expect(f.bodies).toHaveLength(11)
-}, 15000) // Twenty sequential DOM interactions; keep the ordinary per-test limit elsewhere.
+}, 15000)
 
 it('clears cached evidence and supersedes pending Next when its original session expires', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
