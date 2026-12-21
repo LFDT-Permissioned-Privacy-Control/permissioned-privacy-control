@@ -418,7 +418,7 @@ func TestExplorerVisibility_TransactionShapes(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code)
 
 		total, txs := parsePaginatedResponse(t, w.Body.Bytes())
-		// AllPrivate mode: anonymous has no visible addresses, so no txs are shown.
+		// Allowlist: anonymous has no visible addresses, so no txs are shown.
 		assert.Equal(t, int64(0), total, "anonymous should see 0 transactions (all private by default)")
 		assert.Len(t, txs, 0)
 	})
@@ -431,7 +431,7 @@ func TestExplorerVisibility_TransactionShapes(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code)
 
 		total, txs := parsePaginatedResponse(t, w.Body.Bytes())
-		// AllPrivate allowlist mode: only orgAContract is Full for alice.
+		// Allowlist: only orgAContract is Full for alice.
 		// Txs involving orgAContract as from or to:
 		//   tx1 (from=orgA, to=NULL), tx3 (orgA->orgB), tx4 (orgA->pub1),
 		//   tx5 (pub1->orgA), tx9 (bobEOA->orgA), tx10 (orgA->bobEOA) = 6
@@ -447,7 +447,7 @@ func TestExplorerVisibility_TransactionShapes(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code)
 
 		total, txs := parsePaginatedResponse(t, w.Body.Bytes())
-		// AllPrivate allowlist mode: only bobEOA is Full for bob.
+		// Allowlist: only bobEOA is Full for bob.
 		// Txs involving bobEOA as from or to:
 		//   tx7 (bob->pub1), tx8 (pub1->bob), tx9 (bob->orgA),
 		//   tx10 (orgA->bob), tx11 (bob->NULL) = 5

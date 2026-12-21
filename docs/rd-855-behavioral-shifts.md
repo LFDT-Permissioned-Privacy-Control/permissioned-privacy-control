@@ -66,12 +66,11 @@ or degrades it acceptably; **"Open"** items still need attention.
 - **User impact**: In privacy mode, the contract detail page shows no decoded ABI or source. (This is product-intent: customers running corporate chains don't use verification features.)
 - **Suggestion**: none — this is the documented product decision. Frontend should feature-gate verification UI on `INDEXER_URL != ""` or on an explicit privacy-mode flag.
 
-### 6. `SetContractABI` stays on SQL
+### 6. `SetContractABI` — removed
 
-- **What**: The contract-ABI upload endpoint writes only to the legacy explorer postgres. In privacy mode the endpoint has nowhere to write to if the SQL path is eventually removed.
+- **What**: The explorer API's contract-ABI upload wrote into the indexer's database. It has been removed from the Open Privacy Suite, with `SetContractABI`.
 - **Why**: Indexer is read-only. ABI is derived metadata, not chain data.
-- **User impact**: Privacy-mode frontend cannot upload / overwrite ABIs (which is fine given #5 — verification isn't a privacy-mode feature).
-- **Suggestion**: remove the `POST /contract/{addr}/abi` route from the privacy-mode API surface entirely. In standalone mode it keeps working.
+- **User impact**: None. The privacy-mode explorer does not offer ABI upload. Contract ABIs for privacy rules are managed through `PUT /api/v1/admin/orgs/{org_id}/contracts/{address}/abi`, stored in the Open Privacy Suite's own database. The standalone explorer keeps ABIs in its own database.
 
 ### 7. `GetIndexerProgress` stays on SQL
 

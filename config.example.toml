@@ -36,6 +36,7 @@ BASE_URL = "https://proxy.example.com"           # public URL (OAuth callbacks, 
 NODE_URL = "http://eth-node:8545"                # upstream Ethereum JSON-RPC node
 PORT = "8080"                                    # server listen port
 # CORS_ALLOWED_ORIGINS = "https://explorer.example.com"
+# INDEXER_URL = "chain-indexer:50051"            # chain-indexer gRPC; required for the explorer API
 # TRUSTED_INTERNAL_CIDRS = "10.100.0.0/16"       # appended to the built-in list
 
 # Database / Redis — connection STRINGS are secrets; set them in the environment:

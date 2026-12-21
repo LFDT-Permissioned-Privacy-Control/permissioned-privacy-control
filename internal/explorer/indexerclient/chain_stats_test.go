@@ -32,8 +32,8 @@ var allChainStatsFields = []string{"totalBlocks", "totalTransactions", "totalAdd
 // with different case to prove the address total counts distinct addresses.
 func scopedFilter() *explorer.VisibilityFilter {
 	return &explorer.VisibilityFilter{
-		AllPrivate: true, ChainStatsVisibilityKnown: true,
-		VisibleAddresses: []string{"owner", "OWNER"},
+		ChainStatsVisibilityKnown: true,
+		VisibleAddresses:          []string{"owner", "OWNER"},
 	}
 }
 
@@ -66,7 +66,7 @@ func TestChainStatsFromIndexerGRPC(t *testing.T) {
 		}, stats)
 	})
 	t.Run("unresolved scope yields no exact-looking private value", func(t *testing.T) {
-		stats, err := healthy.GetChainStatsFiltered(t.Context(), &explorer.VisibilityFilter{AllPrivate: true})
+		stats, err := healthy.GetChainStatsFiltered(t.Context(), &explorer.VisibilityFilter{})
 		require.NoError(t, err)
 		require.EqualValues(t, 123, stats.TotalBlocks)
 		require.Zero(t, stats.TotalTransactions)

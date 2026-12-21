@@ -194,11 +194,10 @@ services:
       # audit-logged). Default off = strict privacy.
       - ORG_ADMIN_VIEW_USER_TXS=${ORG_ADMIN_VIEW_USER_TXS:-false}
       - PRIVACY_READ_PROFILE=${PRIVACY_READ_PROFILE:-}
-      # Indexer integration — this is what flips Open Privacy Suite's explorer
-      # backend from direct SQL to gRPC. The explorer postgres variable is
-      # still accepted for standalone fallback (ABI writes, indexer
-      # progress) per RD-855 behavioral-shifts doc, but in a pure privacy
-      # deployment it points at the same indexer postgres read-only.
+      # Indexer integration — the explorer API reads chain data from the
+      # chain-indexer gRPC API and is disabled without INDEXER_URL. Some
+      # reads still go to the indexer's postgres through
+      # EXPLORER_DATABASE_URL (see the RD-855 behavioral-shifts doc).
       - INDEXER_URL=chain-indexer:50051
       - EXPLORER_DATABASE_URL=postgres://postgres:${INDEXER_POSTGRES_PASSWORD:?INDEXER_POSTGRES_PASSWORD is required in privacy mode}@indexer-postgres:5432/chain_indexer?sslmode=disable
     volumes:

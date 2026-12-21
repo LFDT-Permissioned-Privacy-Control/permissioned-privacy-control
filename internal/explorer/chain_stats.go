@@ -105,7 +105,7 @@ func ApplyChainStatsVisibility(ctx context.Context, count TransactionCounter, st
 	stats.recordUnavailable(ctx, "totalTransactions", nil)
 
 	// Only a resolved allowlist names every address the viewer can see.
-	if !filter.ChainStatsVisibilityKnown || !filter.AllPrivate {
+	if !filter.ChainStatsVisibilityKnown {
 		stats.recordUnavailable(ctx, "totalAddresses", nil)
 		return &stats, nil
 	}

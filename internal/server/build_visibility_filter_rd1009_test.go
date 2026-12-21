@@ -156,7 +156,7 @@ func TestBuildVisibilityFilter_UnionsTransferParticipantTxHashes_RD1009(t *testi
 	// ---- Run the visibility filter as the admin viewer.
 	filter := srv.buildVisibilityFilter(ctx, adminDID, srv.isViewerAdmin(ctx, adminDID))
 	require.NotNil(t, filter, "filter should never be nil")
-	require.True(t, filter.AllPrivate, "filter must be in allowlist mode")
+	require.NotNil(t, filter, "the viewer always gets an allowlist filter")
 
 	// The org-mate contract should be in VisibleAddresses (admin's own org).
 	require.Contains(t, filter.VisibleAddresses, orgMateContract,

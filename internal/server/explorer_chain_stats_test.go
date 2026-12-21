@@ -25,7 +25,7 @@ func (b chainStatsBackend) GetChainStatsFiltered(ctx context.Context, filter *ex
 
 func TestExplorerChainStatsViewAsUsesOnlyPublicFacts(t *testing.T) {
 	s := &Server{explorerStore: chainStatsBackend{stats: func(ctx context.Context, filter *explorer.VisibilityFilter) (*explorer.ChainStats, error) {
-		require.True(t, filter.AllPrivate)
+		require.NotNil(t, filter)
 		require.False(t, filter.ChainStatsVisibilityKnown)
 		require.Empty(t, filter.VisibleAddresses)
 		deadline, ok := ctx.Deadline()

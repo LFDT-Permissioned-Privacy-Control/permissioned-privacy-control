@@ -13,13 +13,10 @@ import (
 // transaction list.
 //
 // Rules (mirroring SQL):
-//   - filter nil or inactive → always visible
+//   - filter nil → always visible
 //   - VisibleTxHashes is an always-win override (visibleTo feature)
-//   - AllPrivate (allowlist) mode → visible iff at least one participant is
-//     in VisibleAddresses, OR tx hash is in VisibleTxHashes
-//   - blocklist mode → visible unless BOTH from and to are in
-//     HiddenAddresses, with to=NULL (contract creation) treated as
-//     "from hidden means hidden"
+//   - otherwise visible iff at least one participant is in VisibleAddresses;
+//     an empty allowlist hides everything (fail closed)
 //
 // The filter predicate is O(n*k) over the input transaction list times the
 // set sizes; for k > ~10 consider switching callers to pre-build maps. For
@@ -32,34 +29,18 @@ func matchesFilter(tx *explorer.Transaction, filter *explorer.VisibilityFilter) 
 	if filter == nil {
 		return true
 	}
-	// VisibleTxHashes: always visible when matched (applies in both modes).
+	// VisibleTxHashes: always visible when matched.
 	if inStringSet(tx.Hash, filter.VisibleTxHashes) {
 		return true
 	}
-	if filter.AllPrivate {
-		if len(filter.VisibleAddresses) == 0 && len(filter.VisibleTxHashes) == 0 {
-			// Empty allowlist with no hash overrides = fail-closed (hide everything).
-			return false
-		}
-		if inStringSet(strings.ToLower(tx.From), filter.VisibleAddresses) {
-			return true
-		}
-		if tx.To != nil && inStringSet(strings.ToLower(*tx.To), filter.VisibleAddresses) {
-			return true
-		}
+	if len(filter.VisibleAddresses) == 0 {
+		// Empty allowlist with no matching hash override = fail-closed.
 		return false
 	}
-	// Blocklist mode.
-	if len(filter.HiddenAddresses) == 0 {
+	if inStringSet(strings.ToLower(tx.From), filter.VisibleAddresses) {
 		return true
 	}
-	fromHidden := inStringSet(strings.ToLower(tx.From), filter.HiddenAddresses)
-	if tx.To == nil {
-		// Contract creation: hide only if sender is hidden.
-		return !fromHidden
-	}
-	toHidden := inStringSet(strings.ToLower(*tx.To), filter.HiddenAddresses)
-	return !(fromHidden && toHidden)
+	return tx.To != nil && inStringSet(strings.ToLower(*tx.To), filter.VisibleAddresses)
 }
 
 // inStringSet is a small membership helper. set is expected to contain

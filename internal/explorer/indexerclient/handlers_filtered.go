@@ -196,15 +196,9 @@ func (b *Backend) GetAddressTransactionCountFiltered(ctx context.Context, addres
 // ----- Helpers -----
 
 // explorerFilterActive is a local copy of explorer.isFilterActive so we
-// don't have to export it.
+// don't have to export it. Every non-nil filter is an allowlist.
 func explorerFilterActive(filter *explorer.VisibilityFilter) bool {
-	if filter == nil {
-		return false
-	}
-	if filter.AllPrivate {
-		return true
-	}
-	return len(filter.HiddenAddresses) > 0
+	return filter != nil
 }
 
 func trimToLimit(txs []explorer.Transaction, limit int) []explorer.Transaction {

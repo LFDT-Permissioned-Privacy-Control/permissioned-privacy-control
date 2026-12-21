@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -274,20 +275,20 @@ func (s *Server) Stop() {
 
 // explorerReconnectLoop retries connecting to the explorer database every 30 seconds.
 // Once connected, it sets the explorer store and redaction engine so explorer endpoints become available.
+// A configuration error (no indexer client) stops it: the explorer stays off.
 func (s *Server) explorerReconnectLoop(dbURL string, rbacDB *db.DB, indexerURL string) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 
 	for range ticker.C {
-		sqlStore, err := explorer.NewStore(dbURL)
-		if err != nil {
+		backend, retry, err := openExplorerBackend(dbURL, indexerURL)
+		if retry {
 			slog.Debug("explorer DB reconnect attempt failed", "error", err)
 			continue
 		}
-		backend, err := buildExplorerBackend(sqlStore, indexerURL)
-		if err != nil {
-			slog.Warn("explorer gRPC backend dial failed, falling back to SQL store", "error", err)
-			backend = sqlStore
+		if backend == nil {
+			slog.Error("explorer endpoints disabled: the explorer backend cannot be built", "error", err)
+			return
 		}
 		s.explorerMu.Lock()
 		s.explorerStore = backend
@@ -327,18 +328,53 @@ func (s *Server) expiredMembershipCleanupLoop(ctx context.Context, interval time
 	}
 }
 
-// buildExplorerBackend returns the gRPC-backed explorer Backend when
-// indexerURL is set, otherwise returns the SQL store unchanged. The
-// gRPC backend embeds the SQL store so unmigrated methods keep working.
+// errIndexerURLRequired: the explorer reads chain data through the indexer's
+// gRPC API, so it does not run without INDEXER_URL.
+var errIndexerURLRequired = errors.New("INDEXER_URL is required when EXPLORER_DATABASE_URL is set")
+
+// newExplorerStore opens the explorer database; a variable so tests can
+// observe that it is not called.
+var newExplorerStore = explorer.NewStore
+
+// openExplorerBackend builds the explorer backend: the indexer gRPC backend,
+// with the explorer database only behind it for the methods not yet served
+// over gRPC. It never returns a SQL-only backend.
+//
+//   - No explorer database URL: the explorer is off (nil, false, nil).
+//   - No INDEXER_URL, or the indexer client cannot be built: a configuration
+//     error; the explorer stays off and a retry does not help.
+//   - The explorer database is unreachable: retry is true.
+func openExplorerBackend(dbURL, indexerURL string) (explorer.ExplorerBackend, bool, error) {
+	if dbURL == "" {
+		return nil, false, nil
+	}
+	if indexerURL == "" {
+		return nil, false, errIndexerURLRequired
+	}
+	store, err := newExplorerStore(dbURL)
+	if err != nil {
+		return nil, true, err
+	}
+	backend, err := buildExplorerBackend(store, indexerURL)
+	if err != nil {
+		_ = store.Close()
+		return nil, false, err
+	}
+	return backend, false, nil
+}
+
+// buildExplorerBackend returns the indexer gRPC backend. The backend embeds
+// the explorer database store for the methods not yet served over gRPC.
+// Without an indexer URL there is no backend: never a SQL-only one.
 func buildExplorerBackend(sqlStore *explorer.Store, indexerURL string) (explorer.ExplorerBackend, error) {
 	if indexerURL == "" {
-		return sqlStore, nil
+		return nil, errIndexerURLRequired
 	}
 	b, err := indexerclient.New(indexerclient.Config{IndexerURL: indexerURL}, sqlStore)
 	if err != nil {
 		return nil, err
 	}
-	slog.Info("explorer backend: using chain-indexer gRPC for ported methods, SQL store fallback otherwise", "indexer_url", indexerURL)
+	slog.Info("explorer backend: reading chain data through the chain-indexer gRPC API", "indexer_url", indexerURL)
 	return b, nil
 }
 
@@ -463,21 +499,16 @@ func NewWithVerifier(cfg *config.Config, verifier PrivadoVerifier) (*Server, err
 	}
 	slog.Info("access_logs isolated in separate audit database (RD-1147); lean audit schema migrated via admin pool")
 
-	var explorerSQL *explorer.Store
-	if cfg.ExplorerDatabaseURL != "" {
-		explorerSQL, err = explorer.NewStore(cfg.ExplorerDatabaseURL)
-		if err != nil {
-			slog.Warn("explorer database unavailable — explorer endpoints will return 503 until connected", "error", err)
-			// Don't crash — background retry will connect when the DB is ready.
-		}
-	}
-	var explorerBackend explorer.ExplorerBackend
-	if explorerSQL != nil {
-		explorerBackend, err = buildExplorerBackend(explorerSQL, cfg.IndexerURL)
-		if err != nil {
-			slog.Warn("explorer gRPC backend dial failed, falling back to SQL store", "error", err)
-			explorerBackend = explorerSQL
-		}
+	// The explorer reads chain data through the indexer's gRPC API only.
+	// Without INDEXER_URL its endpoints stay disabled (503); there is no
+	// SQL-only explorer.
+	explorerBackend, explorerRetry, explorerErr := openExplorerBackend(cfg.ExplorerDatabaseURL, cfg.IndexerURL)
+	switch {
+	case explorerRetry:
+		slog.Warn("explorer database unavailable — explorer endpoints will return 503 until connected", "error", explorerErr)
+		// Don't crash — background retry will connect when the DB is ready.
+	case explorerErr != nil:
+		slog.Error("explorer endpoints disabled: the explorer backend cannot be built; set INDEXER_URL to the chain-indexer gRPC address", "error", explorerErr)
 	}
 
 	// Initialize Privado ID verifier
@@ -771,7 +802,7 @@ func NewWithVerifier(cfg *config.Config, verifier PrivadoVerifier) (*Server, err
 
 	// Start workers only after the mandatory oracle audit succeeds. The
 	// explorer reconnect loop has no construction-time cancellation handle.
-	if cfg.ExplorerDatabaseURL != "" && explorerSQL == nil {
+	if explorerRetry {
 		go s.explorerReconnectLoop(cfg.ExplorerDatabaseURL, database, cfg.IndexerURL)
 	}
 	if s.priceService != nil {
