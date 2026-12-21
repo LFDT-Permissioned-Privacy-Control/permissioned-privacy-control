@@ -15,17 +15,24 @@ function units(value, decimals) {
   return formatted(padded.slice(0, -decimals)) + (tail ? '.' + tail : '');
 }
 async function renderedResponse(page, origin, endpoint, action, query = () => true) {
-  const started = Date.now(), requests = new WeakSet();
+  const started = Date.now(), requests = new WeakSet(), failures = [];
+  const matches = request => { const url = new URL(request.url()); return url.origin === origin && url.pathname === '/api/v2/explorer' + endpoint && request.method() === 'GET'; };
   const observe = request => requests.add(request);
-  page.on('request', observe);
+  // Diagnostics without query strings or headers: why a matching read did not finish.
+  const failed = request => { if (requests.has(request) && matches(request)) failures.push(request.failure()?.errorText ?? 'failed'); };
+  page.on('request', observe); page.on('requestfailed', failed);
   try {
     const [response] = await Promise.all([finishedResponse(page, response => {
-      const request = response.request(), url = new URL(response.url());
-      return requests.has(request) && request.timing().startTime >= started && url.origin === origin && url.pathname === '/api/v2/explorer' + endpoint && request.method() === 'GET' && query(url.searchParams);
+      const request = response.request();
+      return requests.has(request) && request.timing().startTime >= started && matches(request) && query(new URL(response.url()).searchParams);
     }, { timeout: 35_000 }), action()]);
     assert.equal(response.status(), 200, 'Authorized page read ' + endpoint);
     return response.json();
-  } finally { page.off('request', observe); }
+  } catch (error) {
+    console.error('explorer-data-parity: no finished read of ' + endpoint.replace(/0x[0-9a-fA-F]+|\d+/g, ':id') + ' on ' + new URL(page.url()).pathname.replace(/0x[0-9a-fA-F]+|\d+/g, ':id') +
+      '; failed matching reads: ' + (failures.join(', ') || 'none'));
+    throw error;
+  } finally { page.off('request', observe); page.off('requestfailed', failed); }
 }
 
 function countText(count) {
