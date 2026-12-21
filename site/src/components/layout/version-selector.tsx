@@ -12,13 +12,13 @@ import {
 } from "@/lib/versions";
 
 function VersionLink({ version }: { version: DocsVersion }) {
-  const href = version.basePath ?? "/";
   return (
     <a
-      href={href}
+      href={version.href}
+      aria-current={version.isCurrent ? "page" : undefined}
       className={cn(
         "block px-3 py-2 text-sm font-mono rounded-md transition-colors",
-        version.isLatest
+        version.isCurrent
           ? "bg-accent text-accent-foreground font-medium"
           : "text-muted-foreground hover:text-foreground hover:bg-accent"
       )}
@@ -58,7 +58,7 @@ export function VersionSelector() {
           "hover:bg-secondary/80"
         )}
       >
-        v{currentVersion.version}
+        {currentVersion.label}
         <ChevronDown className="size-3" />
       </button>
       {open && (
