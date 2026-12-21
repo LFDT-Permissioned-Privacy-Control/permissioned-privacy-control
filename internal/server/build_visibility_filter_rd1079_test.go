@@ -128,7 +128,10 @@ func TestBuildVisibilityFilter_DisclosureGrant_NeverDrivesUnion_RD1079(t *testin
 
 			filter := srv.buildVisibilityFilter(ctx, viewerDID, srv.isViewerAdmin(ctx, viewerDID))
 			require.NotNil(t, filter)
-			require.NotNil(t, filter)
+			require.NotContainsf(t, filter.VisibleAddresses, charlieEOA,
+				"the allowlist must not hold the hidden counterparty (level=%s)", tc.level)
+			require.NotContainsf(t, filter.VisibleAddresses, token,
+				"the allowlist must not hold the other org's token (level=%s)", tc.level)
 
 			// A disclosure subject cannot enter the ordinary SQL allowlist.
 			require.NotContainsf(t, filter.VisibleAddresses, eveEOA,

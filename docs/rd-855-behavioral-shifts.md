@@ -11,7 +11,7 @@ or degrades it acceptably; **"Open"** items still need attention.
 
 ## How to read this
 
-- **What** — user-visible difference when the gRPC backend is used (i.e., when `INDEXER_URL` is set in privacy mode).
+- **What** — user-visible difference between the gRPC backend and the legacy direct-SQL `*Store`. The explorer API now always uses the gRPC backend and requires `INDEXER_URL`.
 - **Why** — root cause. Usually "the indexer has no concept of X by design" (trust model), "the indexer API doesn't expose Y yet", or "pagination semantics differ".
 - **Suggestion** — concrete next step. Could be: add an indexer RPC, fall back to SQL for this method, accept the shift with a docs note, etc.
 

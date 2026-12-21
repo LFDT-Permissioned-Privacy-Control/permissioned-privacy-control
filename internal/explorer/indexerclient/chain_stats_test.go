@@ -141,8 +141,10 @@ func TestChainStatsFromIndexerGRPC(t *testing.T) {
 	})
 }
 
-// TestChainStatsLegacySQLStore covers deployments without INDEXER_URL. The
-// store keeps its existing row counts and reads no other indexer table.
+// TestChainStatsLegacySQLStore covers the SQL store's own chain statistics,
+// which the gRPC backend overrides; it pins them until those store readers
+// are removed. The store keeps its existing row counts and reads no other
+// indexer table.
 func TestChainStatsLegacySQLStore(t *testing.T) {
 	dsn, cleanup := db.SetupTestContainer(t)
 	t.Cleanup(cleanup)

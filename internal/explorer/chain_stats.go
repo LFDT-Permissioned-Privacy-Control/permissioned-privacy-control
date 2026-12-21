@@ -36,8 +36,11 @@ func (s *Store) GetChainStatsFiltered(ctx context.Context, filter *VisibilityFil
 	return ApplyChainStatsVisibility(ctx, s.CountTransactionsFiltered, *stats, filter)
 }
 
-// readChainStats serves deployments without the indexer gRPC API. It keeps
-// the store's existing row counts; a scoped request reads only the blocks.
+// readChainStats is the SQL store's own chain statistics. The explorer API
+// always runs on the indexer gRPC backend, which overrides GetChainStats and
+// GetChainStatsFiltered, so it does not reach this path; it stays until the
+// overridden store readers are removed. It keeps the store's existing row
+// counts; a scoped request reads only the blocks.
 func (s *Store) readChainStats(ctx context.Context, includePrivate bool) (*ChainStats, error) {
 	stats := &ChainStats{PrivacyEnabled: true}
 

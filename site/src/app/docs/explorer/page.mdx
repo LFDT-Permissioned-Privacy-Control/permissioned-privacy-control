@@ -128,9 +128,9 @@ EXPLORER_DATABASE_URL=postgres://user:pass@indexer-db:5432/chain_indexer
 
 The Explorer API reads chain data from the chain-indexer gRPC API at
 `INDEXER_URL`; `EXPLORER_DATABASE_URL` is the indexer's database, which some
-reads still use. Without `INDEXER_URL` the Explorer API is disabled: its
-endpoints answer `503` and the startup log says that `INDEXER_URL` is
-required. The Explorer API never reads chain data from the database alone.
+reads still use. There is no database-only mode: without `INDEXER_URL` the
+Explorer API is disabled, its endpoints answer `503`, and the startup log says
+that `INDEXER_URL` is required.
 
 ## Authentication / Login Flow
 

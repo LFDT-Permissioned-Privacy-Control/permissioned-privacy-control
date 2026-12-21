@@ -363,6 +363,21 @@ func openExplorerBackend(dbURL, indexerURL string) (explorer.ExplorerBackend, bo
 	return backend, false, nil
 }
 
+// logExplorerBackendState says at startup why the explorer API is off or
+// not yet available. It logs nothing when the explorer is fully off (neither
+// variable set) or when the backend was built.
+func logExplorerBackendState(dbURL, indexerURL string, retry bool, err error) {
+	switch {
+	case retry:
+		// Don't crash — background retry will connect when the DB is ready.
+		slog.Warn("explorer database unavailable — explorer endpoints will return 503 until connected", "error", err)
+	case err != nil:
+		slog.Error("explorer endpoints disabled: the explorer backend cannot be built; set INDEXER_URL to the chain-indexer gRPC address", "error", err)
+	case dbURL == "" && indexerURL != "":
+		slog.Info("explorer endpoints off: INDEXER_URL is set but EXPLORER_DATABASE_URL is not set; the explorer API needs both")
+	}
+}
+
 // buildExplorerBackend returns the indexer gRPC backend. The backend embeds
 // the explorer database store for the methods not yet served over gRPC.
 // Without an indexer URL there is no backend: never a SQL-only one.
@@ -503,13 +518,7 @@ func NewWithVerifier(cfg *config.Config, verifier PrivadoVerifier) (*Server, err
 	// Without INDEXER_URL its endpoints stay disabled (503); there is no
 	// SQL-only explorer.
 	explorerBackend, explorerRetry, explorerErr := openExplorerBackend(cfg.ExplorerDatabaseURL, cfg.IndexerURL)
-	switch {
-	case explorerRetry:
-		slog.Warn("explorer database unavailable — explorer endpoints will return 503 until connected", "error", explorerErr)
-		// Don't crash — background retry will connect when the DB is ready.
-	case explorerErr != nil:
-		slog.Error("explorer endpoints disabled: the explorer backend cannot be built; set INDEXER_URL to the chain-indexer gRPC address", "error", explorerErr)
-	}
+	logExplorerBackendState(cfg.ExplorerDatabaseURL, cfg.IndexerURL, explorerRetry, explorerErr)
 
 	// Initialize Privado ID verifier
 	var privadoVerifier PrivadoVerifier

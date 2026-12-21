@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -54,6 +56,32 @@ func TestOpenExplorerBackend_ExplorerOffWithoutDatabaseURL(t *testing.T) {
 	if backend != nil || retry || err != nil {
 		t.Fatalf("expected the explorer to stay off, got backend=%T retry=%v err=%v", backend, retry, err)
 	}
+
+	// The off-switch is not silent: the startup log says why.
+	logged := captureDefaultLog(t)
+	logExplorerBackendState("", "chain-indexer:50051", retry, err)
+	if !strings.Contains(logged.String(), "EXPLORER_DATABASE_URL is not set") {
+		t.Fatalf("expected a startup line naming EXPLORER_DATABASE_URL, got %q", logged.String())
+	}
+}
+
+func TestLogExplorerBackendState_FullyOffIsQuiet(t *testing.T) {
+	logged := captureDefaultLog(t)
+	logExplorerBackendState("", "", false, nil)
+	if logged.Len() != 0 {
+		t.Fatalf("expected no startup line when the explorer is not configured, got %q", logged.String())
+	}
+}
+
+// captureDefaultLog routes the default slog logger into a buffer for the
+// rest of the test.
+func captureDefaultLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
 }
 
 func TestOpenExplorerBackend_UnreachableDatabaseIsRetried(t *testing.T) {
