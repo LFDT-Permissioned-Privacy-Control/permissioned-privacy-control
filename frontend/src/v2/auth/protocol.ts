@@ -60,9 +60,15 @@ export function session(value: unknown): value is string {
 export function same(a: BrowserSession, b: BrowserSession): boolean {
   return a.actorId === b.actorId && a.browserSessionId === b.browserSessionId
 }
+// OPS issues expiries of at most 300 s from its own clock. The upper bound is a
+// sanity check, not the enforcement point (OPS enforces expiry), so it allows
+// for a browser clock that runs behind the server's.
+const MAX_LIFETIME_SECONDS = 300
+const CLOCK_SKEW_SECONDS = 300
 export function liveExpiry(value: unknown): value is number {
   const now = Date.now() / 1000
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > now && value <= now + 300
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > now &&
+    value <= now + MAX_LIFETIME_SECONDS + CLOCK_SKEW_SECONDS
 }
 export function access(value: unknown): AccessResult {
   const v = object(value, ['accessToken', 'tokenType', 'actorId', 'principalKind', 'provider',

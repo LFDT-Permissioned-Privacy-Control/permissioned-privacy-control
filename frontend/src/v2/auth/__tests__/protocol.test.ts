@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { access, closedJSON, responseJSON } from '../protocol'
+import { access, closedJSON, liveExpiry, responseJSON } from '../protocol'
 
 describe('bounded V2 auth response protocol', () => {
   it('rejects ambiguous duplicate keys, deep structures and trailing material', () => {
@@ -17,6 +17,15 @@ describe('bounded V2 auth response protocol', () => {
       { expiresAt: Math.floor(Date.now() / 1000) + 3600 }, { browserSessionId: '00000000-0000-0000-0000-000000000000' }]) {
       expect(() => access({ ...value, ...change })).toThrow('invalid_response')
     }
+  })
+  it('accepts a full-lifetime expiry from a server whose clock is ahead of the browser', () => {
+    const now = Math.floor(Date.now() / 1000)
+    // The server issues up to 300 s from its own clock; a browser a few seconds behind still accepts it.
+    expect(liveExpiry(now + 300 + 30)).toBe(true)
+    expect(liveExpiry(now + 300 + 299)).toBe(true)
+    // Beyond lifetime plus the clock-skew allowance, and anything already expired, stays refused.
+    expect(liveExpiry(now + 300 + 301)).toBe(false)
+    expect(liveExpiry(now - 1)).toBe(false)
   })
   it('bounds streamed response bytes before JSON parsing and refuses malformed UTF8', async () => {
     const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
