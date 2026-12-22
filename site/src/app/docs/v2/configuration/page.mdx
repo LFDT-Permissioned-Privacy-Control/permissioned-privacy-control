@@ -41,6 +41,34 @@ stores are working. Approval happens in your change process; readiness is
 `/health/ready` on the running server.
 </Callout>
 
+## Calls to wallet addresses
+
+Every call in a transaction needs a rule, including calls to an address that
+has no code, such as a user's wallet. Two rules cover such addresses:
+
+```json
+{ "targetClass": "eoa", "selector": "0x" }
+{ "targetClass": "eoa", "selector": "*", "minDepth": 1, "callTypes": ["call"] }
+```
+
+| Call to an address with no code | Allowed by |
+| --- | --- |
+| Plain transfer (no input), from the signer or from a contract | the first rule |
+| A contract calls it with input, e.g. a payment with an attached memo | the second rule |
+| A top-level transaction with input to it | nothing; always denied |
+| A `staticcall` with input to it | nothing; always denied |
+
+Nothing runs at an address without code, so the second rule reads and changes
+nothing; it keeps contracts working that pay wallets and attach data, as V1
+transactions allowed. Precompiles, wallets with delegated code and registered
+addresses do not match these rules. Any other `eoa` rule is rejected when the
+bundle is prepared.
+
+One difference from V1: V1 refuses an `eth_call` simulation of such a
+transaction, because its read checks have no exception for addresses without
+code. With the second rule, native V2 allows the simulation as well as the
+transaction.
+
 ## Rules that keep this safe
 
 - **Unknown facts grant nothing.** A claim that matches no rule gives no group.

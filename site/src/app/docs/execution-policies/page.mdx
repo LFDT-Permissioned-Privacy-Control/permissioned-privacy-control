@@ -146,6 +146,11 @@ one looks like something a policy covers until you test it.
 - **Conditions apply to whole arguments only**, and only to addresses and unsigned integers.
   Strings, arrays and structs cannot carry a condition, though a function that takes them can
   still be permitted or denied as a whole.
+- **Calls with data to a wallet address are refused.** A policy permits plain transfers to an
+  address with no code, meaning calls with empty input. A contract that calls such an address
+  with input is refused while a policy is active, even though the server without a policy
+  allows it in transactions. Native V2 can permit it for inner calls; see
+  [Configuration as files](/docs/v2/configuration#calls-to-wallet-addresses).
 
 ---
 

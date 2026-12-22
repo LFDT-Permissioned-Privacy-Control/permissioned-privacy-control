@@ -42,11 +42,23 @@ func ImportLegacyNativeV2(snapshot LegacySnapshot, cat Catalog, profile LegacyAd
 	}
 	for i := range p.Bindings {
 		binding := &p.Bindings[i]
+		plainTransfers := false
 		for j := range binding.Allow {
 			if binding.Allow[j].TargetClass == "shared" {
 				minimum := 1
 				binding.Allow[j].MinDepth = &minimum
 			}
+			if binding.Allow[j].TargetClass == "eoa" && binding.Allow[j].Selector == "0x" {
+				plainTransfers = true
+			}
+		}
+		if plainTransfers {
+			// V1 transactions let a contract call an account without code with
+			// any calldata; keep that for inner CALLs only.
+			minimum := 1
+			binding.Allow = append(binding.Allow, FrameRule{
+				TargetClass: "eoa", Selector: "*", MinDepth: &minimum, CallTypes: []CallType{CallTypeCall},
+			})
 		}
 		if !profile.scoped && !admins[binding.Group] {
 			minimum := 1
