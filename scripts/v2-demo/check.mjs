@@ -39,6 +39,38 @@ let stage = 'browser-start', count = 0;
 const passed = label => { count++; console.log('PASS ' + label); };
 const browser = await chromium.launch({ channel: process.env.OPS_TEST_BROWSER_CHANNEL ?? 'chrome', headless: !interactive, slowMo: interactive ? 150 : 0, args: ['--no-proxy-server'] });
 const contexts = [], users = new Map(), failedReads = [];
+// Failure evidence for CI: the outcome of every OPS/Explorer auth request
+// (method, path, status or browser failure, duration) plus a screenshot of
+// each open page. Never headers, bodies, query strings, cookies or tokens.
+const evidence = path.join(root, '.tmp/v2-walkthrough-diagnostics');
+await rm(evidence, { recursive: true, force: true });
+const authEvents = [], authPending = new Map(), contextNames = new Map();
+function authPath(request) {
+  try { const url = new URL(request.url()); return /^\/api\/(v2\/)?auth\//.test(url.pathname) ? url.origin + url.pathname : null; } catch { return null; }
+}
+function track(context, name) {
+  contexts.push(context); contextNames.set(context, name);
+  context.on('request', request => { if (authPath(request)) authPending.set(request, { name, stage, started: Date.now() }); });
+  const settle = (request, outcome) => {
+    const target = authPath(request), started = authPending.get(request); authPending.delete(request);
+    if (target && authEvents.length < 1000) authEvents.push({ context: name, stage: started?.stage ?? stage, method: request.method(), target, ...outcome, ms: started ? Date.now() - started.started : null });
+  };
+  context.on('requestfinished', async request => { let status = null; try { status = (await request.response())?.status() ?? null; } catch { /* closed page */ } settle(request, { status }); });
+  context.on('requestfailed', request => settle(request, { failure: (request.failure()?.errorText ?? 'failed').slice(0, 128) }));
+}
+async function writeFailureEvidence() {
+  await mkdir(evidence, { recursive: true, mode: 0o700 });
+  const pages = [];
+  for (const context of contexts) for (const [index, page] of context.pages().entries()) {
+    const name = contextNames.get(context) + '-' + index;
+    let location = null; try { const url = new URL(page.url()); location = url.origin + url.pathname; } catch { /* about:blank */ }
+    const alerts = await page.getByRole('alert').allTextContents().catch(() => []);
+    pages.push({ name, location, alerts: alerts.map(text => text.slice(0, 512)) });
+    await page.screenshot({ path: path.join(evidence, name + '.png'), fullPage: true, timeout: 10_000 }).catch(() => undefined);
+  }
+  const pending = [...authPending].map(([request, started]) => ({ context: started.name, stage: started.stage, method: request.method(), target: authPath(request), pendingMs: Date.now() - started.started }));
+  await writeFile(path.join(evidence, 'failure.json'), JSON.stringify({ stage, pages, authEvents, pending }, null, 2) + '\n', { mode: 0o600 });
+}
 let readerRevoked = false;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function boundedWait(work, seconds, label) {
@@ -54,7 +86,7 @@ async function json(response, status = 200) {
 async function login(persona, options = {}) {
   stage = 'login-' + persona;
   const context = await browser.newContext({ ignoreHTTPSErrors: true }); // This isolated demo's generated certificate only.
-  contexts.push(context);
+  track(context, persona);
   const page = await context.newPage();
   page.on('response', response => { const url = new URL(response.url()); if (url.origin === runtime.explorerOrigin && url.pathname.startsWith('/api/') && response.status() >= 400 && failedReads.length < 200) failedReads.push({ persona, path: url.pathname, status: response.status() }); });
   if (options.clock) await page.clock.install({ time: new Date() });
@@ -231,7 +263,7 @@ async function uiScreenshot(page, name) {
 async function checkEntryScreens() {
   stage = 'ui-preview-anonymous-explorer';
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
-  contexts.push(context);
+  track(context, 'anonymous-explorer');
   const page = await context.newPage();
   await page.setViewportSize({ width: 1440, height: 1040 });
   const privateReads = [];
@@ -265,7 +297,7 @@ async function checkEntryScreens() {
   passed('fresh Explorer entry uses the V1 prompt; public network setup dispatches no protected reads');
   stage = 'ui-preview-anonymous-ops';
   const opsContext = await browser.newContext({ ignoreHTTPSErrors: true });
-  contexts.push(opsContext);
+  track(opsContext, 'anonymous-ops');
   const opsPage = await opsContext.newPage();
   await opsPage.setViewportSize({ width: 1440, height: 1040 });
   await opsPage.goto(runtime.opsOrigin + '/login');
@@ -694,6 +726,7 @@ try {
   const location = /(check|ui-parity|explorer-data-parity)\.mjs:(\d+):(\d+)/.exec(error?.stack ?? '');
   const operator = error?.name === 'AssertionError' && ['strictEqual', '==', 'deepStrictEqual', 'match'].includes(error.operator) ? ' operator=' + error.operator : '';
   const status = error?.name === 'AssertionError' && typeof error.actual === 'number' && typeof error.expected === 'number' ? ' actual=' + error.actual + ' expected=' + error.expected : '';
+  try { await writeFailureEvidence(); } catch { console.error('Failure evidence is incomplete'); }
   console.error('FAIL native V2 walkthrough stage=' + stage + ' category=' + (error?.name ?? 'Error') + (location ? ' source=' + location[1] + ' line=' + location[2] : '') + operator + status);
   process.exitCode = 1;
 } finally {

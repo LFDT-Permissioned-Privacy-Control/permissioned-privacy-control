@@ -67,6 +67,12 @@ A general Go
 test run without these fixture variables reports those cases as skipped; it
 is not equivalent to this release check. Native V2 CI prepares and runs them.
 
+When the chain and Explorer walkthrough (`make demo-v2-check`) fails, it writes
+evidence to `.tmp/v2-walkthrough-diagnostics/`: a screenshot of each open page
+and, for every sign-in request, its method, path, status or browser failure and
+duration. It never records headers, bodies, query strings, cookies or tokens.
+Native V2 CI uploads that folder as the `native-v2-walkthrough-failure` artifact.
+
 ## Public proving artifacts
 
 The installer extracts only six manifest-selected files for AuthV2 and SigV2.
