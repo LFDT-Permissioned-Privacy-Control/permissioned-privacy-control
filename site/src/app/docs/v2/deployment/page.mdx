@@ -72,6 +72,19 @@ Run these next to the server: the Indexer, the creation observer
 (`ops-creation-observer`) and the retention workers you select. Keep the
 activity spool on durable storage across restarts, with one owner.
 
+Schedule the cleanup commands of the sign-in and SSO stores, for example once
+a minute, each with its retention credential:
+
+```sh
+ops-v2-identity-migrate cleanup --dsn-env OPS_IDENTITY_RETENTION_DSN ...
+ops-v2-sso-migrate cleanup --dsn-env OPS_SSO_RETENTION_DSN ...
+```
+
+Unfinished SSO sign-ins count toward the SSO store limits until its cleanup
+removes them. The server removes expired Privado sign-in challenges itself
+when it admits new ones; the cleanup command removes the rest of the expired
+sign-in rows.
+
 ## Health
 
 | Endpoint | Answer |

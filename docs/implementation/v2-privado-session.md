@@ -155,6 +155,12 @@ family row lock for renewal. Challenge/offer reads are plain immutable reads;
 they require no UPDATE grant. Prepared effects and exact detached snapshots are
 checked, the common family engine creates/rotates, and conditional parent
 deletion consumes the challenge with proof cascade in the same transaction.
+Admitting a new challenge (login or renewal) first deletes up to 256 expired
+challenges of the namespace, any recovery epoch, with proof cascade, under the
+same lock; only then does the stored-row bound apply. Expired challenges
+therefore stop holding the bound without the retention command, while
+unexpired rows of every epoch still count. The retention command removes the
+remaining expired rows.
 No RPC, Groth16 proving/verification, AEAD or signing occurs under these locks.
 Current finite source/time/result checks run immediately before commit and
 credential delivery. Unknown commit returns no reconstructable credentials.

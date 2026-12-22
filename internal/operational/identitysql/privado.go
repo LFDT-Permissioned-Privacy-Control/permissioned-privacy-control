@@ -183,6 +183,20 @@ func (s *Store) ReadPrivadoFamily(ctx context.Context, scope b.Scope, id string)
 	}
 	return f, nil
 }
+
+// expiredChallengeBatch bounds the expired challenges one admission removes.
+const expiredChallengeBatch = 256
+
+// admitChallenge removes up to expiredChallengeBatch expired challenges of the
+// namespace (their offers cascade), so expired rows stop holding the bound
+// without waiting for the retention command, then applies the stored-row
+// bound. The caller holds the namespace Privado lock.
+func admitChallenge(ctx context.Context, tx pgx.Tx, scope b.Scope, now time.Time) error {
+	if _, e := tx.Exec(ctx, `DELETE FROM ops_identity_v2.privado_challenges WHERE request_id IN(SELECT request_id FROM ops_identity_v2.privado_challenges WHERE namespace=$1 AND expires_at<=$2 ORDER BY expires_at,request_id LIMIT $3)`, scope.Namespace.String(), now, expiredChallengeBatch); e != nil {
+		return b.ErrUnavailable
+	}
+	return challengeQuota(ctx, tx, scope)
+}
 func challengeQuota(ctx context.Context, tx pgx.Tx, scope b.Scope) error {
 	var n int64
 	if tx.QueryRow(ctx, `SELECT count(*) FROM(SELECT 1 FROM ops_identity_v2.privado_challenges WHERE namespace=$1 ORDER BY request_id LIMIT 10001)bounded`, scope.Namespace.String()).Scan(&n) != nil {
@@ -228,7 +242,11 @@ func (s *Store) InsertPrivadoLoginChallenge(ctx context.Context, scope b.Scope, 
 	if e = lockPrivadoFlow(ctx, tx, scope); e != nil {
 		return e
 	}
-	if e = challengeQuota(ctx, tx, scope); e != nil {
+	now, e := s.now()
+	if e != nil {
+		return e
+	}
+	if e = admitChallenge(ctx, tx, scope, now); e != nil {
 		return e
 	}
 	if e = checkChallengeCurrent(s, p); e != nil {
@@ -340,7 +358,7 @@ func (s *Store) BeginPrivadoRenewChallenge(ctx context.Context, scope b.Scope, c
 			if e = checkChallengeCurrent(s, p); e != nil {
 				return b.PrivadoBeginCommit{}, e
 			}
-			if e = challengeQuota(ctx, tx, scope); e != nil {
+			if e = admitChallenge(ctx, tx, scope, now); e != nil {
 				return b.PrivadoBeginCommit{}, e
 			}
 			if e = gate(); e != nil {
