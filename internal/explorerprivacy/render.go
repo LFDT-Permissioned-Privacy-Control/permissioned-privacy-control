@@ -707,7 +707,9 @@ func RedactLogs(input LogInput, opts *RedactOpts) ([]Log, error) {
 		selfMatcher = readprivacyabi.NewIndexedSelfMatcher()
 	}
 
-	// Phase 4: apply redactions.
+	// Phase 4: apply redactions. Each contract ABI is parsed once per call;
+	// every log still goes through the viewer's rules and visibility map.
+	layouts := make(readprivacyabi.LogEventLayouts)
 	var result []Log
 	for _, l := range logs {
 		contractAddrLower := strings.ToLower(l.Address)
@@ -781,11 +783,8 @@ func RedactLogs(input LogInput, opts *RedactOpts) ([]Log, error) {
 		} else if resolvedABI != "" {
 			abiForCheck = json.RawMessage(resolvedABI)
 		}
-		if l.Topic0 != nil {
-			if len(abiForCheck) > 0 && !allowDynamicPayload[contractAddr] &&
-				eventHasDynamicNonIndexedParam(abiForCheck, *l.Topic0) {
-				facts.DynamicPayloadDropped = true
-			}
+		if !allowDynamicPayload[contractAddr] && readprivacyabi.EventHasDynamicNonIndexedInputs(layouts.Inputs(abiForCheck, l.Topic0)) {
+			facts.DynamicPayloadDropped = true
 		}
 		// Strict read profile (RD-1299): the same IndexedSelf predicate the RPC
 		// filter applies, on the same ABI. No ABI → never matches.
@@ -901,9 +900,10 @@ func RedactLogs(input LogInput, opts *RedactOpts) ([]Log, error) {
 			// GetBatchVisibilityDetailed, so the two layers zero identical
 			// addresses by construction.
 			topicABI := contractABIs[strings.ToLower(l.Address)]
-			redTopics, redData := RedactLogAddressFields(
+			topicInputs := layouts.Inputs(topicABI, l.Topic0)
+			redTopics, redData := readprivacyabi.RedactLogAddressFieldsInputs(
 				[]*string{l.Topic0, l.Topic1, l.Topic2, l.Topic3},
-				l.Data, topicABI, l.Topic0, visMap,
+				l.Data, topicInputs, visMap,
 			)
 			redacted.Topic0, redacted.Topic1, redacted.Topic2, redacted.Topic3 =
 				redTopics[0], redTopics[1], redTopics[2], redTopics[3]
@@ -921,8 +921,8 @@ func RedactLogs(input LogInput, opts *RedactOpts) ([]Log, error) {
 					setMeta(a, visMap[a])
 				}
 			}
-			if l.Data != "" && l.Topic0 != nil && len(topicABI) > 0 {
-				for _, a := range extractDataAddresses(l.Data, topicABI, l.Topic0) {
+			if l.Data != "" {
+				for _, a := range readprivacyabi.ExtractDataAddressesInputs(l.Data, topicInputs) {
 					setMeta(a, visMap[a])
 				}
 			}
@@ -1031,12 +1031,6 @@ func isViewerInCalldata(data string, linked map[string]bool) bool {
 func collectLogTopics(l Log) []string { return readprivacyabi.CollectLogTopics(l) }
 func extractTopicAddress(topic string) (string, bool) {
 	return readprivacyabi.ExtractTopicAddress(topic)
-}
-func extractDataAddresses(data string, abi json.RawMessage, topic0 *string) []string {
-	return readprivacyabi.ExtractDataAddresses(data, abi, topic0)
-}
-func eventHasDynamicNonIndexedParam(abi json.RawMessage, topic0 string) bool {
-	return readprivacyabi.EventHasDynamicNonIndexedParamJSON(abi, topic0)
 }
 func RedactLogAddressFields(topics []*string, data string, abi json.RawMessage, topic0 *string, visMap VisibilityMap) ([]*string, string) {
 	return readprivacyabi.RedactLogAddressFields(topics, data, abi, topic0, visMap)

@@ -4534,7 +4534,8 @@ func TestEventHasDynamicNonIndexedParam_TypeMatrix(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			topic := eventTopic0(tc.sig)
-			got := eventHasDynamicNonIndexedParam([]byte(tc.abi), topic)
+			inputs := logEventInputs([]byte(tc.abi), &topic)
+			got := eventHasDynamicNonIndexedParam(inputs)
 			if got != tc.expected {
 				t.Errorf("expected %v, got %v", tc.expected, got)
 			}

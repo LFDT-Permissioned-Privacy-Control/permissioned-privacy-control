@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 	"privacy-proxy/internal/explorerdata"
 	"reflect"
 	"strings"
@@ -70,12 +69,21 @@ func RedactTopicAddress(addr string, level VisibilityLevel) string {
 }
 
 func RedactLogAddressFields(topics []*string, data string, contractABI json.RawMessage, topic0 *string, visMap VisibilityMap) ([]*string, string) {
+	var inputs abi.Arguments
+	if data != "" {
+		inputs = LogEventInputs(contractABI, topic0)
+	}
+	return RedactLogAddressFieldsInputs(topics, data, inputs, visMap)
+}
+
+// RedactLogAddressFieldsInputs is RedactLogAddressFields for the matched
+// event's non-indexed inputs.
+func RedactLogAddressFieldsInputs(topics []*string, data string, inputs abi.Arguments, visMap VisibilityMap) ([]*string, string) {
 	redTopics := make([]*string, len(topics))
 	for i, t := range topics {
 		redTopics[i] = RedactTopicField(t, visMap)
 	}
-	redData := RedactLogData(data, contractABI, topic0, visMap)
-	return redTopics, redData
+	return redTopics, RedactLogDataInputs(data, inputs, visMap)
 }
 
 func ExtractLogAddresses(topics []*string, data string, contractABI json.RawMessage, topic0 *string) []string {
@@ -124,27 +132,13 @@ func EventHasDynamicNonIndexedParamJSON(contractABI json.RawMessage, topic0 stri
 	if len(contractABI) == 0 || topic0 == "" {
 		return false
 	}
-	parsed, err := abi.JSON(strings.NewReader(string(contractABI)))
-	if err != nil {
-		return false
-	}
-	topic0Lower := strings.ToLower(topic0)
-	var matched *abi.Event
-	for _, ev := range parsed.Events {
-		sig := "0x" + hex.EncodeToString(crypto.Keccak256([]byte(ev.Sig)))
-		if strings.ToLower(sig) == topic0Lower {
-			ev := ev
-			matched = &ev
-			break
-		}
-	}
-	if matched == nil {
-		return false
-	}
-	for _, inp := range matched.Inputs {
-		if inp.Indexed {
-			continue
-		}
+	return EventHasDynamicNonIndexedInputs(LogEventInputs(contractABI, &topic0))
+}
+
+// EventHasDynamicNonIndexedInputs reports whether any of the matched event's
+// non-indexed inputs has a dynamically sized ABI type.
+func EventHasDynamicNonIndexedInputs(nonIndexed abi.Arguments) bool {
+	for _, inp := range nonIndexed {
 		if isDynamicABIType(inp.Type) {
 			return true
 		}
@@ -156,32 +150,13 @@ func ExtractDataAddresses(data string, contractABI json.RawMessage, topic0 *stri
 	if data == "" || len(contractABI) == 0 || topic0 == nil {
 		return nil
 	}
-	parsedABI, err := abi.JSON(strings.NewReader(string(contractABI)))
-	if err != nil {
-		return nil
-	}
-	// Find the event matching topic0 (keccak256 of its signature).
-	topic0Lower := strings.ToLower(*topic0)
-	var matchedEvent *abi.Event
-	for _, ev := range parsedABI.Events {
-		sig := "0x" + hex.EncodeToString(crypto.Keccak256([]byte(ev.Sig)))
-		if strings.ToLower(sig) == topic0Lower {
-			ev := ev // capture
-			matchedEvent = &ev
-			break
-		}
-	}
-	if matchedEvent == nil {
-		return nil
-	}
-	// Collect non-indexed inputs in declaration order.
-	var nonIndexed []abi.Argument
-	for _, inp := range matchedEvent.Inputs {
-		if !inp.Indexed {
-			nonIndexed = append(nonIndexed, inp)
-		}
-	}
-	if len(nonIndexed) == 0 {
+	return ExtractDataAddressesInputs(data, LogEventInputs(contractABI, topic0))
+}
+
+// ExtractDataAddressesInputs is ExtractDataAddresses for the matched event's
+// non-indexed inputs, in declaration order.
+func ExtractDataAddressesInputs(data string, nonIndexed abi.Arguments) []string {
+	if data == "" || len(nonIndexed) == 0 {
 		return nil
 	}
 
@@ -224,30 +199,13 @@ func RedactLogData(data string, contractABI json.RawMessage, topic0 *string, vis
 	if data == "" || len(contractABI) == 0 || topic0 == nil {
 		return data
 	}
-	parsedABI, err := abi.JSON(strings.NewReader(string(contractABI)))
-	if err != nil {
-		return data
-	}
-	topic0Lower := strings.ToLower(*topic0)
-	var matchedEvent *abi.Event
-	for _, ev := range parsedABI.Events {
-		sig := "0x" + hex.EncodeToString(crypto.Keccak256([]byte(ev.Sig)))
-		if strings.ToLower(sig) == topic0Lower {
-			ev := ev
-			matchedEvent = &ev
-			break
-		}
-	}
-	if matchedEvent == nil {
-		return data
-	}
-	var nonIndexed []abi.Argument
-	for _, inp := range matchedEvent.Inputs {
-		if !inp.Indexed {
-			nonIndexed = append(nonIndexed, inp)
-		}
-	}
-	if len(nonIndexed) == 0 {
+	return RedactLogDataInputs(data, LogEventInputs(contractABI, topic0), visMap)
+}
+
+// RedactLogDataInputs is RedactLogData for the matched event's non-indexed
+// inputs (LogEventInputs or LogEventLayouts.Inputs).
+func RedactLogDataInputs(data string, nonIndexed abi.Arguments, visMap VisibilityMap) string {
+	if data == "" || len(nonIndexed) == 0 {
 		return data
 	}
 

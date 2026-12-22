@@ -1070,8 +1070,14 @@ func redactTopicField(topic *string, visMap VisibilityMap) *string {
 	return readprivacyabi.RedactTopicField(topic, visMap)
 }
 
-// eventHasDynamicNonIndexedParam mirrors rbac.eventHasDynamicNonIndexedParam:
-// reports whether the event matching topic0 in contractABI declares any
+// logEventInputs returns the matched event's non-indexed inputs; see
+// readprivacyabi.LogEventInputs.
+func logEventInputs(contractABI json.RawMessage, topic0 *string) abi.Arguments {
+	return readprivacyabi.LogEventInputs(contractABI, topic0)
+}
+
+// eventHasDynamicNonIndexedParam mirrors rbac.eventHasDynamicNonIndexedParam.
+// It reports whether the matched event declares any
 // non-indexed parameter of a dynamically-sized ABI type (`bytes`,
 // `string`, dynamic arrays / fixed arrays of dynamic types, or tuples
 // containing any dynamic field).
@@ -1085,8 +1091,8 @@ func redactTopicField(topic *string, visMap VisibilityMap) *string {
 // Conservatively returns false on ABI parse failure or unknown topic0
 // — at that point the deny-when-no-ABI gate (RD-889) has already taken
 // over.
-func eventHasDynamicNonIndexedParam(contractABI json.RawMessage, topic0 string) bool {
-	return readprivacyabi.EventHasDynamicNonIndexedParamJSON(contractABI, topic0)
+func eventHasDynamicNonIndexedParam(inputs abi.Arguments) bool {
+	return readprivacyabi.EventHasDynamicNonIndexedInputs(inputs)
 }
 
 // isDynamicABIType mirrors rbac.isDynamicABIType — bytes / string /
@@ -1097,16 +1103,16 @@ func isDynamicABIType(t abi.Type) bool { return readprivacyabi.IsDynamicABIType(
 // extractDataAddresses parses the ABI-encoded Data field of a log and returns the lowercase
 // "0x"-prefixed addresses found in any non-indexed address-typed parameter slots.
 // Returns nil if the ABI cannot be parsed, the event is not found, or no address params exist.
-func extractDataAddresses(data string, contractABI json.RawMessage, topic0 *string) []string {
-	return readprivacyabi.ExtractDataAddresses(data, contractABI, topic0)
+func extractDataAddresses(data string, nonIndexed abi.Arguments) []string {
+	return readprivacyabi.ExtractDataAddressesInputs(data, nonIndexed)
 }
 
 // redactLogData scans the ABI-encoded Data field of a log for non-indexed address parameters
 // and zeros any slot whose address is private (non-Full visibility).
 // Returns the original data unchanged if no ABI is registered, the event is not found,
 // no address fields exist, or the data cannot be decoded.
-func redactLogData(data string, contractABI json.RawMessage, topic0 *string, visMap VisibilityMap) string {
-	return readprivacyabi.RedactLogData(data, contractABI, topic0, visMap)
+func redactLogData(data string, nonIndexed abi.Arguments, visMap VisibilityMap) string {
+	return readprivacyabi.RedactLogDataInputs(data, nonIndexed, visMap)
 }
 
 // RedactLogs applies privacy rules to event logs.
@@ -1239,6 +1245,7 @@ func (r *RedactionEngine) RedactLogsWithOpts(ctx context.Context, logs []Log, vi
 	// ABI resolvable?". When the resolver is not wired, fall back to the
 	// pre-RD-889 ContractStore lookup so legacy tests keep working.
 	contractABIs := make(map[string]json.RawMessage) // address → ABI (nil if not found)
+	eventInputs := make(readprivacyabi.LogEventLayouts)
 	if r.store != nil || r.abiResolver != nil {
 		abiDataAddrMap := make(map[string]bool)
 		for _, l := range logs {
@@ -1253,7 +1260,7 @@ func (r *RedactionEngine) RedactLogsWithOpts(ctx context.Context, logs []Log, vi
 			if len(contractABIs[addrKey]) == 0 {
 				continue
 			}
-			for _, a := range extractDataAddresses(l.Data, contractABIs[addrKey], l.Topic0) {
+			for _, a := range extractDataAddresses(l.Data, eventInputs.Inputs(contractABIs[addrKey], l.Topic0)) {
 				if _, alreadyKnown := visMap[a]; !alreadyKnown {
 					abiDataAddrMap[a] = true
 				}
