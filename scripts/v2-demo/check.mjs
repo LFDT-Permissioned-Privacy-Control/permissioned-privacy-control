@@ -624,8 +624,17 @@ try {
   assert.equal((await bff(users.get('outsider'), '/transactions/' + sharedHash)).status, 403);
   passed('explicit visibleTo sharing reveals only the new transaction to Reader; old private transaction and outsider remain restricted');
   stage = 'native-ui-parity';
-  const parity = await checkNativeUIParity({ users, runtime, privateHash: hash, sharedHash, outputDirectory: directory, nodeRPC, rpc, bff, passed });
-  await writeFile(path.join(directory, 'ui-parity-results.json'), JSON.stringify({ passed: true, ...parity }, null, 2) + '\n', { mode: 0o600 });
+  // A UI-parity failure must not hide the disclosure and revocation results
+  // below: record it, run the remaining cases, then fail the walkthrough.
+  let parityError;
+  try {
+    const parity = await checkNativeUIParity({ users, runtime, privateHash: hash, sharedHash, outputDirectory: directory, nodeRPC, rpc, bff, passed });
+    await writeFile(path.join(directory, 'ui-parity-results.json'), JSON.stringify({ passed: true, ...parity }, null, 2) + '\n', { mode: 0o600 });
+  } catch (error) {
+    parityError = error;
+    console.error('native-ui-parity failed; running the remaining cases before failing the walkthrough');
+  }
+  stage = 'disclosure';
   const caseUrl = await checkDisclosure(admin, deployer, reader, hash);
   stage = 'immutable-config-revision-hot-reload';
   const contractPath = `/addresses/${runtime.targetContract}/contract`;
@@ -655,6 +664,10 @@ try {
   passed('approved immutable revisions revoke and restore the whole Reader grant without restarting OPS or replacing the Reader session');
   await reader.page.goto(runtime.explorerOrigin + '/transactions/' + sharedHash);
   await reader.page.locator('[data-testid=info-row][data-label="Transaction Hash"]').getByText(sharedHash, { exact: true }).waitFor();
+  if (parityError) {
+    stage = 'native-ui-parity';
+    throw parityError;
+  }
   await writeFile(resultsFile, JSON.stringify({ passed: true, cases: count, transaction: hash, receiptBlock: previous.lastBlock, contract: runtime.targetContract, transactionUrl: runtime.explorerOrigin + '/transactions/' + hash, sharedTransaction: sharedHash, sharedTransactionUrl: runtime.explorerOrigin + '/transactions/' + sharedHash, contractUrl: runtime.explorerOrigin + '/addresses/' + runtime.targetContract + '/contract', disclosureUrl: caseUrl, deployerActorId: deployer.access.actorId, applicationNode: 'real-reth', identityState: 'public-controlled-Privado-fixture', receiptEnvelope: 'V1 retained sender/recipient visibility for event-entitled readers' }, null, 2) + '\n', { mode: 0o600 });
   console.log(`PASS ${count} native V2 real-chain walkthrough cases`);
   console.log('Transaction: ' + runtime.explorerOrigin + '/transactions/' + hash);
