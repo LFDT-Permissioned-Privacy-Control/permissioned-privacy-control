@@ -32,12 +32,14 @@ func TestNativeV2EOAAnyInputRuleRequiresNestedCallOnly(t *testing.T) {
 	}
 	one := 1
 	invalid := map[string]FrameRule{
-		"no minDepth":         {TargetClass: "eoa", Selector: "*", CallTypes: []CallType{CallTypeCall}},
-		"minDepth zero":       {TargetClass: "eoa", Selector: "*", MinDepth: &zero, CallTypes: []CallType{CallTypeCall}},
-		"default call types":  {TargetClass: "eoa", Selector: "*", MinDepth: &one},
-		"staticcall included": {TargetClass: "eoa", Selector: "*", MinDepth: &one, CallTypes: []CallType{CallTypeCall, CallTypeStaticCall}},
-		"staticcall only":     {TargetClass: "eoa", Selector: "*", MinDepth: &one, CallTypes: []CallType{CallTypeStaticCall}},
-		"exact selector":      {TargetClass: "eoa", Selector: "0xa9059cbb", MinDepth: &one, CallTypes: []CallType{CallTypeCall}},
+		"no minDepth":           {TargetClass: "eoa", Selector: "*", CallTypes: []CallType{CallTypeCall}},
+		"minDepth zero":         {TargetClass: "eoa", Selector: "*", MinDepth: &zero, CallTypes: []CallType{CallTypeCall}},
+		"default call types":    {TargetClass: "eoa", Selector: "*", MinDepth: &one},
+		"staticcall included":   {TargetClass: "eoa", Selector: "*", MinDepth: &one, CallTypes: []CallType{CallTypeCall, CallTypeStaticCall}},
+		"staticcall only":       {TargetClass: "eoa", Selector: "*", MinDepth: &one, CallTypes: []CallType{CallTypeStaticCall}},
+		"exact selector":        {TargetClass: "eoa", Selector: "0xa9059cbb", MinDepth: &one, CallTypes: []CallType{CallTypeCall}},
+		"nested with upgrade":   {TargetClass: "eoa", Selector: "*", MinDepth: &one, CallTypes: []CallType{CallTypeCall}, AllowUpgrade: true},
+		"transfer with upgrade": {TargetClass: "eoa", Selector: "0x", AllowUpgrade: true},
 	}
 	for name, rule := range invalid {
 		if _, err := ValidateNativeV2(nativeV2Policy(rule), testCatalog(t)); err == nil {

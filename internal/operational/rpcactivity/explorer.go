@@ -72,7 +72,7 @@ func (s *Service) serveExplorer(w http.ResponseWriter, r *http.Request, org stri
 	defer cancel()
 	actor := s.verifiedActor(r.Header.Values("Authorization"))
 	if actor == "" {
-		s.countPreauthRejection()
+		s.countPreauthRejection(r)
 		write(w, http.StatusUnauthorized, []byte(`{"error":{"code":"unauthenticated"}}`))
 		return
 	}

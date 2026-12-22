@@ -12,6 +12,9 @@ func (s *Store) checkAppPrivileges(ctx context.Context) error {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	var unsafe bool
+	// The app role may use only the three disclosure tables. Objects that
+	// belong to an extension (such as views an extension grants to PUBLIC)
+	// are not application data and are not counted.
 	err := s.pool.QueryRow(ctx, `SELECT r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
  OR NOT has_schema_privilege(current_user,'ops_v2','USAGE')
  OR has_schema_privilege(current_user,'ops_v2','CREATE')
@@ -25,6 +28,7 @@ func (s *Store) checkAppPrivileges(ctx context.Context) error {
  OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind IN('r','p','v','m','f')
  AND NOT(n.nspname='ops_v2' AND c.relname IN('disclosure_cases','disclosure_events','disclosure_schema_version'))
+ AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')
  AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
  OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
  OR has_table_privilege(current_user,'ops_v2.disclosure_cases','DELETE,TRUNCATE,REFERENCES,TRIGGER')

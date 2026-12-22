@@ -19,6 +19,7 @@ import (
 	"privacy-proxy/internal/identity"
 	b "privacy-proxy/internal/identitybroker"
 	"privacy-proxy/internal/policybundle"
+	"privacy-proxy/internal/requestbudget"
 )
 
 const Prefix = "/api/v2/auth/"
@@ -234,7 +235,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, 403, "forbidden")
 		return
 	}
-	release, ok := h.admit(w, r.RemoteAddr)
+	release, ok := h.admit(w, requestbudget.Client(r))
 	if !ok {
 		return
 	}

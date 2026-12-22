@@ -15,6 +15,7 @@ import (
 	b "privacy-proxy/internal/identitybroker"
 	"privacy-proxy/internal/identityhttp"
 	"privacy-proxy/internal/operational/ssosql"
+	"privacy-proxy/internal/requestbudget"
 	"privacy-proxy/internal/runtimepolicy"
 	m "privacy-proxy/internal/ssotransaction"
 	"time"
@@ -152,7 +153,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	release, ok := h.broker.TryAdmitHTTP(r.RemoteAddr)
+	release, ok := h.broker.TryAdmitHTTP(requestbudget.Client(r))
 	if !ok {
 		fail(w, 503, "temporarily_unavailable")
 		return

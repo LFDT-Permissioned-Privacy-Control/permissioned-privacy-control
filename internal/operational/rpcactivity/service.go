@@ -214,10 +214,14 @@ func completion(m rpcengine.OperationMetadata, remote string) (activitylog.Compl
 	}
 	return c, nil
 }
-func (s *Service) countPreauthRejection() {
+
+// countPreauthRejection counts a request rejected before authentication. It
+// writes no audit row; a sampled log line (the 1st, 2nd, 4th, ... rejection)
+// names that request's TCP peer and resolved client so a source can be traced.
+func (s *Service) countPreauthRejection(r *http.Request) {
 	n := s.preauthRejected.Add(1)
 	if n != 0 && n&(n-1) == 0 {
-		slog.Info("requests rejected before authentication", "total", n)
+		slog.Info("requests rejected before authentication", "total", n, "peer", requestbudget.Peer(r.RemoteAddr), "client", requestbudget.Client(r))
 	}
 }
 
@@ -262,7 +266,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	defer release()
 	transport := func(status int) {
 		if actor == "" {
-			s.countPreauthRejection()
+			s.countPreauthRejection(r)
 			write(w, status, badTransport)
 			return
 		}
@@ -373,7 +377,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	preflightErr := result.preflight(s)
 	if slot == nil {
 		if c.Outcome != activitylog.Success {
-			s.countPreauthRejection()
+			s.countPreauthRejection(r)
 		}
 		if notificationErr != nil || completionErr != nil || preflightErr != nil || c.ActorID != "" {
 			respond(503, busy)

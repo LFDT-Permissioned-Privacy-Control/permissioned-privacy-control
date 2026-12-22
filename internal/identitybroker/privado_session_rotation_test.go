@@ -252,3 +252,24 @@ func TestBrokerAdmissionReservesSlotsForOtherPeers(t *testing.T) {
 		t.Fatal("broker exceeded its total concurrent limit")
 	}
 }
+
+// The server edge resolves the client behind a trusted ingress and passes a
+// bare address. Each such client keeps its own share of broker slots.
+func TestBrokerAdmissionKeysOnResolvedClientAddresses(t *testing.T) {
+	service, _, _, _, _, _ := evidenceRotationFixture(t, false)
+	for range MaxMultiHTTPInFlight / 2 {
+		release, ok := service.TryAdmitHTTP("203.0.113.1")
+		if !ok {
+			t.Fatal("resolved client rejected below its concurrent limit")
+		}
+		defer release()
+	}
+	if _, ok := service.TryAdmitHTTP("::ffff:203.0.113.1"); ok {
+		t.Fatal("same resolved client received an extra slot")
+	}
+	release, ok := service.TryAdmitHTTP("203.0.113.2")
+	if !ok {
+		t.Fatal("a second client behind the same ingress shared the first client's slots")
+	}
+	release()
+}

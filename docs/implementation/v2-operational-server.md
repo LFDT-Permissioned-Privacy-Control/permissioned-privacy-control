@@ -67,6 +67,7 @@ The main sections are:
 | `protected` | Case-store epoch, historical namespace model era, fixed data-organization node sources and separate administration/render/data-cursor key rings. |
 | `explorerOrganizationId` | Optional validated deployment organization. If omitted, an Explorer request must have exactly one verified mapped organization; ambiguity is denied. |
 | `configurationViewer` | Optional absolute public-source directory, explicit `single`/`folders` layout and trusted whole-project audience. Folder reading stays outside Core and does not activate files. |
+| `ingress` | Optional `trustedProxies`: 1–64 distinct IP addresses or canonical CIDR prefixes. Request admission (the server and broker request budgets and per-client broker concurrency) keys on the right-most `X-Forwarded-For` address that is not a trusted proxy when the TCP peer is trusted, otherwise on the TCP peer. Activity records keep the TCP peer. |
 
 DSNs and private keys are supplied through the named environment variables,
 not literal JSON fields or request parameters. Binary keys use canonical

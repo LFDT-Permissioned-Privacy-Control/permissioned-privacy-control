@@ -117,7 +117,12 @@ func (s *Service) TryAdmitHTTP(remote string) (func(), bool) {
 	if !s.IsMulti() || s.httpSlots == nil {
 		return nil, false
 	}
-	host, _, _ := net.SplitHostPort(remote)
+	// remote is a TCP peer (host:port) or the client address the server edge
+	// resolved behind a trusted ingress. Anything unparseable shares one key.
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
 	addr, _ := netip.ParseAddr(host)
 	addr = addr.Unmap().WithZone("")
 	peers := &s.httpPeers

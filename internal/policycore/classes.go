@@ -96,8 +96,8 @@ func compileClassRule(r FrameRule, cat Catalog, references *codeReferences) (fra
 		// allowed for transactions), but no top-level call and no STATICCALL.
 		nestedCall := r.Selector == "*" && r.MinDepth != nil && *r.MinDepth >= 1 &&
 			len(r.CallTypes) == 1 && r.CallTypes[0] == CallTypeCall
-		if r.Selector != "0x" && !nestedCall {
-			return key, nil, fmt.Errorf("eoa rules require selector 0x for empty calldata, or selector * with minDepth >= 1 and callTypes [call]")
+		if r.Selector != "0x" && !nestedCall || r.AllowUpgrade {
+			return key, nil, fmt.Errorf("eoa rules require selector 0x for empty calldata, or selector * with minDepth >= 1 and callTypes [call], and no allowUpgrade")
 		}
 	case "create":
 		if r.Selector != "*" || len(r.CallTypes) == 0 || r.AllowUpgrade {

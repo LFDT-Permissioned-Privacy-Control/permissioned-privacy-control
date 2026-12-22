@@ -43,7 +43,9 @@ For a verified actor it reserves recorder capacity before the engine runs.
 Capacity rejection performs no business action and writes no completion row.
 Anonymous methods still run through the engine's public-method policy. Approved
 anonymous reads reserve capacity and record their outcome before release.
-Requests rejected before authentication contribute to a counter.
+Requests rejected before authentication write no completion row. They
+contribute to a counter, and a sampled log line (the 1st, 2nd, 4th, ...
+rejection) records that request's TCP peer and resolved admission client.
 
 The engine executes once and returns an opaque result bound to that engine and
 the **same original View**. It captures the actual actor, successfully selected

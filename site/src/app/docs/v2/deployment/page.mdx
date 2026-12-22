@@ -42,6 +42,7 @@ store bindings and every configured adapter.
 | `protected` | Disclosure case store, history model and the key rings for disclosure reads. |
 | `explorerOrganizationId` | Optional. Without it, an Explorer request must map to exactly one verified organization. |
 | `configurationViewer` | Optional. The public configuration folders shown in the admin browser. |
+| `ingress` | Optional. `{"trustedProxies": [...]}`: the IP addresses or CIDR prefixes of the proxies in front of OPS, at most 64. See [Limits per instance](#limits-per-instance). |
 
 DSNs and private keys are never literal fields. `server.json` names the
 environment variable that holds each one; binary keys are unpadded base64url.
@@ -99,12 +100,14 @@ after `/health/ready` answers `204`.
 ## Limits per instance
 
 - RPC and Explorer reads share a budget of 600 requests per 10 seconds per verified principal. Signed preflights and debug traces each have four concurrent slots per principal.
-- OPS accepts up to 2,400 requests per 10 seconds per TCP peer. Sign-in and SSO have a separate 600 requests per minute per peer and eight concurrent requests overall, four per peer.
+- OPS accepts up to 2,400 requests per 10 seconds per client. Sign-in and SSO have a separate 600 requests per minute per client and eight concurrent requests overall, four per client.
 - A node answer of HTTP 429 pauses calls to that node and credential for one second.
 
-Deploy behind a rate-limiting ingress that keys on the original client and buffers request bodies. OPS uses the TCP peer, so requests arriving through the same reverse proxy share its budget. Leave the health routes available independently of traffic admission.
+A client is the TCP peer. Behind a reverse proxy or load balancer, every request would otherwise share the proxy's budget, so list the proxies in `ingress.trustedProxies`. For a request from a listed proxy, OPS takes the client from `X-Forwarded-For`: the right-most address that is not itself a listed proxy. Your proxies must append to `X-Forwarded-For`. List only proxies you operate; OPS ignores `X-Forwarded-For` from any other peer. Activity records keep the TCP peer. Also apply rate limits at the ingress, keyed on the original client, and let it buffer request bodies. Leave the health routes available independently of traffic admission.
 
-OPS counts requests rejected before RPC authentication without storing one audit row per rejection. Monitor the durable activity store and spool, and schedule `ops-activity-admin prune` using the deployment's approved retention cutoff. Keep the required history and verified checkpoints before raising that cutoff.
+OPS does not store an audit row for each request rejected before RPC authentication. It counts them and logs the first, second, fourth, eighth and so on, each line with that request's TCP peer and client, so a burst can be traced to its source.
+
+Monitor the durable activity store and spool, and schedule `ops-activity-admin prune` using the deployment's approved retention cutoff. Keep the required history and verified checkpoints before raising that cutoff. When the activity store reaches its row or byte limit, OPS cannot record activity. `/health/ready` then answers `503`, so the orchestrator stops sending traffic to the instance, and requests that must be recorded are refused until older records are pruned. Alert well before the limit.
 
 ## Indexer network
 
