@@ -3,7 +3,7 @@
   "dependencies": {
     "explorer": {
       "repository": "https://github.com/gateway-fm/ops-explorer.git",
-      "commit": "ede68c8432ce184268d3432427f2bf5bb1b51d83",
+      "commit": "ec4ccc8b9d9d9019cb816a92daa9a4a277fceec7",
       "overrideEnvironment": "OPS_V2_DEMO_EXPLORER_SOURCE"
     },
     "indexer": {
