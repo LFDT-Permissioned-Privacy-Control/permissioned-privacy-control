@@ -1450,19 +1450,6 @@
                 },
                 "type": "object"
             },
-            "privacy-proxy_internal_apimodels.ExplorerABIUpdateResponse": {
-                "properties": {
-                    "address": {
-                        "example": "0x0000000000000000000000000000000000000001",
-                        "type": "string"
-                    },
-                    "success": {
-                        "example": true,
-                        "type": "boolean"
-                    }
-                },
-                "type": "object"
-            },
             "privacy-proxy_internal_apimodels.ExplorerBlockNumberResponse": {
                 "properties": {
                     "number": {
@@ -15312,95 +15299,6 @@
                 ]
             }
         },
-        "/api/v1/explorer/addresses/{address}/abi": {
-            "post": {
-                "description": "Stores the ABI JSON for a contract address. Private network only (serves the explorer backend); not reachable through the public ingress. This is privacy-gated: the write requires FULL visibility of the address for the resolved viewer, so only members of the owning org (or a public contract) may update the ABI; other viewers get 404 (indistinguishable from a missing address). The request body is the raw ABI JSON.",
-                "parameters": [
-                    {
-                        "description": "Contract address (0x-prefixed hex)",
-                        "in": "path",
-                        "name": "address",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "requestBody": {
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "type": "object"
-                            }
-                        },
-                        "text/plain": {
-                            "schema": {
-                                "title": "request",
-                                "type": "object"
-                            }
-                        }
-                    },
-                    "description": "Raw contract ABI JSON (array of ABI entries)",
-                    "required": true
-                },
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/privacy-proxy_internal_apimodels.ExplorerABIUpdateResponse"
-                                }
-                            }
-                        },
-                        "description": "OK"
-                    },
-                    "400": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/privacy-proxy_internal_apimodels.APIError"
-                                }
-                            }
-                        },
-                        "description": "invalid request body"
-                    },
-                    "404": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/privacy-proxy_internal_apimodels.APIError"
-                                }
-                            }
-                        },
-                        "description": "address not found (also returned when the viewer lacks full visibility)"
-                    },
-                    "500": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/privacy-proxy_internal_apimodels.APIError"
-                                }
-                            }
-                        },
-                        "description": "failed to set contract ABI"
-                    },
-                    "503": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/privacy-proxy_internal_apimodels.APIError"
-                                }
-                            }
-                        },
-                        "description": "explorer store not configured"
-                    }
-                },
-                "summary": "Set the ABI for a contract",
-                "tags": [
-                    "Explorer"
-                ]
-            }
-        },
         "/api/v1/explorer/addresses/{address}/balance": {
             "get": {
                 "description": "Returns the current native-token balance of an address as a hex-quantity string (forwarded from eth_getBalance). Private network only (serves the explorer backend); not reachable through the public ingress. Access is privacy-filtered: it requires visibility of the address (else 404), so a viewer cannot probe balances of addresses hidden from them.",
@@ -16164,7 +16062,7 @@
         },
         "/api/v1/explorer/blocks": {
             "get": {
-                "description": "Returns a page of blocks, newest first. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: each block's transactionCount reflects only transactions the viewer may see. When INDEXER_URL is set, a privacy-filtered transactionCount is 0 for a block with more than 20,000 transactions.",
+                "description": "Returns a page of blocks, newest first. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: each block's transactionCount reflects only transactions the viewer may see. A privacy-filtered transactionCount is 0 for a block with more than 20,000 transactions.",
                 "parameters": [
                     {
                         "description": "Max blocks to return",
@@ -16227,7 +16125,7 @@
         },
         "/api/v1/explorer/blocks/hash/{hash}": {
             "get": {
-                "description": "Returns a single block by its hash. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, when INDEXER_URL is set, for a block with more than 20,000 transactions).",
+                "description": "Returns a single block by its hash. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, for a block with more than 20,000 transactions).",
                 "parameters": [
                     {
                         "description": "Block hash (0x-prefixed)",
@@ -16330,7 +16228,7 @@
         },
         "/api/v1/explorer/blocks/{number}": {
             "get": {
-                "description": "Returns a single block by number. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, when INDEXER_URL is set, for a block with more than 20,000 transactions).",
+                "description": "Returns a single block by number. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, for a block with more than 20,000 transactions).",
                 "parameters": [
                     {
                         "description": "Block number",
@@ -16402,7 +16300,7 @@
         },
         "/api/v1/explorer/blocks/{number}/internal": {
             "get": {
-                "description": "Returns the internal (trace) transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames fully hidden from the viewer are dropped and surviving rows are redacted per the viewer's visibility. The list covers every frame of the block, and is empty when the Indexer has pruned the block from its history. When INDEXER_URL is set, a block with more than 20,000 frames answers 500 instead of a partial list.",
+                "description": "Returns the internal (trace) transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames fully hidden from the viewer are dropped and surviving rows are redacted per the viewer's visibility. The list covers every frame of the block, and is empty when the Indexer has pruned the block from its history. A block with more than 20,000 frames answers 500 instead of a partial list.",
                 "parameters": [
                     {
                         "description": "Block number",
@@ -16467,7 +16365,7 @@
         },
         "/api/v1/explorer/blocks/{number}/transactions": {
             "get": {
-                "description": "Returns the transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transactions the viewer cannot see are dropped and surviving rows are redacted per the viewer's visibility. A transaction may also be kept because of one of its token transfers (for example a transfer into a contract the viewer manages); such a row shows no address the viewer could not already see. The list covers every transaction of the block, and is empty when the Indexer has pruned the block from its history. When INDEXER_URL is set, a block with more than 20,000 transactions answers 500 instead of a partial list.",
+                "description": "Returns the transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transactions the viewer cannot see are dropped and surviving rows are redacted per the viewer's visibility. A transaction may also be kept because of one of its token transfers (for example a transfer into a contract the viewer manages); such a row shows no address the viewer could not already see. The list covers every transaction of the block, and is empty when the Indexer has pruned the block from its history. A block with more than 20,000 transactions answers 500 instead of a partial list.",
                 "parameters": [
                     {
                         "description": "Block number",
@@ -17934,7 +17832,7 @@
         },
         "/api/v1/explorer/transactions/{hash}/internal": {
             "get": {
-                "description": "Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant. The list holds every frame of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 frames answers 500 instead of a partial list.",
+                "description": "Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant. The list holds every frame of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. A transaction with more than 20,000 frames answers 500 instead of a partial list.",
                 "parameters": [
                     {
                         "description": "Transaction hash (0x-prefixed)",
@@ -17989,7 +17887,7 @@
         },
         "/api/v1/explorer/transactions/{hash}/logs": {
             "get": {
-                "description": "Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered. The list holds every log of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 logs answers 500 instead of a partial list.",
+                "description": "Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered. The list holds every log of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. A transaction with more than 20,000 logs answers 500 instead of a partial list.",
                 "parameters": [
                     {
                         "description": "Transaction hash (0x-prefixed)",
@@ -18076,7 +17974,7 @@
         },
         "/api/v1/explorer/transactions/{hash}/transfers": {
             "get": {
-                "description": "Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility. The list holds every transfer of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 transfers answers 500 instead of a partial list.",
+                "description": "Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility. The list holds every transfer of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. A transaction with more than 20,000 transfers answers 500 instead of a partial list.",
                 "parameters": [
                     {
                         "description": "Transaction hash (0x-prefixed)",

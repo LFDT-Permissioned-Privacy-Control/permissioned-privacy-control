@@ -9,7 +9,6 @@ import (
 func ptr(s string) *string { return &s }
 
 func TestMatchesFilter(t *testing.T) {
-	hidden := []string{"0xaaa", "0xbbb"}
 	visible := []string{"0xccc"}
 	visibleHashes := []string{"0xspecial"}
 
@@ -26,94 +25,46 @@ func TestMatchesFilter(t *testing.T) {
 			want:   true,
 		},
 		{
-			name:   "inactive filter passes",
-			tx:     &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: ptr("0xbbb")},
+			name:   "zero-value filter is an empty allowlist → fail closed",
+			tx:     &explorer.Transaction{Hash: "0x1", From: "0xccc", To: ptr("0xccc")},
 			filter: &explorer.VisibilityFilter{},
+			want:   false,
+		},
+		{
+			name:   "participant in allowlist → included",
+			tx:     &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: ptr("0xccc")},
+			filter: &explorer.VisibilityFilter{VisibleAddresses: visible},
 			want:   true,
 		},
 		{
-			name: "blocklist: both sides hidden → excluded",
-			tx:   &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: ptr("0xbbb")},
-			filter: &explorer.VisibilityFilter{
-				HiddenAddresses: hidden,
-			},
-			want: false,
+			name:   "no participant in allowlist → excluded",
+			tx:     &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: ptr("0xbbb")},
+			filter: &explorer.VisibilityFilter{VisibleAddresses: visible},
+			want:   false,
 		},
 		{
-			name: "blocklist: only one side hidden → included",
-			tx:   &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: ptr("0xccc")},
-			filter: &explorer.VisibilityFilter{
-				HiddenAddresses: hidden,
-			},
-			want: true,
+			name:   "contract creation from an allowed sender → included",
+			tx:     &explorer.Transaction{Hash: "0x1", From: "0xccc", To: nil},
+			filter: &explorer.VisibilityFilter{VisibleAddresses: visible},
+			want:   true,
 		},
 		{
-			name: "blocklist: contract creation from hidden → excluded",
-			tx:   &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: nil},
-			filter: &explorer.VisibilityFilter{
-				HiddenAddresses: hidden,
-			},
-			want: false,
+			name:   "contract creation from another sender → excluded",
+			tx:     &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: nil},
+			filter: &explorer.VisibilityFilter{VisibleAddresses: visible},
+			want:   false,
 		},
 		{
-			name: "blocklist: contract creation from visible → included",
-			tx:   &explorer.Transaction{Hash: "0x1", From: "0xccc", To: nil},
-			filter: &explorer.VisibilityFilter{
-				HiddenAddresses: hidden,
-			},
-			want: true,
+			name:   "visibleTxHashes overrides empty allowlist",
+			tx:     &explorer.Transaction{Hash: "0xspecial", From: "0xaaa", To: ptr("0xbbb")},
+			filter: &explorer.VisibilityFilter{VisibleTxHashes: visibleHashes},
+			want:   true,
 		},
 		{
-			name: "visibleTxHashes wins over blocklist",
-			tx:   &explorer.Transaction{Hash: "0xspecial", From: "0xaaa", To: ptr("0xbbb")},
-			filter: &explorer.VisibilityFilter{
-				HiddenAddresses: hidden,
-				VisibleTxHashes: visibleHashes,
-			},
-			want: true,
-		},
-		{
-			name: "allowlist: participant in allowlist → included",
-			tx:   &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: ptr("0xccc")},
-			filter: &explorer.VisibilityFilter{
-				AllPrivate:       true,
-				VisibleAddresses: visible,
-			},
-			want: true,
-		},
-		{
-			name: "allowlist: no participant in allowlist → excluded",
-			tx:   &explorer.Transaction{Hash: "0x1", From: "0xaaa", To: ptr("0xbbb")},
-			filter: &explorer.VisibilityFilter{
-				AllPrivate:       true,
-				VisibleAddresses: visible,
-			},
-			want: false,
-		},
-		{
-			name: "allowlist: empty visible + no hash overrides → fail closed",
-			tx:   &explorer.Transaction{Hash: "0x1", From: "0xccc", To: ptr("0xccc")},
-			filter: &explorer.VisibilityFilter{
-				AllPrivate: true,
-			},
-			want: false,
-		},
-		{
-			name: "allowlist: visibleTxHashes overrides empty allowlist",
-			tx:   &explorer.Transaction{Hash: "0xspecial", From: "0xaaa", To: ptr("0xbbb")},
-			filter: &explorer.VisibilityFilter{
-				AllPrivate:      true,
-				VisibleTxHashes: visibleHashes,
-			},
-			want: true,
-		},
-		{
-			name: "case insensitive address match",
-			tx:   &explorer.Transaction{Hash: "0x1", From: "0xAAA", To: ptr("0xBBB")},
-			filter: &explorer.VisibilityFilter{
-				HiddenAddresses: hidden, // already lowercase
-			},
-			want: false,
+			name:   "case insensitive address match",
+			tx:     &explorer.Transaction{Hash: "0x1", From: "0xCCC", To: ptr("0xBBB")},
+			filter: &explorer.VisibilityFilter{VisibleAddresses: visible}, // already lowercase
+			want:   true,
 		},
 	}
 
@@ -133,7 +84,7 @@ func TestFilterTxs(t *testing.T) {
 		{Hash: "0x2", From: "0xccc", To: ptr("0xaaa")}, // included
 		{Hash: "0x3", From: "0xaaa", To: ptr("0xaaa")}, // excluded
 	}
-	filter := &explorer.VisibilityFilter{HiddenAddresses: []string{"0xaaa", "0xbbb"}}
+	filter := &explorer.VisibilityFilter{VisibleAddresses: []string{"0xccc"}}
 	got := filterTxs(txs, filter)
 	if len(got) != 1 || got[0].Hash != "0x2" {
 		t.Errorf("filterTxs() = %+v, want 1 element with hash=0x2", got)

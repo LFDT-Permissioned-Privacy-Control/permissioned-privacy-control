@@ -22,7 +22,6 @@ func TestRedactOptsFromFilter_ListedTxHashesAreOnlyGenuineListings(t *testing.T)
 	listed := "0x" + strings.Repeat("aa", 32)
 	union := "0x" + strings.Repeat("bb", 32)
 	filter := &explorer.VisibilityFilter{
-		AllPrivate:      true,
 		VisibleTxHashes: []string{listed, union},
 		ListedTxHashes:  []string{strings.ToUpper(listed[:2]) + listed[2:]},
 	}

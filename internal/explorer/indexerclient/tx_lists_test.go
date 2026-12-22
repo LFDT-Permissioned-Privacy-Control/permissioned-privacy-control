@@ -803,7 +803,7 @@ func TestGetTransactionsByBlock_ChecksTheBlockAfterAWalk(t *testing.T) {
 // the block pages fail safe to 0 for a count they cannot establish, and the
 // blocks list must not fail for one oversized block. Other errors still fail.
 func TestGetBlockTransactionCountFiltered_OverCapCountsZero(t *testing.T) {
-	filter := &explorer.VisibilityFilter{AllPrivate: true, VisibleAddresses: []string{txListSender}}
+	filter := &explorer.VisibilityFilter{VisibleAddresses: []string{txListSender}}
 	ctx := context.Background()
 	fake := txListFake{n: MaxTxListRows + 1, block: 500, clamp: 100}
 	n, err := (&Backend{client: &fake}).GetBlockTransactionCountFiltered(ctx, fake.block, filter)

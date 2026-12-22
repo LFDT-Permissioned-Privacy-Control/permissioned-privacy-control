@@ -128,7 +128,6 @@ func (s *Server) bindExplorerEndpoints(rg, writes *gin.RouterGroup) {
 	rg.GET("/addresses/:address/logs", s.getExplorerAddressLogs)
 	rg.GET("/addresses/:address/contract", s.getExplorerAddressContract)
 	rg.GET("/addresses/:address/is-contract", s.getExplorerAddressIsContract)
-	writes.POST("/addresses/:address/abi", s.updateExplorerAddressABI)
 
 	// Logs
 	rg.GET("/logs", s.getExplorerLogs)
@@ -394,7 +393,7 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 	viewerDID := s.getViewerDIDFromRequest(c)
 	// View-as is organization-pinned. Its target's global private totals
 	// are not part of that view; only public chain statistics can be used.
-	filter := &explorer.VisibilityFilter{AllPrivate: true}
+	filter := &explorer.VisibilityFilter{}
 	if !isImpersonating(c) {
 		var scopeErr error
 		filter, scopeErr = s.buildChainStatsVisibility(statsCtx, viewerDID)
@@ -425,7 +424,7 @@ func (s *Server) getExplorerStats(c *gin.Context) {
 // scoped totals unavailable, instead of counting a narrower filter.
 func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string) (*explorer.VisibilityFilter, error) {
 	viewerIsAdmin, err := s.viewerAdminStatus(ctx, viewerDID)
-	filter := &explorer.VisibilityFilter{AllPrivate: true}
+	filter := &explorer.VisibilityFilter{}
 	if err == nil {
 		filter, err = s.resolveVisibilityFilter(ctx, viewerDID, viewerIsAdmin)
 	}
@@ -433,7 +432,7 @@ func (s *Server) buildChainStatsVisibility(ctx context.Context, viewerDID string
 		err = ctx.Err()
 	}
 	if err != nil {
-		return &explorer.VisibilityFilter{AllPrivate: true}, err
+		return &explorer.VisibilityFilter{}, err
 	}
 	filter.ChainStatsVisibilityKnown = true
 	return filter, nil
@@ -470,7 +469,7 @@ func clampExplorerOffset(offset int) int {
 // getExplorerBlocks returns a page of recent blocks, newest first.
 //
 // @Summary      List recent blocks
-// @Description  Returns a page of blocks, newest first. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: each block's transactionCount reflects only transactions the viewer may see. When INDEXER_URL is set, a privacy-filtered transactionCount is 0 for a block with more than 20,000 transactions.
+// @Description  Returns a page of blocks, newest first. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: each block's transactionCount reflects only transactions the viewer may see. A privacy-filtered transactionCount is 0 for a block with more than 20,000 transactions.
 // @Tags         Explorer
 // @Produce      json
 // @Param        limit query int false "Max blocks to return" default(25)
@@ -509,7 +508,7 @@ func (s *Server) getExplorerBlocks(c *gin.Context) {
 // getExplorerBlock returns a single block by its number.
 //
 // @Summary      Get block by number
-// @Description  Returns a single block by number. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, when INDEXER_URL is set, for a block with more than 20,000 transactions).
+// @Description  Returns a single block by number. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, for a block with more than 20,000 transactions).
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
@@ -557,7 +556,7 @@ func (s *Server) getExplorerBlock(c *gin.Context) {
 // getExplorerBlockByHash returns a single block by its hash.
 //
 // @Summary      Get block by hash
-// @Description  Returns a single block by its hash. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, when INDEXER_URL is set, for a block with more than 20,000 transactions).
+// @Description  Returns a single block by its hash. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: the block's transactionCount reflects only transactions the viewer may see, and is 0 when that count cannot be established (for example, for a block with more than 20,000 transactions).
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Block hash (0x-prefixed)"
@@ -675,11 +674,9 @@ func (s *Server) resolveVisibilityFilter(ctx context.Context, viewerDID string, 
 	// Combine to get all known addresses
 	allAddrs := append(orgAddrs, userAddrs...)
 
-	// Even with no known addresses, we still need AllPrivate=true to hide
-	// everything by default. With an empty visible list, no txs are shown.
-	filter := &explorer.VisibilityFilter{
-		AllPrivate: true,
-	}
+	// Even with no known addresses the filter hides everything by default:
+	// with an empty allowlist, no txs are shown.
+	filter := &explorer.VisibilityFilter{}
 
 	if len(allAddrs) == 0 {
 		return filter, errors.Join(lookupErrs...)
@@ -1402,7 +1399,7 @@ func (s *Server) indexExplorerBlock(c *gin.Context) {
 // getExplorerBlockTransactions returns the transactions in a block.
 //
 // @Summary      Transactions in a block
-// @Description  Returns the transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transactions the viewer cannot see are dropped and surviving rows are redacted per the viewer's visibility. A transaction may also be kept because of one of its token transfers (for example a transfer into a contract the viewer manages); such a row shows no address the viewer could not already see. The list covers every transaction of the block, and is empty when the Indexer has pruned the block from its history. When INDEXER_URL is set, a block with more than 20,000 transactions answers 500 instead of a partial list.
+// @Description  Returns the transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transactions the viewer cannot see are dropped and surviving rows are redacted per the viewer's visibility. A transaction may also be kept because of one of its token transfers (for example a transfer into a contract the viewer manages); such a row shows no address the viewer could not already see. The list covers every transaction of the block, and is empty when the Indexer has pruned the block from its history. A block with more than 20,000 transactions answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
@@ -1450,7 +1447,7 @@ func (s *Server) getExplorerBlockTransactions(c *gin.Context) {
 // getExplorerBlockInternalTxs returns the internal transactions in a block.
 //
 // @Summary      Internal transactions in a block
-// @Description  Returns the internal (trace) transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames fully hidden from the viewer are dropped and surviving rows are redacted per the viewer's visibility. The list covers every frame of the block, and is empty when the Indexer has pruned the block from its history. When INDEXER_URL is set, a block with more than 20,000 frames answers 500 instead of a partial list.
+// @Description  Returns the internal (trace) transactions contained in a block. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames fully hidden from the viewer are dropped and surviving rows are redacted per the viewer's visibility. The list covers every frame of the block, and is empty when the Indexer has pruned the block from its history. A block with more than 20,000 frames answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        number path int true "Block number"
@@ -1603,7 +1600,7 @@ func (s *Server) getExplorerTransactionsPaginated(c *gin.Context) {
 // getExplorerTransactionInternal returns the internal transactions of a tx.
 //
 // @Summary      Internal transactions for a transaction
-// @Description  Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant. The list holds every frame of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 frames answers 500 instead of a partial list.
+// @Description  Returns the internal (trace) frames of a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: frames are redacted per the viewer's visibility, with the parent transaction's own counterparties revealed only to a viewer who is themselves a parent participant. The list holds every frame of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. A transaction with more than 20,000 frames answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
@@ -1660,7 +1657,7 @@ func (s *Server) getExplorerTransactionInternal(c *gin.Context) {
 // getExplorerTransactionTransfers returns the token transfers of a tx.
 //
 // @Summary      Token transfers for a transaction
-// @Description  Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility. The list holds every transfer of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 transfers answers 500 instead of a partial list.
+// @Description  Returns the token transfers emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. The response is privacy-filtered for the resolved viewer: transfers are redacted per the viewer's visibility. The list holds every transfer of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. A transaction with more than 20,000 transfers answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
@@ -1703,7 +1700,7 @@ func (s *Server) getExplorerTransactionTransfers(c *gin.Context) {
 // getExplorerTransactionLogs returns the event logs of a tx.
 //
 // @Summary      Event logs for a transaction
-// @Description  Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered. The list holds every log of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. When INDEXER_URL is set, a transaction with more than 20,000 logs answers 500 instead of a partial list.
+// @Description  Returns the event logs emitted by a transaction. Private network only (serves the explorer backend); not reachable through the public ingress. Logs follow each emitting contract's event access rules. A sender or recipient can see permitted parent-transaction logs. Where a contract enables visibleTo unlock, an eligible viewer listed on this transaction receives its matching logs with full event payloads, including embedded addresses; eligibility requires an in-org grant through a non-default, non-system group, or org-admin membership without a grant. Other contracts and transactions remain separately filtered. The list holds every log of the transaction, and is empty when the Indexer has pruned the transaction's block from its history. A transaction with more than 20,000 logs answers 500 instead of a partial list.
 // @Tags         Explorer
 // @Produce      json
 // @Param        hash path string true "Transaction hash (0x-prefixed)"
@@ -2216,54 +2213,6 @@ func (s *Server) getExplorerAddressIsContract(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"is_contract": isContract})
-}
-
-// updateExplorerAddressABI stores a contract ABI for an address.
-//
-// @Summary      Set the ABI for a contract
-// @Description  Stores the ABI JSON for a contract address. Private network only (serves the explorer backend); not reachable through the public ingress. This is privacy-gated: the write requires FULL visibility of the address for the resolved viewer, so only members of the owning org (or a public contract) may update the ABI; other viewers get 404 (indistinguishable from a missing address). The request body is the raw ABI JSON.
-// @Tags         Explorer
-// @Accept       json
-// @Produce      json
-// @Param        address path string true "Contract address (0x-prefixed hex)"
-// @Param        request body object true "Raw contract ABI JSON (array of ABI entries)"
-// @Success      200 {object} apimodels.ExplorerABIUpdateResponse
-// @Failure      400 {object} apimodels.APIError "invalid request body"
-// @Failure      404 {object} apimodels.APIError "address not found (also returned when the viewer lacks full visibility)"
-// @Failure      500 {object} apimodels.APIError "failed to set contract ABI"
-// @Failure      503 {object} apimodels.APIError "explorer store not configured"
-// @Router       /api/v1/explorer/addresses/{address}/abi [post]
-func (s *Server) updateExplorerAddressABI(c *gin.Context) {
-	if s.explorerStore == nil {
-		respondServiceUnavailable(c, "explorer store not configured")
-		return
-	}
-	address := strings.ToLower(c.Param("address"))
-
-	// Require full visibility: only org members (or public contracts) may update ABI.
-	// This prevents unauthorized writes to private org contracts.
-	viewerDID := s.getViewerDIDFromRequest(c)
-	visibility := s.calculateAddressVisibilityWithDID(c.Request.Context(), viewerDID, address)
-	if visibility.Level != VisibilityFull {
-		respondNotFound(c, "address not found")
-		return
-	}
-
-	var body json.RawMessage
-	if err := c.ShouldBindJSON(&body); err != nil {
-		respondBadRequestAndLog(c, "invalid request body",
-			"explorer: updateExplorerAddressABI invalid body",
-			"address", address, "err", err)
-		return
-	}
-
-	if err := s.explorerStore.SetContractABI(c.Request.Context(), address, body); err != nil {
-		respondInternalErrorAndLog(c, "failed to set contract ABI",
-			"explorer: SetContractABI failed",
-			"address", address, "err", err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "address": address})
 }
 
 // --- Logs ---

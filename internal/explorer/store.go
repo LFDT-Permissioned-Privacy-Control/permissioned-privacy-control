@@ -3,7 +3,6 @@ package explorer
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -400,32 +399,6 @@ func (s *Store) GetLatestBlockNumber(ctx context.Context) (uint64, error) {
 	return num, err
 }
 
-// GetTransactionsPaginated returns transactions with offset-based pagination.
-func (s *Store) GetTransactionsPaginated(ctx context.Context, page, pageSize int) ([]Transaction, int64, error) {
-	var total int64
-	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM transactions").Scan(&total)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	offset := (page - 1) * pageSize
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT t.hash, t.block_number, b.timestamp, t.tx_index, t.from_address, t.to_address, t.value::text,
-			t.gas_used, t.gas_price, t.gas_limit, t.max_fee_per_gas, t.max_priority_fee_per_gas, t.nonce,
-			t.tx_type, t.input_data, t.status, t.error, t.revert_reason, t.created_at
-		FROM transactions t
-		JOIN blocks b ON t.block_number = b.number
-		ORDER BY t.block_number DESC, t.tx_index DESC
-		LIMIT $1 OFFSET $2`, pageSize, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	txs, err := s.scanTransactions(rows)
-	return txs, total, err
-}
-
 const txCategorySelectCols = `,
 		t.value > 0 AS is_coin_transfer,
 		(t.to_address IS NOT NULL AND LENGTH(t.input_data) > 2 AND EXISTS(SELECT 1 FROM contracts c WHERE LOWER(c.address) = LOWER(t.to_address))) AS is_contract_call,
@@ -499,48 +472,16 @@ func (s *Store) GetTransactionsWithCategories(ctx context.Context, limit int, be
 	return s.scanTransactionsWithCategories(rows)
 }
 
-// GetTransactionsPaginatedWithCategories returns paginated transactions with categories computed inline.
-func (s *Store) GetTransactionsPaginatedWithCategories(ctx context.Context, page, pageSize int) ([]Transaction, int64, error) {
-	var total int64
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM transactions").Scan(&total); err != nil {
-		return nil, 0, err
-	}
-
-	offset := (page - 1) * pageSize
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT t.hash, t.block_number, b.timestamp, t.tx_index, t.from_address, t.to_address, t.value::text,
-			t.gas_used, t.gas_price, t.gas_limit, t.max_fee_per_gas, t.max_priority_fee_per_gas, t.nonce,
-			t.tx_type, t.input_data, t.status, t.error, t.revert_reason, t.created_at`+txCategorySelectCols+`
-		FROM transactions t
-		JOIN blocks b ON t.block_number = b.number
-		ORDER BY t.block_number DESC, t.tx_index DESC
-		LIMIT $1 OFFSET $2`, pageSize, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	txs, err := s.scanTransactionsWithCategories(rows)
-	return txs, total, err
-}
-
-// VisibilityFilter contains addresses that should be excluded from transaction queries.
-// Two modes:
-//
-//  1. Blocklist mode (AllPrivate=false): HiddenAddresses are excluded.
-//     Transactions are excluded when both from AND to are hidden,
-//     or contract creation (to IS NULL) with from in hidden.
-//
-//  2. Allowlist mode (AllPrivate=true): VisibleAddresses are the only ones allowed.
-//     Transactions are excluded unless at least one participant is in the allowlist.
+// VisibilityFilter is the viewer's allowlist for transaction queries: a
+// transaction is kept only if at least one participant is in
+// VisibleAddresses. A non-nil filter with an empty allowlist keeps nothing
+// (fail closed).
 //
 // VisibleTxHashes provides an additional override: transactions whose hash appears
 // in this list are always visible regardless of address-based filtering. This is
 // used by the visibleTo feature to surface shared transactions in regular views.
 type VisibilityFilter struct {
-	HiddenAddresses  []string // blocklist mode: addresses with VisibilityHidden or VisibilityRedacted
-	AllPrivate       bool     // when true, use allowlist mode (VisibleAddresses)
-	VisibleAddresses []string // allowlist mode: addresses with VisibilityFull
+	VisibleAddresses []string // addresses with VisibilityFull
 	// VisibleTxHashes are tx hashes whose rows are always kept: genuine
 	// visibleTo shares plus the RD-1009 transfer-participant union. Keeping a
 	// row reveals nothing by itself (RD-1316); see ListedTxHashes.
@@ -559,15 +500,11 @@ type VisibilityFilter struct {
 	ChainStatsVisibilityKnown bool
 }
 
-// isFilterActive returns true if the filter has any effect.
+// isFilterActive returns true if the filter has any effect. Every non-nil
+// filter is an allowlist and is active, even with an empty allowlist (which
+// hides everything).
 func isFilterActive(filter *VisibilityFilter) bool {
-	if filter == nil {
-		return false
-	}
-	if filter.AllPrivate {
-		return true // allowlist mode is always active (even with empty visible list = hide everything)
-	}
-	return len(filter.HiddenAddresses) > 0
+	return filter != nil
 }
 
 // visibilityWhereClause builds the SQL WHERE clause for visibility filtering.
@@ -582,44 +519,34 @@ func visibilityWhereClause(filter *VisibilityFilter, argIdx int) (string, []any,
 		return "", nil, argIdx
 	}
 
-	if filter.AllPrivate {
-		visible := normalizeAddrs(filter.VisibleAddresses)
-		// Allowlist mode: only show transactions where at least one participant is visible.
-		// If VisibleAddresses is empty and no VisibleTxHashes, no transactions are shown
-		// (fully private network with no viewer access). This is correct — fail closed.
-		if len(visible) == 0 && len(filter.VisibleTxHashes) == 0 {
-			return " AND FALSE", nil, argIdx
-		}
-
-		// Build clause: show tx if from OR to is in visible set, OR hash is in VisibleTxHashes.
-		var parts []string
-		var args []any
-
-		if len(visible) > 0 {
-			parts = append(parts, fmt.Sprintf(
-				"t.from_address = ANY($%d) OR t.to_address = ANY($%d)",
-				argIdx, argIdx))
-			args = append(args, visible)
-			argIdx++
-		}
-
-		if len(filter.VisibleTxHashes) > 0 {
-			parts = append(parts, fmt.Sprintf("t.hash = ANY($%d)", argIdx))
-			args = append(args, filter.VisibleTxHashes)
-			argIdx++
-		}
-
-		clause := " AND (" + strings.Join(parts, " OR ") + ")"
-		return clause, args, argIdx
+	visible := normalizeAddrs(filter.VisibleAddresses)
+	// Allowlist mode: only show transactions where at least one participant is visible.
+	// If VisibleAddresses is empty and no VisibleTxHashes, no transactions are shown
+	// (fully private network with no viewer access). This is correct — fail closed.
+	if len(visible) == 0 && len(filter.VisibleTxHashes) == 0 {
+		return " AND FALSE", nil, argIdx
 	}
 
-	// Blocklist mode (legacy): exclude txs where both sides are hidden. LOWER()
-	// stays here: a mixed-case row must still be excluded (fail closed).
-	clause := fmt.Sprintf(` AND NOT (
-		(t.to_address IS NULL AND LOWER(t.from_address) = ANY($%d))
-		OR (LOWER(t.from_address) = ANY($%d) AND LOWER(t.to_address) = ANY($%d))
-	)`, argIdx, argIdx, argIdx)
-	return clause, []any{normalizeAddrs(filter.HiddenAddresses)}, argIdx + 1
+	// Build clause: show tx if from OR to is in visible set, OR hash is in VisibleTxHashes.
+	var parts []string
+	var args []any
+
+	if len(visible) > 0 {
+		parts = append(parts, fmt.Sprintf(
+			"t.from_address = ANY($%d) OR t.to_address = ANY($%d)",
+			argIdx, argIdx))
+		args = append(args, visible)
+		argIdx++
+	}
+
+	if len(filter.VisibleTxHashes) > 0 {
+		parts = append(parts, fmt.Sprintf("t.hash = ANY($%d)", argIdx))
+		args = append(args, filter.VisibleTxHashes)
+		argIdx++
+	}
+
+	clause := " AND (" + strings.Join(parts, " OR ") + ")"
+	return clause, args, argIdx
 }
 
 // GetTransactionsFiltered returns transactions with visibility filtering applied at SQL level.
@@ -1292,13 +1219,6 @@ func (s *Store) IsContract(ctx context.Context, address string) (bool, error) {
 		return false, nil
 	}
 	return exists, err
-}
-
-// SetContractABI updates the ABI for an existing contract.
-func (s *Store) SetContractABI(ctx context.Context, address string, abi json.RawMessage) error {
-	address = strings.ToLower(address)
-	_, err := s.db.ExecContext(ctx, `UPDATE contracts SET abi = $1 WHERE LOWER(address) = $2`, abi, address)
-	return err
 }
 
 // GetTokens returns tokens with pagination and optional type filter.

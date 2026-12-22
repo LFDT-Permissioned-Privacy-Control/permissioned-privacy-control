@@ -156,7 +156,10 @@ func TestBuildVisibilityFilter_UnionsTransferParticipantTxHashes_RD1009(t *testi
 	// ---- Run the visibility filter as the admin viewer.
 	filter := srv.buildVisibilityFilter(ctx, adminDID, srv.isViewerAdmin(ctx, adminDID))
 	require.NotNil(t, filter, "filter should never be nil")
-	require.True(t, filter.AllPrivate, "filter must be in allowlist mode")
+	require.NotContains(t, filter.VisibleAddresses, privateWalletEOA,
+		"the allowlist must not hold the hidden wallet")
+	require.NotContains(t, filter.VisibleAddresses, privateTokenContract,
+		"the allowlist must not hold the hidden token contract")
 
 	// The org-mate contract should be in VisibleAddresses (admin's own org).
 	require.Contains(t, filter.VisibleAddresses, orgMateContract,

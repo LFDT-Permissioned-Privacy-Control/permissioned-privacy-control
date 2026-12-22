@@ -13,3 +13,4 @@
 # seeded from the post-move document in the same commit that introduced both,
 # so there is no earlier baseline for the append-only rule to compare against.
 privacy-proxy_internal_apimodels.ExtraWildcardInfo # the status API extra_wildcards field was removed with prefix-wildcard namespaces; extra_passthrough and supported_methods replace it
+privacy-proxy_internal_apimodels.ExplorerABIUpdateResponse # the explorer ABI write route (POST /api/v1/explorer/addresses/{address}/abi) was removed; contract ABIs are managed under /api/v1/admin/orgs/{org_id}/contracts/{address}/abi

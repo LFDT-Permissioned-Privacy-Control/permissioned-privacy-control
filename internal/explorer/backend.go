@@ -2,7 +2,6 @@ package explorer
 
 import (
 	"context"
-	"encoding/json"
 )
 
 // ExplorerBackend is the abstract surface the explorer API handlers and
@@ -55,9 +54,7 @@ type ExplorerBackend interface {
 	// back verbatim; empty means the feed is exhausted.
 	GetTransactionsByAddress(ctx context.Context, address string, limit int, page AddressPage) ([]Transaction, string, error)
 	GetTransactionsByBlock(ctx context.Context, blockNumber uint64) ([]Transaction, error)
-	GetTransactionsPaginated(ctx context.Context, page, pageSize int) ([]Transaction, int64, error)
 	GetTransactionsWithCategories(ctx context.Context, limit int, beforeBlock *uint64) ([]Transaction, error)
-	GetTransactionsPaginatedWithCategories(ctx context.Context, page, pageSize int) ([]Transaction, int64, error)
 	GetTransactionsFiltered(ctx context.Context, limit int, beforeBlock *uint64, filter *VisibilityFilter) ([]Transaction, error)
 	GetTransactionsPaginatedFiltered(ctx context.Context, page, pageSize int, filter *VisibilityFilter) ([]Transaction, int64, error)
 	GetTransactionsWithCategoriesFiltered(ctx context.Context, limit int, beforeBlock *uint64, filter *VisibilityFilter) ([]Transaction, error)
@@ -109,7 +106,6 @@ type ExplorerBackend interface {
 	// Contracts
 	GetContract(ctx context.Context, address string) (*Contract, error)
 	IsContract(ctx context.Context, address string) (bool, error)
-	SetContractABI(ctx context.Context, address string, abi json.RawMessage) error
 
 	// Tokens
 	GetToken(ctx context.Context, address string) (*Token, error)

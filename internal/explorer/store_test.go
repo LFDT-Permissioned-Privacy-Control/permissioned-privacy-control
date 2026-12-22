@@ -255,7 +255,7 @@ func insertTestFixtures(t *testing.T, sqlDB *sql.DB) {
 // This test exists specifically to catch the regression where populateCategories
 // silently queried a non-existent tx_categories table, returning nil for all categories.
 
-func TestGetTransactionsPaginatedWithCategories(t *testing.T) {
+func TestGetTransactionsPaginatedWithCategoriesFiltered(t *testing.T) {
 	dbURL, cleanup := setupTestContainer(t)
 	defer cleanup()
 
@@ -275,9 +275,10 @@ func TestGetTransactionsPaginatedWithCategories(t *testing.T) {
 	defer store.Close()
 
 	ctx := context.Background()
-	txs, total, err := store.GetTransactionsPaginatedWithCategories(ctx, 1, 10)
+	filter := &VisibilityFilter{VisibleTxHashes: []string{"0xtx1", "0xtx2", "0xtx3"}}
+	txs, total, err := store.GetTransactionsPaginatedWithCategoriesFiltered(ctx, 1, 10, filter)
 	if err != nil {
-		t.Fatalf("GetTransactionsPaginatedWithCategories: %v", err)
+		t.Fatalf("GetTransactionsPaginatedWithCategoriesFiltered: %v", err)
 	}
 
 	if total != 3 {
@@ -355,7 +356,7 @@ func TestCountTransactionsFiltered(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				filter := &VisibilityFilter{AllPrivate: true, VisibleAddresses: tc.visible}
+				filter := &VisibilityFilter{VisibleAddresses: tc.visible}
 				got, err := store.CountTransactionsFiltered(ctx, filter)
 				if err != nil {
 					t.Fatalf("CountTransactionsFiltered: %v", err)
