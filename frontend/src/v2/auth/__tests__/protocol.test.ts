@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { access, closedJSON, liveExpiry, responseJSON } from '../protocol'
 
 describe('bounded V2 auth response protocol', () => {
@@ -26,6 +26,30 @@ describe('bounded V2 auth response protocol', () => {
     // Beyond lifetime plus the clock-skew allowance, and anything already expired, stays refused.
     expect(liveExpiry(now + 300 + 301)).toBe(false)
     expect(liveExpiry(now - 1)).toBe(false)
+  })
+  it('cancels only a response body it stopped reading early', async () => {
+    const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
+    const body = (chunks: string[]) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) { for (const c of chunks) controller.enqueue(new TextEncoder().encode(c)); controller.close() },
+      })
+      const response = new Response(stream, { headers }), source = response.body!, cancel = vi.fn()
+      const getReader = source.getReader.bind(source)
+      vi.spyOn(source, 'getReader').mockImplementation((() => {
+        const reader = getReader(), original = reader.cancel.bind(reader)
+        reader.cancel = (reason?: unknown) => { cancel(); return original(reason) }
+        return reader
+      }) as typeof source.getReader)
+      return { response, cancel }
+    }
+    // A body read to its end completes on its own; cancelling it races the
+    // browser's completion and reports the request as aborted.
+    const complete = body(['{"ok":', 'true}'])
+    await expect(responseJSON(complete.response)).resolves.toEqual({ ok: true })
+    expect(complete.cancel).not.toHaveBeenCalled()
+    const oversized = body([' '.repeat(24 * 1024), '{}', '{}'])
+    await expect(responseJSON(oversized.response)).rejects.toThrow('invalid_response')
+    expect(oversized.cancel).toHaveBeenCalledTimes(1)
   })
   it('bounds streamed response bytes before JSON parsing and refuses malformed UTF8', async () => {
     const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
