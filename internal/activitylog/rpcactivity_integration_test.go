@@ -190,10 +190,30 @@ func TestRPCActivityActualTLSAppendExpiryEffectsAndSharedCap(t *testing.T) {
 					defer cancel()
 					var done <-chan []byte
 					if scenario == "transport-rejection" {
+						resp, err := server.Client().Get(server.URL)
+						if err != nil {
+							t.Fatal("unauthenticated transport response", err)
+						}
+						drained, err := io.ReadAll(resp.Body)
+						_ = resp.Body.Close()
+						if err != nil || resp.StatusCode != http.StatusMethodNotAllowed || !bytes.Contains(drained, []byte(`"code":-32600`)) {
+							t.Fatal("unauthenticated transport status", resp.StatusCode, err)
+						}
+						select {
+						case <-entered:
+							t.Fatal("unauthenticated transport consumed a recorder slot")
+						default:
+						}
 						doneChan := make(chan []byte, 1)
 						done = doneChan
 						go func() {
-							resp, err := server.Client().Get(server.URL)
+							req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+							if err != nil {
+								doneChan <- nil
+								return
+							}
+							req.Header.Set("Authorization", "Bearer "+tok)
+							resp, err := server.Client().Do(req)
 							if err != nil {
 								doneChan <- nil
 								return

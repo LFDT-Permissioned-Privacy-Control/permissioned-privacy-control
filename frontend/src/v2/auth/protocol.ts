@@ -64,7 +64,7 @@ export function same(a: BrowserSession, b: BrowserSession): boolean {
 // sanity check, not the enforcement point (OPS enforces expiry), so it allows
 // for a browser clock that runs behind the server's.
 const MAX_LIFETIME_SECONDS = 300
-const CLOCK_SKEW_SECONDS = 300
+export const CLOCK_SKEW_SECONDS = 300
 export function liveExpiry(value: unknown): value is number {
   const now = Date.now() / 1000
   return typeof value === 'number' && Number.isSafeInteger(value) && value > now &&

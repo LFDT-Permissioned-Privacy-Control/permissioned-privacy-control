@@ -98,9 +98,13 @@ after `/health/ready` answers `204`.
 
 ## Limits per instance
 
-- Four concurrent signed transaction preflights and four debug traces per verified principal.
-- Sign-in and SSO: eight concurrent requests, four per TCP peer. Behind a reverse proxy all clients share the proxy's four.
+- RPC and Explorer reads share a budget of 600 requests per 10 seconds per verified principal. Signed preflights and debug traces each have four concurrent slots per principal.
+- OPS accepts up to 2,400 requests per 10 seconds per TCP peer. Sign-in and SSO have a separate 600 requests per minute per peer and eight concurrent requests overall, four per peer.
 - A node answer of HTTP 429 pauses calls to that node and credential for one second.
+
+Deploy behind a rate-limiting ingress that keys on the original client and buffers request bodies. OPS uses the TCP peer, so requests arriving through the same reverse proxy share its budget. Leave the health routes available independently of traffic admission.
+
+OPS counts requests rejected before RPC authentication without storing one audit row per rejection. Monitor the durable activity store and spool, and schedule `ops-activity-admin prune` using the deployment's approved retention cutoff. Keep the required history and verified checkpoints before raising that cutoff.
 
 ## Indexer network
 

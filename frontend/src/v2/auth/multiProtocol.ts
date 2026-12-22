@@ -1,4 +1,4 @@
-import { AccessResult, MAX_ACCESS_TOKEN_BYTES, actor, invalid, liveExpiry, object, session, text } from './protocol'
+import { AccessResult, CLOCK_SKEW_SECONDS, MAX_ACCESS_TOKEN_BYTES, actor, invalid, liveExpiry, object, session, text } from './protocol'
 
 export type Provider = 'azure' | 'privado'
 export interface MultiSession { actorId: string; browserSessionId: string; provider: Provider; sourceProfile: string }
@@ -73,7 +73,7 @@ export function preview(value: unknown, id: string, sourceProfile: string, flowE
     if (!holderDid(v.holderDid) || !text(v.network, 128) || v.network !== v.holderDid.split(':').slice(2, 4).join(':') ||
       !actor(v.actorId) || typeof v.proofDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(v.proofDigest) ||
       typeof v.verifiedAt !== 'number' || !Number.isSafeInteger(v.verifiedAt) || v.verifiedAt < 0 ||
-      v.verifiedAt > Date.now() / 1000 + 30 || v.verifiedAt >= v.expiresAt) return invalid()
+      v.verifiedAt > Date.now() / 1000 + CLOCK_SKEW_SECONDS || v.verifiedAt >= v.expiresAt) return invalid()
   }
   return { ...v } as unknown as Preview
 }

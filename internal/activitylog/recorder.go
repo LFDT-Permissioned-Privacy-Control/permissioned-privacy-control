@@ -48,28 +48,29 @@ type Slot struct {
 	used  atomic.Bool
 }
 type Recorder struct {
-	cfg        Config
-	buffer     *buffer.Buffer
-	run        RunStore
-	sealer     *sealer.Sealer
-	mu         sync.Mutex
-	entries    int
-	bytes      int64
-	held       int
-	ordinal    uint64
-	appends    map[*Slot]time.Time
-	spaceAt    time.Time
-	spaceOK    bool
-	fault      error
-	sticky     bool
-	closing    bool
-	running    bool
-	changed    chan struct{}
-	done       chan struct{}
-	runCancel  context.CancelFunc
-	closeOnce  sync.Once
-	closedDone chan struct{}
-	closeErr   error
+	cfg             Config
+	buffer          *buffer.Buffer
+	run             RunStore
+	sealer          *sealer.Sealer
+	mu              sync.Mutex
+	entries         int
+	bytes           int64
+	held            int
+	ordinal         uint64
+	appends         map[*Slot]time.Time
+	spaceAt         time.Time
+	spaceOK         bool
+	fault           error
+	sticky          bool
+	capacityBlocked bool
+	closing         bool
+	running         bool
+	changed         chan struct{}
+	done            chan struct{}
+	runCancel       context.CancelFunc
+	closeOnce       sync.Once
+	closedDone      chan struct{}
+	closeErr        error
 }
 
 func interfaceNil(v any) bool {
@@ -192,11 +193,11 @@ func newRecorder(ctx context.Context, c Config, store Store, options []buffer.Op
 	bridge := &strictDrainer{recorder: r}
 	r.sealer = sealer.New(bridge, func(ctx context.Context, seq uint64, data []byte) error {
 		err := run.SealOne(ctx, seq, data)
-		r.noteStoreError(err)
+		r.noteSealResult(err)
 		return err
 	}, run.HighWater, sealer.Config{Batch: c.Limits.SealBatch, Interval: time.Second, SealBatch: func(ctx context.Context, entries []buffer.Entry) error {
 		err := run.SealBatch(ctx, entries)
-		r.noteStoreError(err)
+		r.noteSealResult(err)
 		return err
 	}, Settle: r.settle, RangeBase: binding.Base, RangeHighWater: run.RangeHighWater, Verify: func(ctx context.Context, entries []buffer.Entry) ([]sealer.Verdict, error) {
 		v, err := run.Verify(ctx, entries)
@@ -207,6 +208,15 @@ func newRecorder(ctx context.Context, c Config, store Store, options []buffer.Op
 	return r, nil
 }
 func (r *Recorder) signal() { close(r.changed); r.changed = make(chan struct{}) }
+func (r *Recorder) noteSealResult(err error) {
+	if err == nil || errors.Is(err, ErrTooBroad) {
+		r.mu.Lock()
+		r.capacityBlocked = err != nil
+		r.mu.Unlock()
+	}
+	r.noteStoreError(err)
+}
+
 func (r *Recorder) noteStoreError(err error) {
 	if err != nil && (errors.Is(err, ErrQuarantined) || errors.Is(err, ErrInvalid) || errors.Is(err, sealer.ErrChainAhead)) {
 		r.fail(err, true)
@@ -226,7 +236,7 @@ func (r *Recorder) healthyLocked(now time.Time) error {
 	if r.fault != nil {
 		return r.fault
 	}
-	if r.closing || !r.spaceOK || now.Sub(r.spaceAt) > time.Second {
+	if r.closing || r.capacityBlocked || !r.spaceOK || now.Sub(r.spaceAt) > time.Second {
 		return ErrUnavailable
 	}
 	for _, started := range r.appends {

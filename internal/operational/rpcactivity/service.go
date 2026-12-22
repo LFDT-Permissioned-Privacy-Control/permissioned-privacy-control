@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"privacy-proxy/internal/activitylog"
@@ -20,6 +22,7 @@ import (
 	"privacy-proxy/internal/identity"
 	"privacy-proxy/internal/networkidentity"
 	"privacy-proxy/internal/policybundle"
+	"privacy-proxy/internal/requestbudget"
 	"privacy-proxy/internal/rpcengine"
 	"privacy-proxy/internal/rpcmethoddata"
 )
@@ -40,23 +43,25 @@ type Config struct {
 	Network  networkidentity.Binding
 }
 type Service struct {
-	engine         *rpcengine.Engine
-	metadata       *rpcengine.MetadataEngine
-	state          *rpcengine.StateEngine
-	stateMethods   map[string]bool
-	traceMethods   map[string]bool
-	minedMethods   map[string]bool
-	utilityMethods map[string]bool
-	history        *rpcengine.HistoryEngine
-	explorer       *rpcengine.ExplorerEngine
-	historyMethods map[string]bool
-	recorder       *activitylog.Recorder
-	organizations  []string
-	slots          chan struct{}
-	fairness       *localConcurrency
-	preflightWork  *localConcurrency
-	debugWork      *localConcurrency
-	verifier       *identity.Verifier
+	engine          *rpcengine.Engine
+	metadata        *rpcengine.MetadataEngine
+	state           *rpcengine.StateEngine
+	stateMethods    map[string]bool
+	traceMethods    map[string]bool
+	minedMethods    map[string]bool
+	utilityMethods  map[string]bool
+	history         *rpcengine.HistoryEngine
+	explorer        *rpcengine.ExplorerEngine
+	historyMethods  map[string]bool
+	recorder        *activitylog.Recorder
+	organizations   []string
+	slots           chan struct{}
+	fairness        *localConcurrency
+	preflightWork   *localConcurrency
+	debugWork       *localConcurrency
+	verifier        *identity.Verifier
+	actorBudget     *requestbudget.Window
+	preauthRejected atomic.Uint64
 }
 
 var ErrInvalid = errors.New("invalid audited RPC service")
@@ -209,6 +214,13 @@ func completion(m rpcengine.OperationMetadata, remote string) (activitylog.Compl
 	}
 	return c, nil
 }
+func (s *Service) countPreauthRejection() {
+	n := s.preauthRejected.Add(1)
+	if n != 0 && n&(n-1) == 0 {
+		slog.Info("requests rejected before authentication", "total", n)
+	}
+}
+
 func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	w.Header().Del(RequestReferenceHeader)
 	// Even a busy rejection may block on socket/HTTP2 flow control. Establish
@@ -237,6 +249,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	defer cancel()
 	authorization := r.Header.Values("Authorization")
 	actor := s.verifiedActor(authorization)
+	if !s.allowActor(actor) {
+		w.Header().Set("Retry-After", "10")
+		write(w, http.StatusTooManyRequests, busy)
+		return
+	}
 	release, admitted := s.fairness.tryAcquire(actor)
 	if !admitted {
 		write(w, http.StatusTooManyRequests, busy)
@@ -244,6 +261,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	}
 	defer release()
 	transport := func(status int) {
+		if actor == "" {
+			s.countPreauthRejection()
+			write(w, status, badTransport)
+			return
+		}
 		slot, err := s.recorder.Reserve()
 		if err != nil {
 			write(w, 503, busy)
@@ -267,11 +289,16 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 		return
 	}
 	assertion := ""
-	if values := r.Header.Values("Authorization"); len(values) == 1 {
+	if values := authorization; actor != "" && len(values) == 1 {
 		parts := strings.Split(values[0], " ")
 		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
 			assertion = parts[1]
 		}
+	}
+	metadataAuth := rpcengine.MetadataAuthorization(authorization)
+	if actor == "" && len(authorization) != 0 {
+		// Keep invalid credentials distinct from an anonymous request.
+		metadataAuth = rpcengine.MetadataAssertion{}
 	}
 	var route struct {
 		Method string `json:"method"`
@@ -304,10 +331,13 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 
 	// Every successful reservation is completed once. No I/O retry or background
 	// replacement can release its credit before the actual Append returns.
-	slot, err := s.recorder.Reserve()
-	if err != nil {
-		write(w, 503, busy)
-		return
+	var slot *activitylog.Slot
+	if actor != "" {
+		slot, err = s.recorder.Reserve()
+		if err != nil {
+			write(w, 503, busy)
+			return
+		}
 	}
 	if decoded && s.engine != nil && s.utilityMethods[stateMethod] {
 		result.trace = s.engine.UtilityObserved(ctx, assertion, org, raw)
@@ -316,19 +346,19 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	} else if decoded && s.engine != nil && s.traceMethods[stateMethod] {
 		result.trace = s.engine.TraceCallObserved(ctx, assertion, org, raw)
 	} else if decoded && s.history != nil && s.historyMethods[stateMethod] {
-		result.history = s.history.QueryObserved(ctx, rpcengine.MetadataAuthorization(r.Header.Values("Authorization")), org, raw)
+		result.history = s.history.QueryObserved(ctx, metadataAuth, org, raw)
 	} else if decoded && s.state != nil && s.stateMethods[stateMethod] {
-		result.state = s.state.QueryObserved(ctx, rpcengine.MetadataAuthorization(r.Header.Values("Authorization")), org, raw)
+		result.state = s.state.QueryObserved(ctx, metadataAuth, org, raw)
 	} else if s.metadata != nil && (s.engine == nil || !decoded || route.Method != "eth_call" && route.Method != "eth_sendRawTransaction") {
-		result.metadata = s.metadata.QueryObserved(ctx, rpcengine.MetadataAuthorization(r.Header.Values("Authorization")), org, raw)
+		result.metadata = s.metadata.QueryObserved(ctx, metadataAuth, org, raw)
 	} else if s.engine != nil && decoded && route.Method == "eth_sendRawTransaction" {
 		result.native = s.engine.SubmitRawObserved(ctx, assertion, org, raw)
 	} else if s.engine != nil {
 		result.native = s.engine.CallObserved(ctx, assertion, org, raw)
 	} else if s.history != nil {
-		result.history = s.history.QueryObserved(ctx, rpcengine.MetadataAuthorization(r.Header.Values("Authorization")), org, raw)
+		result.history = s.history.QueryObserved(ctx, metadataAuth, org, raw)
 	} else {
-		result.state = s.state.QueryObserved(ctx, rpcengine.MetadataAuthorization(r.Header.Values("Authorization")), org, raw)
+		result.state = s.state.QueryObserved(ctx, metadataAuth, org, raw)
 	}
 	raw = nil
 	assertion = ""
@@ -341,6 +371,32 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	}
 	c, completionErr := result.completion(s, r.RemoteAddr)
 	preflightErr := result.preflight(s)
+	if slot == nil {
+		if c.Outcome != activitylog.Success {
+			s.countPreauthRejection()
+		}
+		if notificationErr != nil || completionErr != nil || preflightErr != nil || c.ActorID != "" {
+			respond(503, busy)
+			return
+		}
+		if c.Outcome != activitylog.Success {
+			body, err := result.marshal(s)
+			if err != nil {
+				respond(503, busy)
+				return
+			}
+			respond(200, body)
+			return
+		}
+		// An approved anonymous read is still audited before release. It can
+		// reach this point only without any accepted credentials.
+		slot, err = s.recorder.Reserve()
+		if err != nil {
+			respond(503, busy)
+			return
+		}
+	}
+
 	if notificationErr != nil || completionErr != nil || preflightErr != nil {
 		// An internal invalid response still settles the reservation; it cannot
 		// publish data or be retried. Existing captured outcome is never rewritten.

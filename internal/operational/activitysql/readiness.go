@@ -22,6 +22,9 @@ func (s *store) CheckReady(ctx context.Context) error {
 	if err != nil || state.metadata != s.state.metadata || state.roles != s.state.roles || checkSchema(ctx, tx) != nil || checkRole(ctx, tx, state.roles, s.mode) != nil || checkHead(ctx, tx, state, s.mode) != nil {
 		return a.ErrUnavailable
 	}
+	if s.mode == "writer" && (state.rows >= state.limits.Rows || state.bytes >= state.limits.Bytes) {
+		return a.ErrTooBroad
+	}
 	if tx.Commit(ctx) != nil || ctx.Err() != nil {
 		return a.ErrUnavailable
 	}

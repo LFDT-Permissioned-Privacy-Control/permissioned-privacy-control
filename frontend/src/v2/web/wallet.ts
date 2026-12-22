@@ -1,3 +1,4 @@
+import { CLOCK_SKEW_SECONDS } from '../auth/protocol'
 import { recoverMessageAddress, stringToHex, type Hex } from 'viem';
 export interface WalletScope {
   readonly identity: Readonly<{ actor: string; expires: number }>;
@@ -59,7 +60,7 @@ export function walletChallenge(value: unknown, actor: string, selected: string,
   // This is a backend-owned binding string, not a browser destination. Do not
   // normalize it with WHATWG URL or infer equality with the SSO browser origin.
   // eslint-disable-next-line no-control-regex -- deliberate: the bound origin rejects C0 controls, space and DEL
-  if (!/^https:\/\/[^/?#@\\]+$/.test(origin) || new TextEncoder().encode(origin).length > 2048 || /[\u0000-\u0020\u007f]/.test(origin) || expires <= now || issued > now + 30 || expires <= issued || expires - issued > 300) throw Error('Invalid wallet challenge');
+  if (!/^https:\/\/[^/?#@\\]+$/.test(origin) || new TextEncoder().encode(origin).length > 2048 || /[\u0000-\u0020\u007f]/.test(origin) || expires <= now || issued > now + CLOCK_SKEW_SECONDS || expires <= issued || expires - issued > 300) throw Error('Invalid wallet challenge');
   return v as unknown as Challenge;
 }
 function accounts(value: unknown): string[] {

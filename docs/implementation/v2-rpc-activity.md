@@ -39,9 +39,11 @@ The handler establishes real read/write deadlines, capped at twenty seconds or
 the earlier parent deadline. A ResponseWriter wrapper must support `Unwrap`.
 Unsupported deadline control rejects before reading the body or doing node work.
 The handler reads a bounded request body and classifies the method for admission.
-It reserves recorder capacity before engine parsing and authorization, node
-acquisition, financial admission, Guard enqueue or broadcast. Capacity rejection
-performs no business action and writes no completion row.
+For a verified actor it reserves recorder capacity before the engine runs.
+Capacity rejection performs no business action and writes no completion row.
+Anonymous methods still run through the engine's public-method policy. Approved
+anonymous reads reserve capacity and record their outcome before release.
+Requests rejected before authentication contribute to a counter.
 
 The engine executes once and returns an opaque result bound to that engine and
 the **same original View**. It captures the actual actor, successfully selected

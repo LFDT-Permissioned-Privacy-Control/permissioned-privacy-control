@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/netip"
 	"sync"
+	"time"
 
 	"privacy-proxy/internal/identity"
 	"privacy-proxy/internal/identitybroker/azure"
 	"privacy-proxy/internal/identitybroker/privado"
 	"privacy-proxy/internal/policybundle"
+	"privacy-proxy/internal/requestbudget"
 )
 
 type RPCSecretBinding struct{ FromEnv, Value string }
@@ -98,12 +100,14 @@ func NewMulti(c MultiConfig) (*Service, error) {
 	s.app = c.Store
 	s.proofStore = c.PublicProofStore
 	s.httpSlots = make(chan struct{}, MaxMultiHTTPInFlight)
+	s.httpPeers.rate = requestbudget.New(600, 16384, time.Minute)
 	return s, nil
 }
 
 type httpPeerAdmissions struct {
 	mu     sync.Mutex
 	active map[netip.Addr]int
+	rate   *requestbudget.Window
 }
 
 // TryAdmitHTTP bounds concurrent broker requests across login and SSO. A
@@ -117,6 +121,9 @@ func (s *Service) TryAdmitHTTP(remote string) (func(), bool) {
 	addr, _ := netip.ParseAddr(host)
 	addr = addr.Unmap().WithZone("")
 	peers := &s.httpPeers
+	if peers.rate != nil && !peers.rate.Allow(addr.String(), time.Now()) {
+		return nil, false
+	}
 	peers.mu.Lock()
 	if peers.active[addr] >= MaxMultiHTTPInFlight/2 {
 		peers.mu.Unlock()

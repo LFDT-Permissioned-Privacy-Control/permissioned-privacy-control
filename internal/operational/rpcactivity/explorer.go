@@ -70,7 +70,18 @@ func (s *Service) serveExplorer(w http.ResponseWriter, r *http.Request, org stri
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
-	release, admitted := s.acquireFairness(r.Header.Values("Authorization"))
+	actor := s.verifiedActor(r.Header.Values("Authorization"))
+	if actor == "" {
+		s.countPreauthRejection()
+		write(w, http.StatusUnauthorized, []byte(`{"error":{"code":"unauthenticated"}}`))
+		return
+	}
+	if !s.allowActor(actor) {
+		w.Header().Set("Retry-After", "10")
+		write(w, http.StatusTooManyRequests, explorerBusy)
+		return
+	}
+	release, admitted := s.fairness.tryAcquire(actor)
 	if !admitted {
 		write(w, http.StatusTooManyRequests, explorerBusy)
 		return

@@ -3,8 +3,10 @@ package rpcactivity
 import (
 	"strings"
 	"sync"
+	"time"
 
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/requestbudget"
 )
 
 func (s *Service) bindFairness(c Config) error {
@@ -20,10 +22,15 @@ func (s *Service) bindFairness(c Config) error {
 		return ErrInvalid
 	}
 	s.verifier = verifier
+	s.actorBudget = requestbudget.New(600, 16384, 10*time.Second)
 	s.fairness = newLocalConcurrency(cap(s.slots))
 	s.preflightWork = newLocalConcurrency(cap(s.slots))
 	s.debugWork = newLocalConcurrency(cap(s.slots))
 	return nil
+}
+
+func (s *Service) allowActor(actor string) bool {
+	return actor == "" || s.actorBudget != nil && s.actorBudget.Allow(actor, time.Now())
 }
 
 func (s *Service) acquireFairness(headers []string) (func(), bool) {
