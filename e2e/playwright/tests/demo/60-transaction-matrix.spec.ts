@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { encodeAddressWord, encodeUintWord, explorerGet, setExplorerAuthCookie } from '../../helpers/demo/api';
+import { encodeAddressWord, encodeUintWord, explorerGet, setExplorerAuthCookie, txScopedRows } from '../../helpers/demo/api';
 import { readDemoManifest } from '../../helpers/demo/state';
 import type { DemoContract, DemoScenarioManifest } from '../../helpers/demo/types';
 
@@ -51,13 +51,13 @@ test.describe('demo transaction matrix', () => {
 
     const forwardedInternal = await explorerGet(context, `/api/transactions/${m.transactions.writerForwardedIncrement.hash}/internal`);
     expect(forwardedInternal.status, forwardedInternal.text).toBe(200);
-    const internalRows = forwardedInternal.body as Array<{
+    const internalRows = txScopedRows<{
       txHash: string;
       from: string;
       to: string | null;
       callType: string;
       input?: string;
-    }>;
+    }>(forwardedInternal);
     expect(internalRows).toHaveLength(1);
     expect(internalRows[0].txHash.toLowerCase()).toBe(m.transactions.writerForwardedIncrement.hash.toLowerCase());
     expect(internalRows[0].from.toLowerCase()).toBe(m.contracts.forwarder.address.toLowerCase());
@@ -120,7 +120,7 @@ test.describe('demo transaction matrix', () => {
 
     const mintTransfers = await explorerGet(context, `/api/transactions/${m.transactions.writerMint.hash}/transfers`);
     expect(mintTransfers.status, mintTransfers.text).toBe(200);
-    const transfers = mintTransfers.body as Array<{ from: string; to: string; value: string }>;
+    const transfers = txScopedRows<{ from: string; to: string; value: string }>(mintTransfers);
     expect(transfers).toHaveLength(1);
     expect(transfers[0].from.toLowerCase()).toBe('0x0000000000000000000000000000000000000000');
     // An org admin can inspect the contract event but does not automatically
@@ -132,7 +132,7 @@ test.describe('demo transaction matrix', () => {
     await setExplorerAuthCookie(context, m.personas.writer.token);
     const writerMintTransfers = await explorerGet(context, `/api/transactions/${m.transactions.writerMint.hash}/transfers`);
     expect(writerMintTransfers.status, writerMintTransfers.text).toBe(200);
-    const writerTransfers = writerMintTransfers.body as Array<{ from: string; to: string; value: string }>;
+    const writerTransfers = txScopedRows<{ from: string; to: string; value: string }>(writerMintTransfers);
     expect(writerTransfers).toHaveLength(1);
     expect(writerTransfers[0].from.toLowerCase()).toBe('0x0000000000000000000000000000000000000000');
     expect(writerTransfers[0].to.toLowerCase()).toBe(m.personas.writer.address.toLowerCase());

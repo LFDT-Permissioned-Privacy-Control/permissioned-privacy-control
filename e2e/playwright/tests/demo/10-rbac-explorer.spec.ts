@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { assertNoCanary, explorerGet, proxyRpc, setExplorerAuthCookie } from '../../helpers/demo/api';
+import { assertNoCanary, explorerGet, proxyRpc, setExplorerAuthCookie, txScopedRows } from '../../helpers/demo/api';
 import { readDemoManifest } from '../../helpers/demo/state';
 
 const COUNT = '0x06661abd';
@@ -68,8 +68,9 @@ test.describe('RBAC and explorer parity', () => {
 
     const logs = await explorerGet(context, `/api/transactions/${m.transactions.writerIncrement.hash}/logs`);
     expect(logs.status, logs.text).toBe(200);
-    expect(logs.body).toHaveLength(1);
-    expect(JSON.stringify(logs.body).toLowerCase()).toContain(m.eventTopics.countIncremented.toLowerCase());
+    const logRows = txScopedRows(logs);
+    expect(logRows).toHaveLength(1);
+    expect(JSON.stringify(logRows).toLowerCase()).toContain(m.eventTopics.countIncremented.toLowerCase());
 
     const stats = await explorerGet(context, '/api/stats');
     const list = await explorerGet(context, '/api/transactions?page=1&pageSize=100');
