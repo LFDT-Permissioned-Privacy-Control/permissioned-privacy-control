@@ -151,11 +151,11 @@ export async function responseJSON(response: Response): Promise<unknown> {
     !/^application\/json(?:;\s*charset=utf-8)?$/i.test(response.headers.get('Content-Type') ?? '') || !response.body) return invalid()
   const reader = response.body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
-  let count = 0, raw = ''
+  let count = 0, raw = '', ended = false
   try {
     for (;;) {
       const chunk = await reader.read()
-      if (chunk.done) break
+      if (chunk.done) { ended = true; break }
       count += chunk.value.byteLength
       if (count > 24 * 1024) return invalid()
       raw += decoder.decode(chunk.value, { stream: true })
@@ -163,7 +163,10 @@ export async function responseJSON(response: Response): Promise<unknown> {
     raw += decoder.decode()
     return closedJSON(raw, 24 * 1024)
   } finally {
-    await reader.cancel().catch(() => undefined)
+    // Cancel only a body left unread. A body read to its end completes on its
+    // own; cancelling it races the browser's completion and the request is
+    // then reported as aborted.
+    if (!ended) await reader.cancel().catch(() => undefined)
     reader.releaseLock()
   }
 }

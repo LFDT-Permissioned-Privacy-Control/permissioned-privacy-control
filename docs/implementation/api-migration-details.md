@@ -497,6 +497,22 @@ ABI it was reviewed against) on that contract and may send plain transfers;
 ("amount ≤ 1000") and name classes instead of addresses (`deployer` — anything
 this principal deployed, `shared` — shared infrastructure, `precompile`).
 
+The `eoa` class (an unregistered account with no code) has two shapes:
+
+- `{"targetClass": "eoa", "selector": "0x"}`: plain transfers, with exactly
+  empty input, at any depth.
+- `{"targetClass": "eoa", "selector": "*", "minDepth": 1, "callTypes": ["call"]}`
+  (native-v2 and later): an inner `call` with any input. A contract may pay a
+  wallet and attach data, as V1 transactions allowed. No code runs at such an
+  account, so the data reads and changes nothing.
+
+A top-level call with input to such an account and a `staticcall` with input
+stay denied. Any other `eoa` shape is refused at validation. The legacy grammar
+and the EVM backend have no `minDepth`, so V1-server execution policies can
+express only the plain-transfer shape. The native conversion of V1 permissions
+(`ImportLegacyNativeV2`) adds the inner-call shape next to every plain-transfer
+rule.
+
 ### Group definitions
 
 ```json

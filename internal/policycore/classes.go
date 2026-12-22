@@ -91,8 +91,13 @@ func compileClassRule(r FrameRule, cat Catalog, references *codeReferences) (fra
 			return key, nil, fmt.Errorf("deployer/pending rules require selector * and do not grant upgrades")
 		}
 	case "eoa":
-		if r.Selector != "0x" {
-			return key, nil, fmt.Errorf("eoa rules require selector 0x for empty calldata")
+		// 0x is a plain transfer. The only any-input shape is an inner CALL:
+		// a contract may call an account without code with calldata (as V1
+		// allowed for transactions), but no top-level call and no STATICCALL.
+		nestedCall := r.Selector == "*" && r.MinDepth != nil && *r.MinDepth >= 1 &&
+			len(r.CallTypes) == 1 && r.CallTypes[0] == CallTypeCall
+		if r.Selector != "0x" && !nestedCall {
+			return key, nil, fmt.Errorf("eoa rules require selector 0x for empty calldata, or selector * with minDepth >= 1 and callTypes [call]")
 		}
 	case "create":
 		if r.Selector != "*" || len(r.CallTypes) == 0 || r.AllowUpgrade {
