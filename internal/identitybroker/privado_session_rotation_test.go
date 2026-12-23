@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"privacy-proxy/internal/brokerpolicy"
 	f "privacy-proxy/internal/brokertest"
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/requestbudget"
 )
 
 // Fault-injection contract for the private transaction boundary. Actual SQL,
@@ -272,4 +274,46 @@ func TestBrokerAdmissionKeysOnResolvedClientAddresses(t *testing.T) {
 		t.Fatal("a second client behind the same ingress shared the first client's slots")
 	}
 	release()
+}
+
+// A server-side Explorer calls sign-in and SSO for every user from one
+// address. Listed as a trusted proxy, it names each user in X-Forwarded-For,
+// and the broker's request budget then applies per user, not to the Explorer.
+func TestBrokerBudgetAppliesPerClientAnExplorerForwards(t *testing.T) {
+	service, _, _, _, _, _ := evidenceRotationFixture(t, false)
+	trusted, err := requestbudget.ParseTrustedProxies([]string{"10.2.0.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	explorer := "10.2.0.5:40000"
+	admit := func(forwarded string) bool {
+		release, ok := service.TryAdmitHTTP(requestbudget.ClientKey(explorer, []string{forwarded}, trusted))
+		if ok {
+			release()
+		}
+		return ok
+	}
+	for i := range 600 {
+		if !admit("203.0.113.1") {
+			t.Fatalf("first user refused after %d requests, below its budget", i)
+		}
+	}
+	if admit("203.0.113.1") {
+		t.Fatal("first user exceeded its budget")
+	}
+	if !admit("203.0.113.2") {
+		t.Fatal("a second user behind the Explorer shared the first user's budget")
+	}
+	// One IPv6 host rotating addresses inside its /64 is one client.
+	for i := range 600 {
+		if !admit(fmt.Sprintf("2001:db8:1:2::%x", i+1)) {
+			t.Fatalf("IPv6 client refused after %d requests, below its budget", i)
+		}
+	}
+	if admit("2001:db8:1:2::ffff") {
+		t.Fatal("rotating addresses inside one /64 escaped the budget")
+	}
+	if !admit("[2001:db8:1:3::1]:443") {
+		t.Fatal("another /64 shared the first one's budget")
+	}
 }

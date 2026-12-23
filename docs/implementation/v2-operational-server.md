@@ -67,7 +67,7 @@ The main sections are:
 | `protected` | Case-store epoch, historical namespace model era, fixed data-organization node sources and separate administration/render/data-cursor key rings. |
 | `explorerOrganizationId` | Optional validated deployment organization. If omitted, an Explorer request must have exactly one verified mapped organization; ambiguity is denied. |
 | `configurationViewer` | Optional absolute public-source directory, explicit `single`/`folders` layout and trusted whole-project audience. Folder reading stays outside Core and does not activate files. |
-| `ingress` | Optional `trustedProxies`: 1–64 distinct IP addresses or canonical CIDR prefixes. Request admission (the server and broker request budgets and per-client broker concurrency) keys on the right-most `X-Forwarded-For` address that is not a trusted proxy when the TCP peer is trusted, otherwise on the TCP peer. Activity records keep the TCP peer. |
+| `ingress` | Optional `trustedProxies`: 1–64 distinct IP addresses or canonical CIDR prefixes. Request admission (the server and broker request budgets and per-client broker concurrency) keys on the right-most `X-Forwarded-For` address that is not a trusted proxy when the TCP peer is trusted, otherwise on the TCP peer. Entries may carry a port. An IPv6 client is keyed by its /64. When a budget's key table is full, new keys share one overflow budget of the same size until older keys expire. Activity records keep the TCP peer. |
 
 DSNs and private keys are supplied through the named environment variables,
 not literal JSON fields or request parameters. Binary keys use canonical
@@ -125,9 +125,10 @@ not a shared rate quota or a guarantee against network denial of service.
 The server allows up to four concurrent signed transaction preflights and
 four concurrent debug traces per verified principal on each OPS instance.
 Each operation releases its slot when its request finishes. Login and SSO
-share eight concurrent requests, with up to four per TCP peer. If a reverse
-proxy connects on behalf of all clients, those clients share that peer's
-four slots. The server uses the socket address for this check.
+share eight concurrent requests, with up to four per admission client, and a
+budget of 600 requests per minute per client. The admission client is the TCP
+peer, or behind a proxy listed in `ingress.trustedProxies` the client it names
+in `X-Forwarded-For` (see the `ingress` row above).
 
 Every request passes through the Explorer token gate before routing. A request
 whose bearer names the Explorer read audience reaches only the Explorer's read

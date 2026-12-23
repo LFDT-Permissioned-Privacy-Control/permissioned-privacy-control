@@ -3,8 +3,6 @@
 package requestbudget
 
 import (
-	"net"
-	"net/netip"
 	"sync"
 	"time"
 )
@@ -14,9 +12,13 @@ type bucket struct {
 	until time.Time
 }
 
+// Window gives each key limit requests per duration. At most maxKeys keys are
+// tracked; while the table is full, new keys share one overflow budget of the
+// same size, so a flood of new keys cannot lock every new client out.
 type Window struct {
 	mu       sync.Mutex
 	buckets  map[string]bucket
+	overflow bucket
 	sweep    time.Time
 	duration time.Duration
 	limit    int
@@ -40,28 +42,32 @@ func (w *Window) Allow(key string, now time.Time) bool {
 	}
 	b, exists := w.buckets[key]
 	if !exists && len(w.buckets) >= w.maxKeys {
+		return w.take(&w.overflow, now)
+	}
+	if !w.take(&b, now) {
 		return false
 	}
+	w.buckets[key] = b
+	return true
+}
+
+func (w *Window) take(b *bucket, now time.Time) bool {
 	if !now.Before(b.until) {
-		b = bucket{until: now.Add(w.duration)}
+		*b = bucket{until: now.Add(w.duration)}
 	}
 	if b.count >= w.limit {
 		return false
 	}
 	b.count++
-	w.buckets[key] = b
 	return true
 }
 
-// Peer ignores forwarded headers. Unparseable peers share one bucket.
+// Peer is the admission key of a TCP peer (host:port). It ignores forwarded
+// headers. Unparseable peers share one bucket ("").
 func Peer(remote string) string {
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
+	a, ok := peerAddr(remote)
+	if !ok {
 		return ""
 	}
-	address, err := netip.ParseAddr(host)
-	if err != nil {
-		return ""
-	}
-	return address.Unmap().WithZone("").String()
+	return Key(a)
 }

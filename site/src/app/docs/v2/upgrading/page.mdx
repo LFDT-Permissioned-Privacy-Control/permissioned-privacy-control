@@ -31,7 +31,7 @@ a cut-over.
 2. Create the V2 stores with their commands ([Deploy native V2](/docs/v2/deployment#create-the-operational-stores)).
 3. Freeze V1 wallet changes for the final export and reconciliation. Prepare the V2 wallet namespace with `ops-v2-wallet-migrate begin-recovery`. Import V1 wallet revocations with `import-revocations`, using verified mappings from legacy subjects to V2 actor IDs. Reconcile all revocations, including backups, then run `finalize` and configure each V2 replica with the finalized generation and coverage digest. Resolve missing mappings or records before serving V2.
 4. Deploy the Indexer network and check its boundary.
-5. Start `ops-v2-serve` and the Explorer next to V1 and check `/health/ready`.
+5. Start `ops-v2-serve` and the Explorer next to V1 and check `/health/ready`. List your proxies and the Explorer backend in `ingress.trustedProxies` ([Limits per instance](/docs/v2/deployment#limits-per-instance)).
 6. Let users sign in and link wallets. Compare what each role sees in both systems.
 7. Move traffic, then retire the V1 server.
 

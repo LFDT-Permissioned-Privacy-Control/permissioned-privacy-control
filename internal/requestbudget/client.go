@@ -3,6 +3,7 @@ package requestbudget
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -51,33 +52,91 @@ func ParseTrustedProxies(values []string) ([]netip.Prefix, error) {
 
 // ClientKey is the admission key for a request. It is the TCP peer unless the
 // peer is a trusted proxy; then it is the right-most X-Forwarded-For address
-// that is not itself a trusted proxy. Walking stops at a malformed entry, so
-// the key never comes from text an untrusted hop could have written.
-// Unparseable peers share one bucket ("").
+// that is not itself a trusted proxy. Entries may carry a port. Walking stops
+// at a malformed entry, so the key never comes from text an untrusted hop
+// could have written. Trust is checked on full addresses; the returned key is
+// Key of the chosen address. Unparseable peers share one bucket ("").
 func ClientKey(remote string, forwardedFor []string, trusted []netip.Prefix) string {
-	peer := Peer(remote)
-	if peer == "" || len(trusted) == 0 {
-		return peer
+	client, ok := peerAddr(remote)
+	if !ok {
+		return ""
 	}
-	client := netip.MustParseAddr(peer)
-	if !inPrefixes(client, trusted) {
-		return peer
+	if len(trusted) == 0 || !inPrefixes(client, trusted) {
+		return Key(client)
 	}
 	var hops []string
 	for _, line := range forwardedFor {
 		hops = append(hops, strings.Split(line, ",")...)
 	}
 	for i := len(hops) - 1; i >= 0; i-- {
-		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
-		if err != nil {
+		a, ok := hopAddr(hops[i])
+		if !ok {
 			break
 		}
-		client = a.Unmap().WithZone("")
+		client = a
 		if !inPrefixes(client, trusted) {
 			break
 		}
 	}
-	return client.String()
+	return Key(client)
+}
+
+// Key is the admission key of an address: an IPv4 address itself, or the /64
+// network of an IPv6 address, because one IPv6 host commonly holds a whole
+// /64. Invalid addresses share one bucket ("").
+func Key(a netip.Addr) string {
+	a = a.Unmap().WithZone("")
+	switch {
+	case !a.IsValid():
+		return ""
+	case a.Is4():
+		return a.String()
+	default:
+		return netip.PrefixFrom(a, 64).Masked().String()
+	}
+}
+
+// Normalize returns the admission key for a TCP peer (host:port), a bare
+// address, or a key Key already produced. Anything else is "".
+func Normalize(remote string) string {
+	if a, ok := peerAddr(remote); ok {
+		return Key(a)
+	}
+	if a, err := netip.ParseAddr(remote); err == nil {
+		return Key(a)
+	}
+	if p, err := netip.ParsePrefix(remote); err == nil && p.Addr().Is6() && !p.Addr().Is4In6() && p.Bits() == 64 && p.Masked() == p {
+		return Key(p.Addr())
+	}
+	return ""
+}
+
+// peerAddr parses a TCP peer (host:port).
+func peerAddr(remote string) (netip.Addr, bool) {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return a.Unmap().WithZone(""), true
+}
+
+// hopAddr parses one X-Forwarded-For entry: an address, or an address with a
+// port (203.0.113.9:51234, [2001:db8::1]:443).
+func hopAddr(entry string) (netip.Addr, bool) {
+	entry = strings.TrimSpace(entry)
+	a, err := netip.ParseAddr(entry)
+	if err != nil {
+		ap, e := netip.ParseAddrPort(entry)
+		if e != nil {
+			return netip.Addr{}, false
+		}
+		a = ap.Addr()
+	}
+	return a.Unmap().WithZone(""), true
 }
 
 func inPrefixes(a netip.Addr, prefixes []netip.Prefix) bool {

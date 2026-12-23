@@ -23,10 +23,17 @@ func (s *Service) bindFairness(c Config) error {
 	}
 	s.verifier = verifier
 	s.actorBudget = requestbudget.New(600, 16384, 10*time.Second)
+	s.preauth = defaultPreauthSummary()
 	s.fairness = newLocalConcurrency(cap(s.slots))
 	s.preflightWork = newLocalConcurrency(cap(s.slots))
 	s.debugWork = newLocalConcurrency(cap(s.slots))
 	return nil
+}
+
+// transactionPath reports the methods that submit a signed transaction and
+// confirm it; they are not reads for the per-principal request budget.
+func transactionPath(method string) bool {
+	return method == "eth_sendRawTransaction" || method == "eth_getTransactionReceipt"
 }
 
 func (s *Service) allowActor(actor string) bool {

@@ -8,7 +8,7 @@ import (
 )
 
 func TestClientKeyTrustsForwardedForOnlyFromTrustedProxies(t *testing.T) {
-	trusted, err := ParseTrustedProxies([]string{"10.0.0.0/8", "192.0.2.7"})
+	trusted, err := ParseTrustedProxies([]string{"10.0.0.0/8", "192.0.2.7", "2001:db8:ffff::7"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,6 +28,14 @@ func TestClientKeyTrustsForwardedForOnlyFromTrustedProxies(t *testing.T) {
 		{"only trusted hops keys on the farthest proxy", "10.1.2.3:443", []string{"10.4.4.4, 192.0.2.7"}, "10.4.4.4"},
 		{"mapped and zoned forms are normalized", "[::ffff:10.1.2.3]:443", []string{"::ffff:203.0.113.9"}, "203.0.113.9"},
 		{"unparseable peer shares one bucket", "unix", []string{"203.0.113.9"}, ""},
+		{"an entry with a port names its client", "10.1.2.3:443", []string{"203.0.113.9:51234"}, "203.0.113.9"},
+		{"a bracketed IPv6 entry with a port names its client", "10.1.2.3:443", []string{"[2001:db8::1]:443"}, "2001:db8::/64"},
+		{"a trusted hop with a port is skipped", "10.1.2.3:443", []string{"203.0.113.9, 10.4.4.4:8080"}, "203.0.113.9"},
+		{"a malformed entry with a port still stops the walk", "10.1.2.3:443", []string{"203.0.113.9, 999.1.1.1:80"}, "10.1.2.3"},
+		{"an IPv6 client keys on its /64", "10.1.2.3:443", []string{"2001:db8:1:2:aaaa::1"}, "2001:db8:1:2::/64"},
+		{"an untrusted IPv6 peer keys on its /64", "[2001:db8:1:2::5]:443", []string{"203.0.113.9"}, "2001:db8:1:2::/64"},
+		{"trust is checked on the full IPv6 address", "[2001:db8:ffff::8]:443", []string{"203.0.113.9"}, "2001:db8:ffff::/64"},
+		{"a trusted IPv6 proxy names its client", "[2001:db8:ffff::7]:443", []string{"203.0.113.9"}, "203.0.113.9"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			proxies := trusted
@@ -50,6 +58,31 @@ func TestClientTravelsWithTheRequest(t *testing.T) {
 	r = r.WithContext(WithClient(context.Background(), "203.0.113.9"))
 	if got := Client(r); got != "203.0.113.9" {
 		t.Fatalf("Client = %q, want the resolved key", got)
+	}
+	r = httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "[2001:db8:1:2::9]:5000"
+	if got := Client(r); got != "2001:db8:1:2::/64" {
+		t.Fatalf("an IPv6 peer's Client = %q, want its /64", got)
+	}
+}
+
+func TestNormalizeAcceptsPeersAddressesAndKeys(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.1:1234":          "192.0.2.1",
+		"[::ffff:192.0.2.1]:2345": "192.0.2.1",
+		"::ffff:203.0.113.1":      "203.0.113.1",
+		"203.0.113.1":             "203.0.113.1",
+		"[2001:db8::1]:443":       "2001:db8::/64",
+		"2001:db8::1":             "2001:db8::/64",
+		"2001:db8::/64":           "2001:db8::/64",
+		"2001:db8::/48":           "",
+		"10.0.0.0/8":              "",
+		"garbage":                 "",
+		"":                        "",
+	} {
+		if got := Normalize(in); got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

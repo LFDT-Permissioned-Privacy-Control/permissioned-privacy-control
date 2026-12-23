@@ -8,13 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"privacy-proxy/internal/activitylog"
@@ -43,25 +41,25 @@ type Config struct {
 	Network  networkidentity.Binding
 }
 type Service struct {
-	engine          *rpcengine.Engine
-	metadata        *rpcengine.MetadataEngine
-	state           *rpcengine.StateEngine
-	stateMethods    map[string]bool
-	traceMethods    map[string]bool
-	minedMethods    map[string]bool
-	utilityMethods  map[string]bool
-	history         *rpcengine.HistoryEngine
-	explorer        *rpcengine.ExplorerEngine
-	historyMethods  map[string]bool
-	recorder        *activitylog.Recorder
-	organizations   []string
-	slots           chan struct{}
-	fairness        *localConcurrency
-	preflightWork   *localConcurrency
-	debugWork       *localConcurrency
-	verifier        *identity.Verifier
-	actorBudget     *requestbudget.Window
-	preauthRejected atomic.Uint64
+	engine         *rpcengine.Engine
+	metadata       *rpcengine.MetadataEngine
+	state          *rpcengine.StateEngine
+	stateMethods   map[string]bool
+	traceMethods   map[string]bool
+	minedMethods   map[string]bool
+	utilityMethods map[string]bool
+	history        *rpcengine.HistoryEngine
+	explorer       *rpcengine.ExplorerEngine
+	historyMethods map[string]bool
+	recorder       *activitylog.Recorder
+	organizations  []string
+	slots          chan struct{}
+	fairness       *localConcurrency
+	preflightWork  *localConcurrency
+	debugWork      *localConcurrency
+	verifier       *identity.Verifier
+	actorBudget    *requestbudget.Window
+	preauth        *preauthSummary
 }
 
 var ErrInvalid = errors.New("invalid audited RPC service")
@@ -215,16 +213,6 @@ func completion(m rpcengine.OperationMetadata, remote string) (activitylog.Compl
 	return c, nil
 }
 
-// countPreauthRejection counts a request rejected before authentication. It
-// writes no audit row; a sampled log line (the 1st, 2nd, 4th, ... rejection)
-// names that request's TCP peer and resolved client so a source can be traced.
-func (s *Service) countPreauthRejection(r *http.Request) {
-	n := s.preauthRejected.Add(1)
-	if n != 0 && n&(n-1) == 0 {
-		slog.Info("requests rejected before authentication", "total", n, "peer", requestbudget.Peer(r.RemoteAddr), "client", requestbudget.Client(r))
-	}
-}
-
 func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	w.Header().Del(RequestReferenceHeader)
 	// Even a busy rejection may block on socket/HTTP2 flow control. Establish
@@ -253,11 +241,6 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	defer cancel()
 	authorization := r.Header.Values("Authorization")
 	actor := s.verifiedActor(authorization)
-	if !s.allowActor(actor) {
-		w.Header().Set("Retry-After", "10")
-		write(w, http.StatusTooManyRequests, busy)
-		return
-	}
 	release, admitted := s.fairness.tryAcquire(actor)
 	if !admitted {
 		write(w, http.StatusTooManyRequests, busy)
@@ -312,6 +295,13 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, org string) {
 	stateMethod := route.Method
 	if canonical, known := rpcmethoddata.CanonicalBuiltin(stateMethod); known {
 		stateMethod = canonical
+	}
+	// The per-principal request budget limits reads. Submitting a signed
+	// transaction and polling its receipt are not counted against it.
+	if !(decoded && transactionPath(route.Method)) && !s.allowActor(actor) {
+		w.Header().Set("Retry-After", "10")
+		write(w, http.StatusTooManyRequests, busy)
+		return
 	}
 	// Isolate expensive work by verified actor. These slots are released on
 	// completion and place no limit on requests per second or per day.

@@ -43,9 +43,16 @@ For a verified actor it reserves recorder capacity before the engine runs.
 Capacity rejection performs no business action and writes no completion row.
 Anonymous methods still run through the engine's public-method policy. Approved
 anonymous reads reserve capacity and record their outcome before release.
-Requests rejected before authentication write no completion row. They
-contribute to a counter, and a sampled log line (the 1st, 2nd, 4th, ...
-rejection) records that request's TCP peer and resolved admission client.
+Requests rejected before authentication write no completion row. The first
+such rejection of an interval schedules one summary log line a minute later:
+the count, the number of distinct admission clients and the five
+with the most rejections (at most 1,024 clients are counted by name per
+interval; the rest are reported as unlisted). A burst is therefore logged even
+when no later rejection follows it.
+
+The per-principal request budget (600 per 10 seconds) is charged after the
+method is classified. `eth_sendRawTransaction` and `eth_getTransactionReceipt`
+are not charged.
 
 The engine executes once and returns an opaque result bound to that engine and
 the **same original View**. It captures the actual actor, successfully selected

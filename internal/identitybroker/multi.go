@@ -1,9 +1,7 @@
 package identitybroker
 
 import (
-	"net"
 	"net/http"
-	"net/netip"
 	"sync"
 	"time"
 
@@ -106,27 +104,22 @@ func NewMulti(c MultiConfig) (*Service, error) {
 
 type httpPeerAdmissions struct {
 	mu     sync.Mutex
-	active map[netip.Addr]int
+	active map[string]int
 	rate   *requestbudget.Window
 }
 
-// TryAdmitHTTP bounds concurrent broker requests across login and SSO. A
-// single socket peer cannot take more than half of the global slots.
-// Forwarded headers do not establish the peer identity.
+// TryAdmitHTTP bounds broker requests across login and SSO: a request budget
+// per client, and concurrent slots of which one client cannot take more than
+// half. remote is a TCP peer (host:port) or the admission key the server edge
+// resolved (requestbudget.Client); the edge alone decides whether forwarded
+// headers name the client. Anything unparseable shares one key.
 func (s *Service) TryAdmitHTTP(remote string) (func(), bool) {
 	if !s.IsMulti() || s.httpSlots == nil {
 		return nil, false
 	}
-	// remote is a TCP peer (host:port) or the client address the server edge
-	// resolved behind a trusted ingress. Anything unparseable shares one key.
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		host = remote
-	}
-	addr, _ := netip.ParseAddr(host)
-	addr = addr.Unmap().WithZone("")
+	addr := requestbudget.Normalize(remote)
 	peers := &s.httpPeers
-	if peers.rate != nil && !peers.rate.Allow(addr.String(), time.Now()) {
+	if peers.rate != nil && !peers.rate.Allow(addr, time.Now()) {
 		return nil, false
 	}
 	peers.mu.Lock()
@@ -141,7 +134,7 @@ func (s *Service) TryAdmitHTTP(remote string) (func(), bool) {
 		return nil, false
 	}
 	if peers.active == nil {
-		peers.active = make(map[netip.Addr]int, MaxMultiHTTPInFlight)
+		peers.active = make(map[string]int, MaxMultiHTTPInFlight)
 	}
 	peers.active[addr]++
 	peers.mu.Unlock()

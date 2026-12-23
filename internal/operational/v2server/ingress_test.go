@@ -44,3 +44,35 @@ func TestPeerBudgetKeysOnTheClientBehindATrustedIngress(t *testing.T) {
 		t.Fatalf("resolved keys reaching handlers = %v", seen)
 	}
 }
+
+// A server-side Explorer sends every user's request from one address. Listed
+// in ingress.trustedProxies, it names each user in X-Forwarded-For; the edge
+// budget then applies per user, an entry with a port still names its user,
+// and one IPv6 host rotating inside its /64 stays one client.
+func TestPeerBudgetAppliesPerUserAnExplorerForwards(t *testing.T) {
+	proxies, err := requestbudget.ParseTrustedProxies([]string{"10.2.0.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	s := &Server{peerBudget: requestbudget.New(1, 16, time.Minute), trustedProxies: proxies,
+		active: &runtimeGeneration{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen = append(seen, requestbudget.Client(r)) })}}
+	h := s.Handler()
+	call := func(forwarded string) int {
+		r := httptest.NewRequest("GET", "/api/v2/explorer/blocks", nil)
+		r.RemoteAddr = "10.2.0.5:40000"
+		r.Header.Set("X-Forwarded-For", forwarded)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if call("203.0.113.1:51234") != 200 || call("[2001:db8:1:2::1]:443") != 200 || call("2001:db8:1:3::1") != 200 {
+		t.Fatal("distinct users behind the Explorer shared a budget")
+	}
+	if call("203.0.113.1:60000") != http.StatusTooManyRequests || call("2001:db8:1:2::2") != http.StatusTooManyRequests {
+		t.Fatal("a user escaped its budget by changing port or rotating inside its /64")
+	}
+	if len(seen) != 3 || seen[0] != "203.0.113.1" || seen[1] != "2001:db8:1:2::/64" || seen[2] != "2001:db8:1:3::/64" {
+		t.Fatalf("resolved keys reaching handlers = %v", seen)
+	}
+}
