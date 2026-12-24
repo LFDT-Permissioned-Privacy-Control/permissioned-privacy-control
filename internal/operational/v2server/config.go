@@ -11,10 +11,12 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"regexp"
 
 	"privacy-proxy/internal/operational/configurationviewer"
+	"privacy-proxy/internal/requestbudget"
 	"privacy-proxy/internal/strictjson"
 )
 
@@ -51,6 +53,13 @@ type SSO struct {
 	Clients       File   `json:"clients"`
 	Runtime       File   `json:"runtime"`
 }
+
+// Ingress names the proxies in front of OPS. When a request arrives from one
+// of them, request admission keys on the client it names in X-Forwarded-For
+// instead of on the proxy. Activity records keep the TCP peer.
+type Ingress struct {
+	TrustedProxies []string `json:"trustedProxies"`
+}
 type Config struct {
 	APIVersion             string                        `json:"apiVersion"`
 	Kind                   string                        `json:"kind"`
@@ -60,6 +69,7 @@ type Config struct {
 	WebDirectory           string                        `json:"webDirectory"`
 	ExplorerOrganizationID string                        `json:"explorerOrganizationId,omitempty" optional:"true"`
 	ConfigurationViewer    *configurationviewer.Settings `json:"configurationViewer,omitempty" optional:"true"`
+	Ingress                *Ingress                      `json:"ingress,omitempty" optional:"true"`
 	Core                   Selection                     `json:"core"`
 	BrokerSelection        Selection                     `json:"brokerSelection"`
 	Broker                 Broker                        `json:"broker"`
@@ -67,6 +77,19 @@ type Config struct {
 	SSO                    SSO                           `json:"sso"`
 	Data                   Data                          `json:"data"`
 	Protected              Protected                     `json:"protected"`
+}
+
+// TrustedProxies is the validated ingress proxy list; nil without an ingress
+// section, in which case request admission keys on the TCP peer.
+func (c Config) TrustedProxies() []netip.Prefix {
+	if c.Ingress == nil {
+		return nil
+	}
+	p, err := requestbudget.ParseTrustedProxies(c.Ingress.TrustedProxies)
+	if err != nil {
+		return nil
+	}
+	return p
 }
 
 var envName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`)
@@ -136,6 +159,11 @@ func ReadConfig(path, expected string) (Config, error) {
 	}
 	if c.ConfigurationViewer.Validate() != nil {
 		return c, ErrInvalid
+	}
+	if c.Ingress != nil {
+		if _, e = requestbudget.ParseTrustedProxies(c.Ingress.TrustedProxies); e != nil {
+			return c, ErrInvalid
+		}
 	}
 	_, port, e := net.SplitHostPort(c.Listen)
 	if e != nil || port == "" || port == "0" {

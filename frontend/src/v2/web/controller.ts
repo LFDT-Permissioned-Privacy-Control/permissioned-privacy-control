@@ -209,17 +209,19 @@ export class Controller {
       // complete an old application's SSO flow while opening the Admin UI.
       if (admin) sessionStorage.removeItem(FLOW_KEY)
       let saved = admin ? null : readContinuation()
+      let flowID = saved?.id
       if (location.pathname === '/auth/sso') {
         const query = new URLSearchParams(location.search)
         if (query.size !== 1 || query.getAll('flow').length !== 1 || !session(query.get('flow'))) throw new AuthError('invalid_response')
-        const id = query.get('flow')!
-        if (saved?.id !== id) saved = { id, expiresAt: Math.floor(Date.now() / 1000) + 300 }
+        flowID = query.get('flow')!
+        if (saved?.id !== flowID) saved = null
       } else if (location.pathname !== '/auth/azure/callback' && !admin && (location.search || location.hash)) throw new AuthError('invalid_response')
-      if (saved) {
-        // This inspect is bounded by the earlier local/original expiry. Only
-        // the first current inspect may set it, and it can never extend it.
-        const flow = await inspectFlow(saved.id, AbortSignal.any([this.signal(op), AbortSignal.timeout(Math.max(1, saved.expiresAt * 1000 - Date.now()))])); this.check(op)
-        if (flow.expiresAt > saved.expiresAt) throw new AuthError('invalid_response')
+      if (flowID) {
+        // The first inspect supplies the deadline. Subsequent inspections
+        // cannot extend the deadline already accepted for the same flow.
+        const timeout = saved ? Math.min(20_000, Math.max(1, saved.expiresAt * 1000 - Date.now())) : 20_000
+        const flow = await inspectFlow(flowID, AbortSignal.any([this.signal(op), AbortSignal.timeout(timeout)])); this.check(op)
+        if (saved && flow.expiresAt > saved.expiresAt) throw new AuthError('invalid_response')
         this.set({ flow }); saveContinuation(flow)
       }
       if (callback) {

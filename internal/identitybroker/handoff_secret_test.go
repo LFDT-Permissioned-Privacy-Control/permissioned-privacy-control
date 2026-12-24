@@ -2,6 +2,7 @@ package identitybroker
 
 import (
 	"bytes"
+	"encoding/base64"
 	"testing"
 
 	f "privacy-proxy/internal/brokertest"
@@ -17,14 +18,14 @@ func TestHandoffSecretRoleSeparation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	s := &Service{broker: auth, private: signing, mac: mac, aes: aes}
+	s := &Service{broker: auth, private: signing, signingRef: "OPS_SIGNING_TEST", mac: mac, aes: aes}
 	ck := SecretBinding{"SSO_CONTEXT", bytes.Repeat([]byte{'D'}, 32)}
 	gk := SecretBinding{"SSO_GRANT", bytes.Repeat([]byte{'E'}, 32)}
 	client := SecretBinding{"SSO_CLIENT", bytes.Repeat([]byte{'F'}, 32)}
 	if e = s.CheckHandoffSecrets(ck, gk, []SecretBinding{client}); e != nil {
 		t.Fatal("distinct roles rejected", e)
 	}
-	for name, key := range map[string][]byte{"context": ck.Value, "grant": gk.Value, "broker MAC": bytes.Repeat([]byte{'A'}, 32), "broker AES": bytes.Repeat([]byte{'B'}, 32), "signing seed": signing.Seed(), "signing private": signing.Bytes()} {
+	for name, key := range map[string][]byte{"context": ck.Value, "grant": gk.Value, "broker MAC": bytes.Repeat([]byte{'A'}, 32), "broker AES": bytes.Repeat([]byte{'B'}, 32), "signing seed": signing.Seed(), "encoded signing seed": []byte(base64.RawURLEncoding.EncodeToString(signing.Seed())), "signing private": signing.Bytes()} {
 		t.Run(name, func(t *testing.T) {
 			bad := client
 			bad.Value = bytes.Clone(key)
@@ -33,7 +34,7 @@ func TestHandoffSecretRoleSeparation(t *testing.T) {
 			}
 		})
 	}
-	for _, ref := range []string{ck.FromEnv, gk.FromEnv, "OPS_BROKER_REFRESH_TEST", "OPS_BROKER_ENCRYPTION_TEST"} {
+	for _, ref := range []string{ck.FromEnv, gk.FromEnv, s.signingRef, "OPS_BROKER_REFRESH_TEST", "OPS_BROKER_ENCRYPTION_TEST"} {
 		bad := client
 		bad.FromEnv = ref
 		if s.CheckHandoffSecrets(ck, gk, []SecretBinding{bad}) == nil {

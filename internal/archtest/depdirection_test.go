@@ -628,6 +628,9 @@ func TestIdentityBrokerDependencyBoundaries(t *testing.T) {
 	// Multi-broker assembly owns the real verifier. The pure policy and Azure
 	// provider allowlists above remain closed; Core/runtime checks are separate.
 	service["privacy-proxy/internal/identitybroker/privado"] = true
+	// Request admission windows: standard library only (see
+	// TestRequestBudgetIsStandardLibraryOnly), no I/O or shared state.
+	service["privacy-proxy/internal/requestbudget"] = true
 	for _, name := range []string{"identitybroker", "policybundle", "policycore", "disclosurepolicy", "compliancepolicy", "compliance", "pricefeedpolicy", "creationfacts"} {
 		service["privacy-proxy/internal/"+name] = true
 	}
@@ -690,6 +693,23 @@ func TestNetworkIdentityIsStandardLibraryOnly(t *testing.T) {
 	for _, dep := range strings.Fields(string(raw)) {
 		if dep != "privacy-proxy/internal/networkidentity" {
 			t.Errorf("network identity imports nonstdlib %s", dep)
+		}
+	}
+}
+
+// Request budgets sit in front of identity and SSO admission. They must stay
+// pure bookkeeping: no application, storage or network packages.
+func TestRequestBudgetIsStandardLibraryOnly(t *testing.T) {
+	root := moduleRoot(t)
+	cmd := exec.Command("go", "list", "-deps", "-f", `{{if not .Standard}}{{.ImportPath}}{{end}}`, "privacy-proxy/internal/requestbudget")
+	cmd.Dir = root
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("request budget dependencies: %v %s", err, raw)
+	}
+	for _, dep := range strings.Fields(string(raw)) {
+		if dep != "privacy-proxy/internal/requestbudget" {
+			t.Errorf("request budget imports nonstdlib %s", dep)
 		}
 	}
 }
@@ -838,7 +858,8 @@ func TestSSORuntimeOwnedBoundary(t *testing.T) {
 	root := moduleRoot(t)
 	const pkg = "privacy-proxy/internal/operational/ssohttp"
 	allowed := map[string]bool{}
-	for _, name := range []string{"strictjson", "identity", "brokerpolicy", "netguard", "identitybroker/azure", "identitybroker/privado", "compliance", "compliancepolicy", "creationfacts", "disclosurepolicy", "policycore", "pricefeedpolicy", "policybundle", "identitybroker", "identityhttp", "ssotransaction", "operational/ssosql", "runtimepolicy", "ssopolicy", "operational/ssohttp"} {
+	// requestbudget is the standard-library-only admission window the broker uses.
+	for _, name := range []string{"strictjson", "identity", "brokerpolicy", "netguard", "identitybroker/azure", "identitybroker/privado", "compliance", "compliancepolicy", "creationfacts", "disclosurepolicy", "policycore", "pricefeedpolicy", "policybundle", "identitybroker", "identityhttp", "ssotransaction", "operational/ssosql", "runtimepolicy", "ssopolicy", "operational/ssohttp", "requestbudget"} {
 		allowed["privacy-proxy/internal/"+name] = true
 	}
 	for dep := range transitiveDeps(t, root, pkg) {

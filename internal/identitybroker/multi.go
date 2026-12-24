@@ -1,15 +1,15 @@
 package identitybroker
 
 import (
-	"net"
 	"net/http"
-	"net/netip"
 	"sync"
+	"time"
 
 	"privacy-proxy/internal/identity"
 	"privacy-proxy/internal/identitybroker/azure"
 	"privacy-proxy/internal/identitybroker/privado"
 	"privacy-proxy/internal/policybundle"
+	"privacy-proxy/internal/requestbudget"
 )
 
 type RPCSecretBinding struct{ FromEnv, Value string }
@@ -98,25 +98,30 @@ func NewMulti(c MultiConfig) (*Service, error) {
 	s.app = c.Store
 	s.proofStore = c.PublicProofStore
 	s.httpSlots = make(chan struct{}, MaxMultiHTTPInFlight)
+	s.httpPeers.rate = requestbudget.New(600, 16384, time.Minute)
 	return s, nil
 }
 
 type httpPeerAdmissions struct {
 	mu     sync.Mutex
-	active map[netip.Addr]int
+	active map[string]int
+	rate   *requestbudget.Window
 }
 
-// TryAdmitHTTP bounds concurrent broker requests across login and SSO. A
-// single socket peer cannot take more than half of the global slots.
-// Forwarded headers do not establish the peer identity.
+// TryAdmitHTTP bounds broker requests across login and SSO: a request budget
+// per client, and concurrent slots of which one client cannot take more than
+// half. remote is a TCP peer (host:port) or the admission key the server edge
+// resolved (requestbudget.Client); the edge alone decides whether forwarded
+// headers name the client. Anything unparseable shares one key.
 func (s *Service) TryAdmitHTTP(remote string) (func(), bool) {
 	if !s.IsMulti() || s.httpSlots == nil {
 		return nil, false
 	}
-	host, _, _ := net.SplitHostPort(remote)
-	addr, _ := netip.ParseAddr(host)
-	addr = addr.Unmap().WithZone("")
+	addr := requestbudget.Normalize(remote)
 	peers := &s.httpPeers
+	if peers.rate != nil && !peers.rate.Allow(addr, time.Now()) {
+		return nil, false
+	}
 	peers.mu.Lock()
 	if peers.active[addr] >= MaxMultiHTTPInFlight/2 {
 		peers.mu.Unlock()
@@ -129,7 +134,7 @@ func (s *Service) TryAdmitHTTP(remote string) (func(), bool) {
 		return nil, false
 	}
 	if peers.active == nil {
-		peers.active = make(map[netip.Addr]int, MaxMultiHTTPInFlight)
+		peers.active = make(map[string]int, MaxMultiHTTPInFlight)
 	}
 	peers.active[addr]++
 	peers.mu.Unlock()

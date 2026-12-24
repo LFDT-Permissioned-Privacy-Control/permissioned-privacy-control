@@ -3,6 +3,7 @@
 // routes, manufactured tokens, SQL-seeded identities or fake application node.
 import assert from 'node:assert/strict';
 import { finishedResponse } from './finished-response.mjs';
+import { failureMessage } from './failure-message.mjs';
 import { readFile, writeFile, rename, rm, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
@@ -728,6 +729,9 @@ try {
   const status = error?.name === 'AssertionError' && typeof error.actual === 'number' && typeof error.expected === 'number' ? ' actual=' + error.actual + ' expected=' + error.expected : '';
   try { await writeFailureEvidence(); } catch { console.error('Failure evidence is incomplete'); }
   console.error('FAIL native V2 walkthrough stage=' + stage + ' category=' + (error?.name ?? 'Error') + (location ? ' source=' + location[1] + ' line=' + location[2] : '') + operator + status);
+  // Assertion messages may quote response values; other errors (network,
+  // timeouts) are explained by their first line alone.
+  if (error?.name !== 'AssertionError') console.error('FAIL message: ' + failureMessage(error));
   process.exitCode = 1;
 } finally {
   if (readerRevoked) {

@@ -10,6 +10,7 @@ import (
 	"privacy-proxy/internal/identity"
 	b "privacy-proxy/internal/identitybroker"
 	"privacy-proxy/internal/identitybroker/privado"
+	"privacy-proxy/internal/requestbudget"
 )
 
 func publicRoute(path string) (id, method string, ok bool) {
@@ -60,7 +61,7 @@ func (h *Handler) publicPrivado(w http.ResponseWriter, r *http.Request) bool {
 		failure(w, 405, "method_not_allowed")
 		return true
 	}
-	release, ok := h.admit(w, r.RemoteAddr)
+	release, ok := h.admit(w, requestbudget.Client(r))
 	if !ok {
 		return true
 	}

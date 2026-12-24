@@ -132,13 +132,19 @@ func TestMetadataActivityAllWireGoldensActualAppend(t *testing.T) {
 			if err != nil || resp.StatusCode != v.Status || string(body) != v.Response {
 				t.Fatalf("exact metadata wire: status %d want %d\n%s\nwant %s\nerr %v", resp.StatusCode, v.Status, body, v.Response, err)
 			}
-			if appended.Load() != 1 {
-				t.Fatal("operation did not cross exactly one actual Append", appended.Load())
+			withoutRecord := v.Authorization == "any" || v.Authorization == "one EMPTY header value (present)" ||
+				v.Authorization == "two header values" || v.Name == "unlisted-anonymous"
+			var wantAppends int32 = 1
+			if withoutRecord {
+				wantAppends = 0
+			}
+			if got := appended.Load(); got != wantAppends {
+				t.Fatalf("local append count is %d, want %d", got, wantAppends)
 			}
 			if v.RPCs != nil && n.count()-beforeRPC != *v.RPCs {
 				t.Fatal("physical metadata RPC budget", n.count()-beforeRPC, *v.RPCs)
 			}
-			if v.Name != "audit-failure-notification" {
+			if !withoutRecord && v.Name != "audit-failure-notification" {
 				sealed := metadataSealedOne(t, x, beforeRows)
 				if sealed.Policy != strings.TrimPrefix(string(e.OperationBinding().PolicyDigest), "sha256:") || sealed.HTTP != 200 {
 					t.Fatal("selected policy/output metadata", sealed)

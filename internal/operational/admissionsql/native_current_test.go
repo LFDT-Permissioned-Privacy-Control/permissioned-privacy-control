@@ -31,6 +31,11 @@ import (
 	"privacy-proxy/internal/rpcstatepolicy"
 )
 
+// lockWaitBound bounds how long a test waits for a reader to block on a lock
+// it holds. The loop ends as soon as the reader waits; the bound only has to
+// outlast a loaded CI runner.
+const lockWaitBound = 10 * time.Second
+
 // Real covered intent -> included proof -> observer publication -> restricted
 // facts role -> original JWT/native evaluator -> TLS/Recorder/Pebble. The node
 // is a finite protocol fixture; this does not claim a production-node campaign.
@@ -288,7 +293,7 @@ func TestNativeCurrentActualPublishedA2ReadonlyAndPostAppendSQL(t *testing.T) {
 			}
 			numericBefore := finalHeaders.Load()
 			once.Do(func() { close(h.release) })
-			until := time.Now().Add(200 * time.Millisecond)
+			until := time.Now().Add(lockWaitBound)
 			for {
 				var waiting bool
 				if err := lock.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='creation_facts' AND wait_event_type='Lock')`).Scan(&waiting); err != nil {
@@ -488,7 +493,7 @@ func TestNativeCurrentActualPublishedA2ReadonlyAndPostAppendSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		once.Do(func() { close(h.release) })
-		until := time.Now().Add(200 * time.Millisecond)
+		until := time.Now().Add(lockWaitBound)
 		for {
 			var waiting bool
 			if err := lock.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='creation_facts' AND wait_event_type='Lock')`).Scan(&waiting); err != nil {

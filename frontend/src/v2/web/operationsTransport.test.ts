@@ -251,11 +251,11 @@ it('allows a large source response without raising the ordinary operation or sou
     await expect(operationRequest('private', endpoint, {}, new AbortController().signal, () => {})).rejects.toThrow('too large')
   }
 })
-it('rejects an oversized source stream before decoding or publishing it and cancels the reader', async () => {
-  let canceled = false
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array((90 << 20) + 1)) }, cancel() { canceled = true } }), { headers: sourceHeaders })))
+it('rejects an oversized source stream before decoding or publishing it and aborts the request', async () => {
+  let request: AbortSignal | undefined
+  vi.stubGlobal('fetch', vi.fn(async (_: string, init: RequestInit) => { request = init.signal ?? undefined; return new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array((90 << 20) + 1)) } }), { headers: sourceHeaders }) }))
   await expect(operationRequest('private', sourceEndpoint, {}, new AbortController().signal, () => {})).rejects.toThrow('too large')
-  expect(canceled).toBe(true)
+  expect(request?.aborted).toBe(true)
 })
 it('rejects source bytes if the owning credential changes while the response is consumed', async () => {
   let valid = true

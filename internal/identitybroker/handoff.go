@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"time"
 
 	"privacy-proxy/internal/identity"
@@ -159,7 +160,7 @@ func (s *Service) CheckHandoffSecrets(contextKey, grantKey SecretBinding, client
 		return ErrInvalid
 	}
 	all := append([]SecretBinding{contextKey, grantKey}, clients...)
-	refs := map[string]bool{}
+	refs := map[string]bool{s.signingRef: true}
 	source := s.broker.CommonSettings()
 	for _, r := range source.RenewalKeys {
 		refs[r.FromEnv] = true
@@ -189,28 +190,31 @@ func (s *Service) CheckHandoffSecrets(contextKey, grantKey SecretBinding, client
 			return ErrInvalid
 		}
 		refs[b.FromEnv] = true
-		d := sha256.Sum256(b.Value)
-		if seen[d] {
-			return ErrInvalid
+		digests := [][32]byte{sha256.Sum256(b.Value)}
+		// Compare app credentials both as text and, for canonical encoded
+		// 32-byte values, as binary material.
+		if i >= 2 && len(b.Value) == base64.RawURLEncoding.EncodedLen(len(signingSeed)) {
+			decoded, err := base64.RawURLEncoding.Strict().DecodeString(string(b.Value))
+			if err == nil && base64.RawURLEncoding.EncodeToString(decoded) == string(b.Value) {
+				digests = append(digests, sha256.Sum256(decoded))
+			}
 		}
-		seen[d] = true
-		for _, key := range s.mac.mac {
-			if len(key) == len(b.Value) {
+		for _, d := range digests {
+			if seen[d] || subtle.ConstantTimeCompare(seedDigest[:], d[:]) == 1 {
+				return ErrInvalid
+			}
+			seen[d] = true
+			for _, key := range s.mac.mac {
 				x := sha256.Sum256(key)
 				if subtle.ConstantTimeCompare(x[:], d[:]) == 1 {
 					return ErrInvalid
 				}
 			}
-		}
-		if len(b.Value) == 32 {
 			for _, x := range s.aes.fingerprints {
 				if subtle.ConstantTimeCompare(x[:], d[:]) == 1 {
 					return ErrInvalid
 				}
 			}
-		}
-		if len(b.Value) == len(signingSeed) && subtle.ConstantTimeCompare(seedDigest[:], d[:]) == 1 {
-			return ErrInvalid
 		}
 	}
 	return nil

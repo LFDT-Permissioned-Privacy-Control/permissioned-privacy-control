@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"privacy-proxy/internal/operational/walletsql"
 	"privacy-proxy/internal/policybundle"
 	"privacy-proxy/internal/policyprofiles"
+	"privacy-proxy/internal/requestbudget"
 	m "privacy-proxy/internal/ssotransaction"
 	"privacy-proxy/internal/walletops"
 )
@@ -44,6 +46,8 @@ type Server struct {
 	reloadDirectory string
 	reloadMu        sync.Mutex
 	gate            generationGate
+	peerBudget      *requestbudget.Window
+	trustedProxies  []netip.Prefix
 }
 
 type servingResources struct {
@@ -75,10 +79,29 @@ func (s *Server) Close() {
 	}
 }
 func (s *Server) Handler() http.Handler {
+	var next http.Handler
 	if s.reloadDirectory != "" {
-		return &s.gate
+		next = &s.gate
+	} else {
+		next = s.active.handler
 	}
-	return s.active.handler
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Admission keys on the TCP peer, or on the client a trusted ingress
+		// names. Handlers further in read the same key (requestbudget.Client).
+		client := requestbudget.ClientKey(r.RemoteAddr, r.Header.Values("X-Forwarded-For"), s.trustedProxies)
+		r = r.WithContext(requestbudget.WithClient(r.Context(), client))
+		switch r.URL.Path {
+		case "/health/live", "/health/ready":
+		default:
+			if s.peerBudget != nil && !s.peerBudget.Allow(client, time.Now()) {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Retry-After", "10")
+				http.Error(w, "request limit reached", http.StatusTooManyRequests)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func load(ctx context.Context, s Selection, profile string) (*policybundle.CatalogSnapshot, error) {
@@ -103,7 +126,7 @@ func open(parent context.Context, c Config, cursorEpoch [32]byte) (*Server, erro
 	if parent == nil {
 		return nil, ErrInvalid
 	}
-	s := &Server{config: c}
+	s := &Server{config: c, peerBudget: requestbudget.New(2400, 16384, 10*time.Second), trustedProxies: c.TrustedProxies()}
 	fail := func(stage string) (*Server, error) { s.Close(); return nil, fmt.Errorf("%s startup failed", stage) }
 	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
@@ -212,7 +235,7 @@ func open(parent context.Context, c Config, cursorEpoch [32]byte) (*Server, erro
 			rpcSeen[network.Credential.FromEnv] = true
 		}
 	}
-	broker, e := b.NewMulti(b.MultiConfig{Snapshot: brokerSnapshot, Clock: time.Now, Store: app, PublicProofStore: proof, AzureProvider: provider, AccessSigningBinding: b.AccessSigningBinding{IssuerID: source.IssuerID, KeyID: source.AccessKeyID, PrivateKey: private}, RenewalKeyBindings: renewal, EncryptionKeyBindings: encryption, ServiceBinding: binding, ExpectedState: scope.State, PrivadoRPCSecretBindings: rpcSecrets})
+	broker, e := b.NewMulti(b.MultiConfig{Snapshot: brokerSnapshot, Clock: time.Now, Store: app, PublicProofStore: proof, AzureProvider: provider, AccessSigningBinding: b.AccessSigningBinding{IssuerID: source.IssuerID, KeyID: source.AccessKeyID, FromEnv: c.Broker.SigningPrivateKeyEnv, PrivateKey: private}, RenewalKeyBindings: renewal, EncryptionKeyBindings: encryption, ServiceBinding: binding, ExpectedState: scope.State, PrivadoRPCSecretBindings: rpcSecrets})
 	if e != nil {
 		return fail("broker")
 	}

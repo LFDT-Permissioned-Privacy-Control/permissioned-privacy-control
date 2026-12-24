@@ -50,6 +50,20 @@ beforeEach(() => {
 })
 afterEach(() => { controller?.stop(); delete (window as unknown as { ethereum?: unknown }).ethereum; vi.useRealTimers(); vi.unstubAllGlobals() })
 describe('document context and flow ownership', () => {
+  it('accepts a first server SSO deadline within clock skew and keeps the accepted deadline', async () => {
+    const id = '33333333-3333-3333-3333-333333333333'
+    const flow = { id, expiresAt: a.expiresAt + 5, displayName: 'Explorer' }
+    history.replaceState(null, '', '/auth/sso?flow=' + id)
+    mocks.inspect.mockResolvedValueOnce(flow)
+    controller = new Controller(fake() as unknown as MultiBrowserAuthClient)
+    await controller.start()
+    expect(controller.snapshot().flow).toEqual(flow)
+    controller.stop()
+    mocks.inspect.mockResolvedValueOnce({ ...flow, expiresAt: flow.expiresAt + 1 })
+    controller = new Controller(fake() as unknown as MultiBrowserAuthClient)
+    await controller.start()
+    expect(controller.snapshot().flow).toBeNull()
+  })
   it('shares one real operation scope for catalog and source when polling overlaps', async () => {
     const client = fake(), held = deferred<unknown>(), envelope = await fixtureEnvelope(), tag = '"' + 'a'.repeat(64) + '"'
     mocks.own.mockImplementation(async v => ({ ...self(v), organizations: [{ id: org, name: 'Bank', slug: 'bank', isOrgAdmin: true, isOrgReadonlyAdmin: false }] }))

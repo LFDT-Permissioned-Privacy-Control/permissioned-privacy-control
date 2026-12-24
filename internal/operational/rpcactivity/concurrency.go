@@ -3,8 +3,10 @@ package rpcactivity
 import (
 	"strings"
 	"sync"
+	"time"
 
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/requestbudget"
 )
 
 func (s *Service) bindFairness(c Config) error {
@@ -20,10 +22,22 @@ func (s *Service) bindFairness(c Config) error {
 		return ErrInvalid
 	}
 	s.verifier = verifier
+	s.actorBudget = requestbudget.New(600, 16384, 10*time.Second)
+	s.preauth = defaultPreauthSummary()
 	s.fairness = newLocalConcurrency(cap(s.slots))
 	s.preflightWork = newLocalConcurrency(cap(s.slots))
 	s.debugWork = newLocalConcurrency(cap(s.slots))
 	return nil
+}
+
+// transactionPath reports the methods that submit a signed transaction and
+// confirm it; they are not reads for the per-principal request budget.
+func transactionPath(method string) bool {
+	return method == "eth_sendRawTransaction" || method == "eth_getTransactionReceipt"
+}
+
+func (s *Service) allowActor(actor string) bool {
+	return actor == "" || s.actorBudget != nil && s.actorBudget.Allow(actor, time.Now())
 }
 
 func (s *Service) acquireFairness(headers []string) (func(), bool) {

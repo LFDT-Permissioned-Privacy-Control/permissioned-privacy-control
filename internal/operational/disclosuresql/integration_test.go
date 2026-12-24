@@ -490,6 +490,35 @@ func TestCaseHTTPAndPostgresSecurityProtocol(t *testing.T) {
 			t.Fatal("legacy broad credentials accepted")
 		}
 	})
+	t.Run("startup accepts extension objects but not other readable tables", func(t *testing.T) {
+		// pg_stat_statements grants SELECT on its views to PUBLIC. Objects
+		// that belong to an extension do not stop startup; any other table
+		// the app role can use still does.
+		if _, err := owner.Exec(t.Context(), `CREATE EXTENSION pg_stat_statements`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = owner.Exec(context.Background(), `DROP EXTENSION IF EXISTS pg_stat_statements`) })
+		ok, err := disclosuresql.Open(t.Context(), appDSN)
+		if err != nil {
+			t.Fatal("extension views readable by PUBLIC stopped startup", err)
+		}
+		ok.Close()
+		for _, sql := range []string{`CREATE SCHEMA reporting`, `CREATE TABLE reporting.totals(id integer)`, `GRANT USAGE ON SCHEMA reporting TO PUBLIC`, `GRANT SELECT ON reporting.totals TO PUBLIC`} {
+			if _, err := owner.Exec(t.Context(), sql); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bad, err := disclosuresql.Open(t.Context(), appDSN)
+		if bad != nil {
+			bad.Close()
+		}
+		if _, restoreErr := owner.Exec(t.Context(), `DROP SCHEMA reporting CASCADE`); restoreErr != nil {
+			t.Fatal(restoreErr)
+		}
+		if err == nil {
+			t.Fatal("a table readable by PUBLIC outside the disclosure store was accepted")
+		}
+	})
 	t.Run("SQL byte constraint counts UTF8 bytes", func(t *testing.T) {
 		wanted := createRequest()
 		wanted.CaseReference = strings.Repeat("€", 100)

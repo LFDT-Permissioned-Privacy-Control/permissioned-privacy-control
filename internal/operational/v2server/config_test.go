@@ -63,3 +63,40 @@ func TestPinnedRuntimeSelectionIsClosedBeforeOpeningServices(t *testing.T) {
 		t.Fatal("unpinned runtime configuration accepted")
 	}
 }
+
+// The optional ingress section names the proxies whose X-Forwarded-For entry
+// keys request admission. It is closed: addresses or canonical prefixes only.
+func TestIngressTrustedProxiesAreOptionalAndClosed(t *testing.T) {
+	base := Config{APIVersion: "ops.server/v2", Kind: "OperationalServer", Listen: "127.0.0.1:8443", TLSCertificateFile: "tls.crt", TLSPrivateKeyFile: "tls.key", WebDirectory: "frontend/dist-v2", Core: Selection{Directory: "core", ManifestDigest: "sha256:" + strings.Repeat("a", 64), Environment: "bank", ChainID: "1"}, BrokerSelection: Selection{Directory: "broker", ManifestDigest: "sha256:" + strings.Repeat("b", 64), Environment: "bank", ChainID: "1"}, Broker: Broker{DeploymentID: "broker", RecoveryEpoch: "11111111-1111-1111-1111-111111111111", AppDSNEnv: "BROKER_APP_DSN", ProofDSNEnv: "BROKER_PROOF_DSN", SigningPrivateKeyEnv: "BROKER_SIGNING_KEY"}, Wallet: Wallet{AppDSNEnv: "WALLET_APP_DSN", ServiceOrigin: "https://ops.test", DeploymentID: "wallet", GenesisHash: "0x" + strings.Repeat("1", 64), Generation: "11111111-1111-1111-1111-111111111111", CoverageDigest: "sha256:" + strings.Repeat("c", 64)}, SSO: SSO{AppDSNEnv: "SSO_APP_DSN", RecoveryEpoch: "11111111-1111-1111-1111-111111111111", Clients: File{"clients.json", "sha256:" + strings.Repeat("d", 64)}, Runtime: File{"sso.json", "sha256:" + strings.Repeat("e", 64)}}}
+	base.Data.Nodes = []Node{}
+	base.Protected.Nodes = []ProtectedNode{}
+	file := filepath.Join(t.TempDir(), "runtime.json")
+	load := func(c Config) (Config, error) {
+		t.Helper()
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(b)
+		return ReadConfig(file, "sha256:"+hex.EncodeToString(sum[:]))
+	}
+	if got, err := load(base); err != nil || got.Ingress != nil {
+		t.Fatal("configuration without an ingress section", err)
+	}
+	with := base
+	with.Ingress = &Ingress{TrustedProxies: []string{"10.0.0.0/8", "192.0.2.7"}}
+	got, err := load(with)
+	if err != nil || got.Ingress == nil || len(got.TrustedProxies()) != 2 {
+		t.Fatal("valid ingress section rejected", err)
+	}
+	for _, bad := range [][]string{{}, {"proxy.internal"}, {"10.0.0.1/8"}, {"10.0.0.0/8", "10.0.0.0/8"}} {
+		c := base
+		c.Ingress = &Ingress{TrustedProxies: bad}
+		if _, err := load(c); err == nil {
+			t.Fatalf("ingress trusted proxies %v accepted", bad)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 
 	f "privacy-proxy/internal/disclosuretest"
 	"privacy-proxy/internal/identity"
+	"privacy-proxy/internal/requestbudget"
 )
 
 func localActor(i int) string {
@@ -205,6 +206,38 @@ func TestExpensiveRPCConcurrencyAllowsMoreWorkAfterRelease(t *testing.T) {
 				t.Fatal("completed work was counted against a rate quota")
 			}
 			release()
+		}
+	}
+}
+
+// The per-principal request budget limits reads. Submitting signed
+// transactions and polling their receipts are not counted against it.
+func TestActorBudgetLimitsReadsNotTransactionSubmission(t *testing.T) {
+	s, token, _ := fairnessService(t)
+	s.actorBudget = requestbudget.New(1, 16, time.Minute)
+	call := func(method string) int {
+		r := httptest.NewRequest("POST", "https://ops.test/rpc", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":[]}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		until := time.Now().Add(time.Second)
+		ctx, cancel := context.WithDeadline(t.Context(), until)
+		defer cancel()
+		w := &deadlineWriter{t: t, header: make(http.Header), expected: until}
+		// Recorder and engines are nil: an admitted request ends with 503 when
+		// it tries to reserve activity capacity; a budget refusal is 429.
+		s.serve(w, r.WithContext(ctx), "")
+		return w.status
+	}
+	if got := call("eth_blockNumber"); got != 503 {
+		t.Fatalf("first read = %d, want admitted (503 from the missing recorder)", got)
+	}
+	if got := call("eth_getBalance"); got != http.StatusTooManyRequests {
+		t.Fatalf("read over budget = %d, want 429", got)
+	}
+	for range 5 {
+		for _, method := range []string{"eth_sendRawTransaction", "eth_getTransactionReceipt"} {
+			if got := call(method); got == http.StatusTooManyRequests {
+				t.Fatalf("%s refused by the read budget", method)
+			}
 		}
 	}
 }

@@ -52,7 +52,8 @@ const suites = {
   },
   identity: {
     packages: ['./internal/operational/identitysql'],
-    required: ['TestActualPrivadoWalletSession', 'TestActualPrivadoWalletAuthOnlySession', 'TestActualPrivadoWalletStateChange'],
+    required: ['TestActualPrivadoWalletSession', 'TestActualPrivadoWalletAuthOnlySession', 'TestActualPrivadoWalletStateChange',
+      'TestActualPrivadoCapacityIncludesExpiredOldEpochUntilDeletion', 'TestActualPrivadoExpiredChallengesDoNotBlockNewSignIn'],
   },
   browser: {
     packages: ['./internal/operational/identitysql'],

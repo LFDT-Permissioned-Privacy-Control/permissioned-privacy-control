@@ -19,6 +19,7 @@ import (
 
 type AccessSigningBinding struct {
 	IssuerID, KeyID string
+	FromEnv         string
 	PrivateKey      *mldsa65.PrivateKey
 }
 type Config struct {
@@ -53,6 +54,7 @@ type Service struct {
 	metadata   Metadata
 	issuer     identity.Issuer
 	keyID      string
+	signingRef string
 	private    *mldsa65.PrivateKey
 	mac, aes   *keyring
 	verifier   *identity.Verifier
@@ -113,7 +115,7 @@ func newService(c Config, multi bool) (*Service, error) {
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	return &Service{snapshot: c.Snapshot, identity: identities, broker: broker, clock: c.Clock, store: c.Store, provider: c.AzureProvider, multi: multi, scope: Scope{namespace, c.ExpectedState}, metadata: Metadata{string(meta.ManifestDigest), identities.Digest(), broker.Digest(), namespace.String(), c.ServiceBinding, c.ExpectedState.RecoveryEpoch}, issuer: issuer, keyID: source.AccessKeyID, private: private, mac: mac, aes: aes, verifier: verifier}, nil
+	return &Service{snapshot: c.Snapshot, identity: identities, broker: broker, clock: c.Clock, store: c.Store, provider: c.AzureProvider, multi: multi, scope: Scope{namespace, c.ExpectedState}, metadata: Metadata{string(meta.ManifestDigest), identities.Digest(), broker.Digest(), namespace.String(), c.ServiceBinding, c.ExpectedState.RecoveryEpoch}, issuer: issuer, keyID: source.AccessKeyID, signingRef: c.AccessSigningBinding.FromEnv, private: private, mac: mac, aes: aes, verifier: verifier}, nil
 }
 func (s *Service) Metadata() Metadata { return s.metadata }
 func brokerOperation(ctx context.Context) (context.Context, context.CancelFunc) {
