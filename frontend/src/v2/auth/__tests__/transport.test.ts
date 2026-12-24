@@ -40,4 +40,10 @@ describe('auth transport failure classes', () => {
     answer(value())
     expect(await failure()).toBeInstanceOf(TransientAuthError)
   })
+  it('lets the browser drain a clone so a finished response is not reported as cancelled', async () => {
+    const response = json(200, { ok: true }), clone = vi.spyOn(response, 'clone')
+    answer(response)
+    await expect(requestAuth('renew', { mode: 'bootstrap' })).resolves.toEqual({ ok: true })
+    expect(clone).toHaveBeenCalledOnce()
+  })
 })

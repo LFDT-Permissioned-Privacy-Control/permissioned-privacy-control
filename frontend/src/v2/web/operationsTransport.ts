@@ -1,4 +1,5 @@
 import { closedJSON } from '../auth/protocol'
+import { readBoundedBody } from '../responseBody'
 import { accessLogError, validAccessLogQuery, type AccessLogErrorCode } from './accessLogsModels'
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -177,6 +178,7 @@ export async function operationRequest(
     }
   }
   check()
+  const abort = new AbortController()
   const response = await fetch(endpoint, {
     method,
     mode: 'same-origin',
@@ -194,6 +196,7 @@ export async function operationRequest(
       signal,
       ...(options.signal ? [options.signal] : []),
       AbortSignal.timeout(source || endpoint.startsWith('/rpc/') ? 25000 : 5000),
+      abort.signal,
     ]),
   })
   check()
@@ -214,25 +217,13 @@ export async function operationRequest(
     !response.body
   )
     throw Error('Invalid native response')
-  const reader = response.body.getReader(),
-    decoder = new TextDecoder('utf-8', { fatal: true })
-  let raw = '',
-    bytes = 0
-  try {
-    for (;;) {
-      const next = await reader.read()
-      check()
-      if (next.done) break
-      bytes += next.value.byteLength
-      if (bytes > (source ? 90 << 20 : 2 << 20)) throw Error('Native response too large')
-      raw += decoder.decode(next.value, { stream: true })
-    }
-    raw += decoder.decode()
-    check()
-  } finally {
-    void reader.cancel().catch(() => undefined)
-    reader.releaseLock()
-  }
+  const raw = await readBoundedBody(
+    response,
+    source ? 90 << 20 : 2 << 20,
+    () => abort.abort(),
+    check,
+    () => Error('Native response too large'),
+  )
   if (response.status < 200 || response.status >= 300) {
     let detail
     if (new RegExp('^/api/v2/orgs/' + uuid + '/access-logs(?:\\?|$)').test(endpoint)) {

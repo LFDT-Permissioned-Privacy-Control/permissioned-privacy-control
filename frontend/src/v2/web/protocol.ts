@@ -1,5 +1,6 @@
 import { AuthError, canonicalState, closedJSON, liveExpiry, object, session, text } from '../auth/protocol'
 import { MultiSession } from '../auth/multiProtocol'
+import { readBoundedBody } from '../responseBody'
 import { MultiAccess } from '../auth/multiProtocol'
 
 export interface OwnGroup { id: string; name: string; slug: string }
@@ -14,26 +15,16 @@ export const FLOW_KEY = 'ops-v2.sso-continuation'
 
 // No credential-bearing body, URL or error is exposed to logs or storage.
 async function request(path: string, body: unknown, token: string | null, signal: AbortSignal, max: number): Promise<unknown> {
+  const abort = new AbortController()
   const response = await fetch(path, {
     method: body === undefined ? 'GET' : 'POST', mode: 'same-origin', credentials: 'same-origin',
-    redirect: 'error', cache: 'no-store', signal,
+    redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal, abort.signal]),
     headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token === null ? {} : { Authorization: 'Bearer ' + token }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (response.redirected || response.headers.get('Cache-Control') !== 'no-store' ||
     !/^application\/json(?:;\s*charset=utf-8)?$/i.test(response.headers.get('Content-Type') ?? '') || !response.body) throw new AuthError('invalid_response')
-  const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', { fatal: true })
-  let raw = '', count = 0
-  try {
-    for (;;) {
-      const item = await reader.read()
-      if (item.done) break
-      count += item.value.byteLength
-      if (count > max) throw new AuthError('invalid_response')
-      raw += decoder.decode(item.value, { stream: true })
-    }
-    raw += decoder.decode()
-  } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
+  const raw = await readBoundedBody(response, max, () => abort.abort(), () => {}, () => new AuthError('invalid_response'))
   const value = closedJSON(raw, max)
   if (response.status !== 200) {
     const error = object(value, ['error'])

@@ -2,6 +2,7 @@ import '@testing-library/jest-dom';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { server } from './mocks/server';
+import './abortSignalAny'
 
 // Radix Select/Dialog open via a portal + state update that, under parallel CI
 // load (the full suite runs 40+ test files concurrently), can take longer than

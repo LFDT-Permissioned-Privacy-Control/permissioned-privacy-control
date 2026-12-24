@@ -1,3 +1,4 @@
+import { readBoundedBody } from '../responseBody'
 // This metadata selects a browser context. It is never proof of identity.
 export interface BrowserSession {
   actorId: string
@@ -146,27 +147,10 @@ export function closedJSON(raw: string, max: number, depthLimit = 8): unknown {
   try { return JSON.parse(raw) as unknown } catch { return invalid() }
 }
 
-export async function responseJSON(response: Response): Promise<unknown> {
+// stop aborts the request; the body reader calls it on any failure.
+export async function responseJSON(response: Response, stop: () => void = () => {}): Promise<unknown> {
   if (response.redirected || response.headers.get('Cache-Control') !== 'no-store' ||
     !/^application\/json(?:;\s*charset=utf-8)?$/i.test(response.headers.get('Content-Type') ?? '') || !response.body) return invalid()
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder('utf-8', { fatal: true })
-  let count = 0, raw = '', ended = false
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) { ended = true; break }
-      count += chunk.value.byteLength
-      if (count > 24 * 1024) return invalid()
-      raw += decoder.decode(chunk.value, { stream: true })
-    }
-    raw += decoder.decode()
-    return closedJSON(raw, 24 * 1024)
-  } finally {
-    // Cancel only a body left unread. A body read to its end completes on its
-    // own; cancelling it races the browser's completion and the request is
-    // then reported as aborted.
-    if (!ended) await reader.cancel().catch(() => undefined)
-    reader.releaseLock()
-  }
+  const raw = await readBoundedBody(response, 24 * 1024, stop, () => {}, () => new AuthError('invalid_response'))
+  return closedJSON(raw, 24 * 1024)
 }
